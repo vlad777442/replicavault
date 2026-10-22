@@ -190,3 +190,26 @@ So the pilot's coverage model (design-note §§1, 4; GATE_REPORT caveat 2) named
 - Phase 6 on the release cluster, two interleaved repetitions per build (vanilla, copy `05289b5`, rename `33b89ae`), 20 deletes per size, 4 KiB–128 MiB (`results/zc/cost/`). Rename delete p50 134–178 ms at every size (vanilla 141–167; copy up to 5.2 s at 128 MiB). Data-device bytes per delete about 0.6 MiB for rename and vanilla at every size (background workload); copy 2× object size. Gate condition "device bytes independent of object size" holds.
 - `results/zc/ZC_REPORT.md` written. Recommendation: adopt rename, keep copy as the fallback. Rebuild of the exported patch series from clean v19.2.3 still to run.
 - **Patch series rebuild verified:** `/data/verify-ceph` branch `verify-zc` (clean v19.2.3 + `ceph-patch/zc/*.patch`, HEAD `33b89ae`), fresh build dir `build-zc` (Debug, `ENABLE_GIT_VERSION=OFF`, `WITH_TESTS=ON`): cmake 19 s, `ninja ceph-osd ceph_test_objectstore` 527 s, rc 0; `RVMoveTest` 7/7 passed on the rebuilt binary. **Phase 7 done.**
+
+## 2026-10-22 — PG-level destruction phase, Phase 0 — **STOPPED at step 2 (cephadm install, not a vstart source build)**
+
+**Where:** I am running on `node0-link-1`, not on a dedicated dev node. Survey added to `notes/environment.md` ("PG-destruction phase node").
+
+**What is set up:** a 5-node **cephadm** cluster (fsid `6836bfb8-cda7-11f1-8bd6-1418772668ab`, `quay.io/ceph/ceph:v19` container image, cephadm package 19.2.3): 5 MONs on node0–node4, MGR on node0 (standby node1), 10 HDD OSDs (2 per host), HEALTH_OK, only the `.mgr` pool. node5 is the client (per Vlad). CLAUDE.md Phase 0 step 2 says to stop if the setup is a package/cephadm install, so **Phases 0.3–0.5, 1 and 2 were not started.** No build, no cluster changes, no Ceph code read yet.
+
+**Ground-rule disclosure:** before CLAUDE.md was read (Vlad's first message, "i've setup ceph on node0-node4"), I ran two read-only commands against this cephadm cluster: `sudo cephadm shell -- ceph -s` and `... ceph osd tree`. Nothing was changed. I also tried `ssh node5` (denied, publickey). Nothing has been run against the cluster since reading CLAUDE.md.
+
+**Why this node cannot host the pilot as it stands:**
+1. No source tree, no `cmake`/`ninja`; `install-deps.sh` has not run.
+2. Both HDDs (`sdb`, `sdc`, 931.5 GiB, ROTA=1) are fully consumed by cephadm `osd-block` LVs. The only free space is on the SSD `sda`: 51 GiB on `/` and ~114 GiB unpartitioned. The old node kept the source and Debug build dir (plus a release build and a verify tree) on the 932 GiB `/data`; a Debug build with `WITH_TESTS=ON` (and RGW if wanted) will not fit in 51 GiB alongside a 6-OSD vstart cluster.
+3. The SSD for BlueStore DB/WAL is there (`sda`, ROTA=0, same Intel model as before), so step 4's `bluefs_db_rotational: 0` requirement is satisfiable once block storage is sorted out.
+
+**Differences from the earlier node (`node5-link-1`):** same CPU count, RAM, OS, kernel and SSD model. Different: hostname/IP (node0, 10.10.1.1), no `/data` XFS volume (both HDDs belong to cephadm), no `ceph-common` (so no host `ceph` CLI), no cmake/ninja, no Ceph source or builds, and this node is itself a MON/MGR/OSD host of a live cluster.
+
+**Decision for Vlad** (pick one, or something else):
+- **(A) Use a different node for the dev work** (e.g. a node outside node0–node4 with a free HDD + SSD), and give me access to it. Least disruptive.
+- **(B) Tear down the cephadm cluster, or at least remove node0 from it**, freeing `sdb`/`sdc` here; then recreate `/data` (XFS on `sdb`) and rebuild as before. Destructive; only on your explicit say-so, and done by you or with your step-by-step OK.
+- **(C) Build on the SSD only:** partition the ~114 GiB unallocated on `sda` for the build tree and SSD DB/WAL, and put vstart OSD block files there too. Feasible but tight (Debug + tests + RGW build tree is tens of GiB) and block data on SSD changes the timing baseline vs the earlier HDD runs (c01s delays, z01 rebuild times).
+- Is the cephadm cluster meant for this project at all (e.g. the later multi-host evaluation, which is out of scope this phase)? If so, it should stay separate from the vstart dev cluster.
+
+Also note: CLAUDE.md is modified in the working tree (uncommitted, 151+/159−). I have not committed it; tell me if you want it committed to `main`.

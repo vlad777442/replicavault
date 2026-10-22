@@ -92,3 +92,24 @@ Earlier version of this section (superseded):
 **The pilot / phase 2 Debug cluster** (`/data/ceph/build`, fsid `224f2f2c-…`) and the **release cluster** (`/data/ceph/build-rel`, fsid `e6e34e84-…`) are left as they are, for reference. Nothing is run on the Debug one.
 
 **Debug build** (`/data/ceph/build`) reconfigured with `-DWITH_TESTS=ON` on 2026-10-03. `ninja ceph_test_objectstore` took 260 s (418 test cases across the memstore, bluestore and kstore instances). `bin/ceph-osd` is unchanged by the reconfigure (same sha256).
+
+## PG-destruction phase node (surveyed 2026-10-22) — NOT usable as set up
+
+Host: `node0-link-1` (CloudLab; 10.10.1.1, public 155.98.36.83). Repository cloned at `/users/vlad777/research/replicavault`.
+
+| Item | Value |
+|---|---|
+| OS | Ubuntu 24.04.4 LTS, kernel 6.8.0-138-generic |
+| Cores / RAM | 32 cores, 62 GiB RAM, 7 GiB swap |
+| Toolchain | g++ 13.3.0, Python 3.12.3. **No `cmake`, no `ninja`** (install-deps not run). |
+| Ceph on host | Package `cephadm 19.2.3-0ubuntu0.24.04.3` only; no `ceph-common`, no `ceph` CLI on the host. No Ceph source tree, no `/data`, no `/ssd-zc`. |
+
+Disks (`lsblk -o NAME,SIZE,ROTA,MOUNTPOINT,MODEL`):
+
+| Disk | Size | ROTA | Model | Use |
+|---|---|---|---|---|
+| `sda` | 186.3 GiB | 0 | Intel SSDSC2BX20 | `sda1` 256 MiB `/boot/efi`; `sda3` 64 GiB `/` (51 GiB free); `sda99` 8 GiB swap; ~114 GiB unpartitioned |
+| `sdb` | 931.5 GiB | 1 | Seagate ST1000NM0033 | whole disk is an LVM `osd-block` volume of the cephadm cluster |
+| `sdc` | 931.5 GiB | 1 | Seagate ST1000NM0033 | whole disk is an LVM `osd-block` volume of the cephadm cluster |
+
+**What is set up here is a cephadm cluster, not a vstart source build.** fsid `6836bfb8-cda7-11f1-8bd6-1418772668ab`, image `quay.io/ceph/ceph:v19`; 5 MONs (node0–node4), MGR active on node0, 10 HDD OSDs (2 per host on node0–node4), `/etc/ceph/ceph.conf` + admin keyring on node0; Vlad says node5 is its client. This is a different cluster from the earlier "other cluster" (fsid `e9577c99-…`). Ground rule 1 applies: never run commands against it. Phase 0 stopped at step 2; see `notes/log.md` 2026-10-22.
