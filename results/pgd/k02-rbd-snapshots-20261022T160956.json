@@ -1,0 +1,7348 @@
+{
+ "scenario": "k02-rbd-snapshots",
+ "timestamp": "20261022T160956",
+ "mode": "zc",
+ "ceph_git": "33b89ae8660c5816e494890c1be5d1f987232599",
+ "osd_build_marker": "zc 33b89ae8660c5816e494890c1be5d1f987232599 450d18a4bcc4c9d8",
+ "command": "scripts/scenarios/k02-rbd-snapshots.sh ",
+ "pool": "rvrbd",
+ "duration_s": 3174,
+ "summary": {
+  "runs": 1,
+  "runs_passed": 1,
+  "1_no_resurrection": {
+   "pass": 1,
+   "fail": 0,
+   "skipped": 0
+  },
+  "2_no_inconsistency": {
+   "pass": 1,
+   "fail": 0,
+   "skipped": 0
+  },
+  "3_vault_intact": {
+   "pass": 1,
+   "fail": 0,
+   "skipped": 0
+  },
+  "4_live_intact": {
+   "pass": 1,
+   "fail": 0,
+   "skipped": 0
+  }
+ },
+ "batch_deep_fsck": {
+  "pass": true,
+  "deep": true,
+  "osds": {
+   "0": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 54
+   },
+   "1": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 33
+   },
+   "2": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 38
+   },
+   "3": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 38
+   },
+   "4": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 51
+   },
+   "5": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 38
+   }
+  }
+ },
+ "result": "pass",
+ "runs": [
+  {
+   "run": 1,
+   "params": {
+    "variant": "snaps",
+    "img_mib": 1024,
+    "nsnaps": 4,
+    "overwrite_pct": 2,
+    "snap_interval_s": 120
+   },
+   "notes": {
+    "full_write": {
+     "seconds": 38,
+     "prefix": "rbd_data.6cf874352f0b"
+    },
+    "snaptrim": {
+     "seconds": 27
+    },
+    "rbd_rm": {
+     "rc": 0,
+     "seconds": 57,
+     "data_objects": 256
+    }
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 256,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 256,
+     "failures": [],
+     "entries": [
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000000",
+       "vault": [
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2654",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2654",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000001",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2356",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2356",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000002",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'3833",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'3833",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000003",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'4122",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'4122",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000004",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2136",
+         "acting": "3,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2136",
+         "acting": "3,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000005",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2137",
+         "acting": "3,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2137",
+         "acting": "3,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000006",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'3834",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'3834",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000007",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2359",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2359",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000008",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2127",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2127",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000009",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2138",
+         "acting": "3,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2138",
+         "acting": "3,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000000a",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'4123",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'4123",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000000b",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'3439",
+         "acting": "4,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'3439",
+         "acting": "4,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000000c",
+       "vault": [
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2655",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2655",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000000d",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2360",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2360",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000000e",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2659",
+         "acting": "3,4,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2659",
+         "acting": "3,4,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000000f",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2272",
+         "acting": "2,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2272",
+         "acting": "2,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000010",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2010",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2010",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000011",
+       "vault": [
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2656",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2656",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000012",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2445",
+         "acting": "2,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2445",
+         "acting": "2,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000013",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2265",
+         "acting": "0,3,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2265",
+         "acting": "0,3,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000014",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'4124",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'4124",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000015",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2446",
+         "acting": "2,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2446",
+         "acting": "2,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000016",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'3440",
+         "acting": "4,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'3440",
+         "acting": "4,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000017",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2534",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2534",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000018",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2361",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2361",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000019",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2828",
+         "acting": "3,5,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2828",
+         "acting": "3,5,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000001a",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2128",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2128",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000001b",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2348",
+         "acting": "1,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2348",
+         "acting": "1,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000001c",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2362",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2362",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000001d",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2819",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2819",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000001e",
+       "vault": [
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'3670",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'3670",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000001f",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2129",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2129",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000020",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2130",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2130",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000021",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2692",
+         "acting": "1,5,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2692",
+         "acting": "1,5,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000022",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2266",
+         "acting": "0,3,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2266",
+         "acting": "0,3,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000023",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2139",
+         "acting": "3,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2139",
+         "acting": "3,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000024",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2091",
+         "acting": "4,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'2091",
+         "acting": "4,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000025",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2306",
+         "acting": "1,5,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2306",
+         "acting": "1,5,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000026",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'3835",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'3835",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000027",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2820",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2820",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000028",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "3284'2510",
+         "acting": "4,1,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'2510",
+         "acting": "4,1,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000029",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2481",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "repop",
+         "v": "3284'2481",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000002a",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2535",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2535",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000002b",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'3836",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'3836",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000002c",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2363",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2363",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000002d",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2140",
+         "acting": "3,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2140",
+         "acting": "3,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000002e",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2693",
+         "acting": "1,5,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2693",
+         "acting": "1,5,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000002f",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2821",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2821",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000030",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "3284'2511",
+         "acting": "4,1,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'2511",
+         "acting": "4,1,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000031",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "repop",
+         "v": "3284'2238",
+         "acting": "3,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2238",
+         "acting": "3,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000032",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2871",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2871",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000033",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'4125",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'4125",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000034",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2694",
+         "acting": "1,5,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2694",
+         "acting": "1,5,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000035",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2364",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2364",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000036",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2536",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2536",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000037",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2829",
+         "acting": "3,5,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2829",
+         "acting": "3,5,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000038",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2307",
+         "acting": "1,5,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2307",
+         "acting": "1,5,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000039",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2695",
+         "acting": "1,5,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2695",
+         "acting": "1,5,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000003a",
+       "vault": [
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2657",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2657",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000003b",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2696",
+         "acting": "1,5,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2696",
+         "acting": "1,5,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000003c",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2365",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2365",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000003d",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "3284'2403",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2403",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000003e",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2846",
+         "acting": "2,0,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2846",
+         "acting": "2,0,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000003f",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2366",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2366",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000040",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2092",
+         "acting": "4,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'2092",
+         "acting": "4,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000041",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'4126",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'4126",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000042",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2367",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2367",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000043",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2822",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2822",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000044",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'3837",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'3837",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000045",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2823",
+         "acting": "5,0,3",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2823",
+         "acting": "5,0,3",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000046",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'3838",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'3838",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000047",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2368",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2368",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000048",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2308",
+         "acting": "1,5,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2308",
+         "acting": "1,5,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000049",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2273",
+         "acting": "2,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2273",
+         "acting": "2,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000004a",
+       "vault": [
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2658",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2658",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000004b",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'1697",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'1697",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000004c",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2309",
+         "acting": "1,5,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2309",
+         "acting": "1,5,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000004d",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2482",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "repop",
+         "v": "3284'2482",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000004e",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'4127",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'4127",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000004f",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2824",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2824",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000050",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2093",
+         "acting": "4,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'2093",
+         "acting": "4,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000051",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'4128",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'4128",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000052",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2267",
+         "acting": "2,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2267",
+         "acting": "2,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000053",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2872",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2872",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000054",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "3284'2404",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2404",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000055",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "repop",
+         "v": "3284'2239",
+         "acting": "3,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2239",
+         "acting": "3,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000056",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2267",
+         "acting": "0,3,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2267",
+         "acting": "0,3,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000057",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'3441",
+         "acting": "4,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'3441",
+         "acting": "4,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000058",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'1537",
+         "acting": "0,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'1537",
+         "acting": "0,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000059",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2094",
+         "acting": "4,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'2094",
+         "acting": "4,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000005a",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2704",
+         "acting": "2,3,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2704",
+         "acting": "2,3,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000005b",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2830",
+         "acting": "3,5,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2830",
+         "acting": "3,5,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000005c",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2447",
+         "acting": "2,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2447",
+         "acting": "2,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000005d",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2349",
+         "acting": "1,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2349",
+         "acting": "1,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000005e",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2268",
+         "acting": "2,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2268",
+         "acting": "2,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000005f",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2269",
+         "acting": "2,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2269",
+         "acting": "2,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000060",
+       "vault": [
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'3671",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'3671",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000061",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2537",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2537",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000062",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'1538",
+         "acting": "0,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'1538",
+         "acting": "0,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000063",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'1539",
+         "acting": "0,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'1539",
+         "acting": "0,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000064",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "3284'2405",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2405",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000065",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'3839",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'3839",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000066",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2095",
+         "acting": "4,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'2095",
+         "acting": "4,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000067",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2660",
+         "acting": "3,4,2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2660",
+         "acting": "3,4,2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000068",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2697",
+         "acting": "1,5,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2697",
+         "acting": "1,5,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000069",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2347",
+         "acting": "2,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2347",
+         "acting": "2,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000006a",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2538",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2538",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000006b",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2831",
+         "acting": "3,5,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2831",
+         "acting": "3,5,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000006c",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2096",
+         "acting": "4,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'2096",
+         "acting": "4,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000006d",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2131",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2131",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000006e",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'3442",
+         "acting": "4,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'3442",
+         "acting": "4,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000006f",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "3284'2512",
+         "acting": "4,1,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'2512",
+         "acting": "4,1,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000070",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2448",
+         "acting": "2,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2448",
+         "acting": "2,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000071",
+       "vault": [
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'3672",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'3672",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000072",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2357",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2357",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000073",
+       "vault": [
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2659",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2659",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000074",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2661",
+         "acting": "3,4,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2661",
+         "acting": "3,4,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000075",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2847",
+         "acting": "2,0,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2847",
+         "acting": "2,0,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000076",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2270",
+         "acting": "2,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2270",
+         "acting": "2,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000077",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2358",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2358",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000078",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2825",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2825",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000079",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "3284'2513",
+         "acting": "4,1,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'2513",
+         "acting": "4,1,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000007a",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2873",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2873",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000007b",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'1698",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'1698",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000007c",
+       "vault": [
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'3673",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'3673",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000007d",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'1699",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'1699",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000007e",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2348",
+         "acting": "2,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2348",
+         "acting": "2,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000007f",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "3284'2406",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2406",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000080",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2483",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "repop",
+         "v": "3284'2483",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000081",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'4129",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'4129",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000082",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2274",
+         "acting": "2,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2274",
+         "acting": "2,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000083",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2310",
+         "acting": "1,5,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2310",
+         "acting": "1,5,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000084",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2311",
+         "acting": "1,5,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2311",
+         "acting": "1,5,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000085",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2011",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2011",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000086",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2012",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2012",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000087",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "3284'2407",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2407",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000088",
+       "vault": [
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2660",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2660",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000089",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2662",
+         "acting": "3,4,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2662",
+         "acting": "3,4,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000008a",
+       "vault": [
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'3674",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'3674",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000008b",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'3443",
+         "acting": "4,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'3443",
+         "acting": "4,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000008c",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2349",
+         "acting": "2,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2349",
+         "acting": "2,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000008d",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'1700",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'1700",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000008e",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'1701",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'1701",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000008f",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2539",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2539",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000090",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2832",
+         "acting": "3,5,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2832",
+         "acting": "3,5,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000091",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2369",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2369",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000092",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2826",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2826",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000093",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "3284'2408",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2408",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000094",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2271",
+         "acting": "2,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2271",
+         "acting": "2,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000095",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2097",
+         "acting": "4,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'2097",
+         "acting": "4,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000096",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2272",
+         "acting": "2,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2272",
+         "acting": "2,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000097",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'1702",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'1702",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000098",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'4130",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'4130",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.0000000000000099",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2098",
+         "acting": "4,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'2098",
+         "acting": "4,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000009a",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2312",
+         "acting": "1,5,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2312",
+         "acting": "1,5,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000009b",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'3444",
+         "acting": "4,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'3444",
+         "acting": "4,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000009c",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2141",
+         "acting": "3,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2141",
+         "acting": "3,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000009d",
+       "vault": [
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'3675",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'3675",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000009e",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "3284'2409",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2409",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.000000000000009f",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'3840",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'3840",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000a0",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2540",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2540",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000a1",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2705",
+         "acting": "2,3,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2705",
+         "acting": "2,3,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000a2",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2874",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2874",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000a3",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2350",
+         "acting": "2,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2350",
+         "acting": "2,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000a4",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'3841",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'3841",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000a5",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2351",
+         "acting": "2,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2351",
+         "acting": "2,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000a6",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "3284'2514",
+         "acting": "4,1,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'2514",
+         "acting": "4,1,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000a7",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2132",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2132",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000a8",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'1540",
+         "acting": "0,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'1540",
+         "acting": "0,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000a9",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2848",
+         "acting": "2,0,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2848",
+         "acting": "2,0,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000aa",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2013",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2013",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000ab",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2706",
+         "acting": "2,3,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2706",
+         "acting": "2,3,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000ac",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "3284'2410",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2410",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000ad",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2275",
+         "acting": "2,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2275",
+         "acting": "2,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000ae",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'3445",
+         "acting": "4,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'3445",
+         "acting": "4,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000af",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2350",
+         "acting": "1,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2350",
+         "acting": "1,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000b0",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'1541",
+         "acting": "0,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'1541",
+         "acting": "0,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000b1",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2849",
+         "acting": "2,0,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2849",
+         "acting": "2,0,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000b2",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'1542",
+         "acting": "0,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'1542",
+         "acting": "0,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000b3",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2827",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2827",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000b4",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2359",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2359",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000b5",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2833",
+         "acting": "3,5,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2833",
+         "acting": "3,5,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000b6",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "3284'2411",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2411",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000b7",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'4131",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'4131",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000b8",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2351",
+         "acting": "1,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2351",
+         "acting": "1,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000b9",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'4132",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'4132",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000ba",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2313",
+         "acting": "1,5,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2313",
+         "acting": "1,5,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000bb",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "3284'2515",
+         "acting": "4,1,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'2515",
+         "acting": "4,1,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000bc",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'1543",
+         "acting": "0,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'1543",
+         "acting": "0,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000bd",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2834",
+         "acting": "3,5,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2834",
+         "acting": "3,5,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000be",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2663",
+         "acting": "3,4,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2663",
+         "acting": "3,4,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000bf",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2142",
+         "acting": "3,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2142",
+         "acting": "3,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000c0",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2273",
+         "acting": "2,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2273",
+         "acting": "2,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000c1",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2828",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2828",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000c2",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2698",
+         "acting": "1,5,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2698",
+         "acting": "1,5,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000c3",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2484",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "repop",
+         "v": "3284'2484",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000c4",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2099",
+         "acting": "4,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'2099",
+         "acting": "4,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000c5",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'3842",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'3842",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000c6",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2541",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2541",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000c7",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2664",
+         "acting": "3,4,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2664",
+         "acting": "3,4,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000c8",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'4133",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'4133",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000c9",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2835",
+         "acting": "3,5,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2835",
+         "acting": "3,5,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000ca",
+       "vault": [
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2661",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2661",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000cb",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2707",
+         "acting": "2,3,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2707",
+         "acting": "2,3,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000cc",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "3284'2412",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2412",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000cd",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2133",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2133",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000ce",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2352",
+         "acting": "1,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2352",
+         "acting": "1,0,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000cf",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2268",
+         "acting": "0,3,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2268",
+         "acting": "0,3,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000d0",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2485",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "repop",
+         "v": "3284'2485",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000d1",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2829",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2829",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000d2",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2850",
+         "acting": "2,0,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2850",
+         "acting": "2,0,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000d3",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2851",
+         "acting": "2,0,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2851",
+         "acting": "2,0,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000d4",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2852",
+         "acting": "2,0,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2852",
+         "acting": "2,0,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000d5",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2875",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2875",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000d6",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2830",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2830",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000d7",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2486",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "repop",
+         "v": "3284'2486",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000d8",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'4134",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'4134",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000d9",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2134",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2134",
+         "acting": "2,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000da",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "repop",
+         "v": "3284'2240",
+         "acting": "3,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2240",
+         "acting": "3,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000db",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2487",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "repop",
+         "v": "3284'2487",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000dc",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2853",
+         "acting": "2,0,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2853",
+         "acting": "2,0,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000dd",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2274",
+         "acting": "2,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2274",
+         "acting": "2,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000de",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2276",
+         "acting": "2,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2276",
+         "acting": "2,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000df",
+       "vault": [
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2662",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2662",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000e0",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2542",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2542",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000e1",
+       "vault": [
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2663",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2663",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000e2",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2836",
+         "acting": "3,5,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2836",
+         "acting": "3,5,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000e3",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2275",
+         "acting": "2,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2275",
+         "acting": "2,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000e4",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2314",
+         "acting": "1,5,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2314",
+         "acting": "1,5,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000e5",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "3284'2413",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2413",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000e6",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2837",
+         "acting": "3,5,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2837",
+         "acting": "3,5,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000e7",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2708",
+         "acting": "2,3,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2708",
+         "acting": "2,3,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000e8",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2699",
+         "acting": "1,5,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "3284'2699",
+         "acting": "1,5,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000e9",
+       "vault": [
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2664",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2664",
+         "acting": "5,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000ea",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2665",
+         "acting": "3,4,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2665",
+         "acting": "3,4,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000eb",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2370",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'2370",
+         "acting": "1,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000ec",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'3843",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'3843",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000ed",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2831",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2831",
+         "acting": "5,0,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000ee",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2876",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2876",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000ef",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'1703",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'1703",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000f0",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2488",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "repop",
+         "v": "3284'2488",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000f1",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2543",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2543",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000f2",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2854",
+         "acting": "2,0,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2854",
+         "acting": "2,0,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000f3",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2709",
+         "acting": "2,3,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2709",
+         "acting": "2,3,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000f4",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "3284'4135",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'4135",
+         "acting": "1,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000f5",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2489",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "repop",
+         "v": "3284'2489",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000f6",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'3844",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'3844",
+         "acting": "5,0,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000f7",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "3284'2100",
+         "acting": "4,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'2100",
+         "acting": "4,0,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000f8",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2710",
+         "acting": "2,3,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "3284'2710",
+         "acting": "2,3,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000f9",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "3284'2516",
+         "acting": "4,1,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "3284'2516",
+         "acting": "4,1,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000fa",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2490",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "repop",
+         "v": "3284'2490",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000fb",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "3284'2276",
+         "acting": "2,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2276",
+         "acting": "2,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000fc",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "3284'2143",
+         "acting": "3,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'2143",
+         "acting": "3,4,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000fd",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "3284'2414",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "3284'2414",
+         "acting": "5,1,4",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000fe",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'1544",
+         "acting": "0,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "3284'1544",
+         "acting": "0,4,3",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvrbd:rbd_data.6cf874352f0b.00000000000000ff",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "3284'2491",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "repop",
+         "v": "3284'2491",
+         "acting": "0,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      }
+     ],
+     "vault_lines_in_run": 526,
+     "disk_scan": "missing",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 2888,
+   "k02": {
+    "pass": true,
+    "entries": 512,
+    "modes": {
+     "copy": 506,
+     "rename": 6
+    },
+    "paths": {
+     "repop": 256,
+     "primary": 256
+    },
+    "copy_share": 0.9883,
+    "objects": 256,
+    "objects_with_entries": 256,
+    "objects_any_copy": 253,
+    "not_intact": 0
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 10
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 10
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 10
+     }
+    }
+   },
+   "pass": true
+  }
+ ]
+}

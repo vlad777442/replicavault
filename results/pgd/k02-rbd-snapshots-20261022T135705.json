@@ -1,0 +1,246 @@
+{
+ "scenario": "k02-rbd-snapshots",
+ "timestamp": "20261022T135705",
+ "mode": "vanilla",
+ "ceph_git": "c92aebb279828e9c3c1f5d24613efca272649e62",
+ "osd_build_marker": "vanilla c92aebb279828e9c3c1f5d24613efca272649e62 ed7f38952385b609",
+ "command": "scripts/scenarios/k02-rbd-snapshots.sh ",
+ "pool": "rvrbd",
+ "duration_s": 1687,
+ "summary": {
+  "runs": 2,
+  "runs_passed": 2,
+  "1_no_resurrection": {
+   "pass": 2,
+   "fail": 0,
+   "skipped": 0
+  },
+  "2_no_inconsistency": {
+   "pass": 2,
+   "fail": 0,
+   "skipped": 0
+  },
+  "3_vault_intact": {
+   "pass": 0,
+   "fail": 0,
+   "skipped": 2
+  },
+  "4_live_intact": {
+   "pass": 2,
+   "fail": 0,
+   "skipped": 0
+  }
+ },
+ "batch_deep_fsck": {
+  "pass": true,
+  "deep": true,
+  "osds": {
+   "0": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 14
+   },
+   "1": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 16
+   },
+   "2": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 13
+   },
+   "3": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 13
+   },
+   "4": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 14
+   },
+   "5": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 12
+   }
+  }
+ },
+ "result": "pass",
+ "runs": [
+  {
+   "run": 1,
+   "params": {
+    "variant": "snaps",
+    "img_mib": 1024,
+    "nsnaps": 4,
+    "overwrite_pct": 25,
+    "snap_interval_s": 120
+   },
+   "notes": {
+    "full_write": {
+     "seconds": 38,
+     "prefix": "rbd_data.521a875211e0"
+    },
+    "snaptrim": {
+     "seconds": 27
+    },
+    "rbd_rm": {
+     "rc": 0,
+     "seconds": 1,
+     "data_objects": 256
+    }
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 256,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": null,
+     "skipped": "mode=vanilla"
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 832,
+   "k02": {
+    "pass": null,
+    "skipped": "vanilla"
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 25
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 15
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 17
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 16
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 21
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 20
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 2,
+   "params": {
+    "variant": "control",
+    "img_mib": 1024,
+    "nsnaps": 0,
+    "overwrite_pct": 25,
+    "snap_interval_s": 120
+   },
+   "notes": {
+    "full_write": {
+     "seconds": 36,
+     "prefix": "rbd_data.5602fb3371bd"
+    },
+    "rbd_rm": {
+     "rc": 0,
+     "seconds": 1,
+     "data_objects": 256
+    }
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 256,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": null,
+     "skipped": "mode=vanilla"
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 720,
+   "k02": {
+    "pass": null,
+    "skipped": "vanilla"
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 15
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 13
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 13
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     }
+    }
+   },
+   "pass": true
+  }
+ ]
+}
