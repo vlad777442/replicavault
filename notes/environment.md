@@ -93,7 +93,7 @@ Earlier version of this section (superseded):
 
 **Debug build** (`/data/ceph/build`) reconfigured with `-DWITH_TESTS=ON` on 2026-10-03. `ninja ceph_test_objectstore` took 260 s (418 test cases across the memstore, bluestore and kstore instances). `bin/ceph-osd` is unchanged by the reconfigure (same sha256).
 
-## PG-destruction phase node (surveyed 2026-10-22) — NOT usable as set up
+## PG-destruction phase node0 (surveyed 2026-10-22) — NOT usable as set up; superseded by node5 below
 
 Host: `node0-link-1` (CloudLab; 10.10.1.1, public 155.98.36.83). Repository cloned at `/users/vlad777/research/replicavault`.
 
@@ -113,3 +113,62 @@ Disks (`lsblk -o NAME,SIZE,ROTA,MOUNTPOINT,MODEL`):
 | `sdc` | 931.5 GiB | 1 | Seagate ST1000NM0033 | whole disk is an LVM `osd-block` volume of the cephadm cluster |
 
 **What is set up here is a cephadm cluster, not a vstart source build.** fsid `6836bfb8-cda7-11f1-8bd6-1418772668ab`, image `quay.io/ceph/ceph:v19`; 5 MONs (node0–node4), MGR active on node0, 10 HDD OSDs (2 per host on node0–node4), `/etc/ceph/ceph.conf` + admin keyring on node0; Vlad says node5 is its client. This is a different cluster from the earlier "other cluster" (fsid `e9577c99-…`). Ground rule 1 applies: never run commands against it. Phase 0 stopped at step 2; see `notes/log.md` 2026-10-22.
+
+## PG-destruction phase dev node: node5 (from 2026-10-22) — the default for all scripts
+
+Vlad: "node5 is client" of the node0–node4 cephadm cluster; root ssh to every node. The vstart dev
+cluster and the canonical working copy (`/users/vlad777/research/replicavault`, owner vlad777) are
+on node5. node0's copy is a mirror.
+
+| Item | Value |
+|---|---|
+| OS | Ubuntu 24.04.4 LTS, kernel 6.8.0-138-generic |
+| Cores / RAM | 32 cores, 62 GiB RAM, 8 GiB swap |
+| Toolchain | gcc/g++ 13.3.0, cmake 3.28.3, ninja 1.11.1, Python 3.12.3 (install-deps.sh run 2026-10-22) |
+| Ceph packages | `ceph-common` 19.2.3; `/etc/ceph/ceph.conf` points at the node0 cephadm cluster (fsid `6836bfb8-…`). **Never use it; never delete it.** Every script passes `-c /data/zc/ceph.conf`. |
+
+Disks (`lsblk -o NAME,SIZE,ROTA,MODEL,MOUNTPOINT`):
+
+| Disk | Size | ROTA | Model | Use |
+|---|---|---|---|---|
+| `sda` | 186.3 GiB | 0 | Intel SSDSC2BX20 | `/boot/efi`; `sda3` 64 GiB `/` (55 GiB free); 8 GiB swap. `/ssd-zc/osdN` (DB + WAL files) lives on `/` |
+| `sdb` | 931.5 GiB | 1 | Seagate ST1000NM0033 | XFS label `rvdata`, `/data` (fstab `LABEL=rvdata /data xfs defaults,nofail 0 0`); formatted 2026-10-22 with Vlad's approval |
+| `sdc` | 931.5 GiB | 1 | Seagate ST1000NM0033 | unused, untouched |
+
+### Source and builds
+
+- `/data/ceph`: `git clone --depth 1 -b v19.2.3` (`c92aebb`); branch `replicavault-zc` = v19.2.3 +
+  `git am --committer-date-is-author-date ceph-patch/zc/*.patch` → HEAD `33b89ae8660c…`, tree
+  `c48c40ce…` — identical to the earlier node's `33b89ae`.
+- Configure (19 s): `./do_cmake.sh -DCMAKE_BUILD_TYPE=Debug -DWITH_PYTHON3=3.12 -DENABLE_GIT_VERSION=OFF
+  -DWITH_RADOSGW=ON -DWITH_MGR_DASHBOARD_FRONTEND=OFF -DWITH_TESTS=ON -DWITH_MANPAGE=OFF -DWITH_SPDK=OFF -G Ninja`.
+- Build times: `vstart-base ceph-objectstore-tool ceph-bluestore-tool ceph-kvstore-tool rbd cython_rbd
+  ceph_test_objectstore` 921 s; RGW (`radosgw radosgw-admin`) +503 s (kept); `ceph-osd` rebuild for
+  zccopy 268 s, vanilla 143 s, back to zc 139 s. Build dir 22 GiB.
+- `ceph-osd` builds (`/data/ceph/build/bin`, copied to `/data/zc/bin`): `ceph-osd.zc` sha256
+  `450d18a4bcc4c9d8`, `ceph-osd.zccopy` `4349c6bd2a1dbc0c`, `ceph-osd.vanilla` `ed7f38952385b609`.
+  Debug builds are not byte-reproducible: a rebuild of zc gave a different sha; the saved one is installed.
+- `ceph_test_objectstore --gtest_filter='ObjectStore/RVMoveTest.*'`: 7/7 passed, 64 s
+  (`/data/pgd-ostest/rvmove-zc.out`).
+
+### vstart cluster (created 2026-10-22 by `scripts/make-zc-cluster.sh`)
+
+- **fsid `0834e292-d097-4128-8719-ef9d6a5031f1`** (`RV_EXPECTED_FSID` default in `scripts/lib.sh`).
+- `/data/zc` (conf `/data/zc/ceph.conf`), port 44000; 1 MON, 1 MGR, **6 OSDs**, ~100 GiB file-backed
+  block each on `/data` (HDD); DB and WAL files in `/ssd-zc/osdN` on the SSD, symlinked from
+  `/data/zc/dev/osdN/block.{db,wal}`. CRUSH failure domain osd (single host).
+- Every OSD: `bluefs_db_rotational=0`, `bluefs_wal_rotational=0`, `bluestore_bdev_rotational=1`,
+  `bluestore_allocation_from_file=1`. Checked after a SIGKILL of osd.0: "Run Full Recovery from
+  ONodes" and "Allocation Recovery was completed in 0.0135 seconds".
+- Pools: `rvtest` (32 PGs, size 3, min_size 2); `rvrbd` (32 PGs, size 3, rbd) made by k02.
+- Run scripts as vlad777 (`runuser -l vlad777 -c …` from root).
+
+### Differences from the earlier node
+
+1. vstart's `--mkfs` hit the auth race on 3 of 6 OSDs (osd.2, 4, 5: "handle_auth_bad_method … failed
+   to fetch mon config"). Fixed by rerunning their logged mkfs commands and starting them; then
+   `make-zc-cluster.sh --after-vstart`.
+2. 6 OSDs instead of 5; RGW and tests built; Debug `ceph-osd` hashes differ from the earlier node's.
+3. Delete timing is like the earlier node's: c01's 16 deletes complete in ~15 ms (earlier node 17–26 ms,
+   `results/zc/c01s-crash-under-deletes-20261005T212403.json`). With `--max-delay 0.04` none of the
+   5 baseline kills landed mid-batch (earlier node: 2 of 10 did). See `notes/log.md` 2026-10-22.

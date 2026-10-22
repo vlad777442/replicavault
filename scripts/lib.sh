@@ -5,11 +5,12 @@
 # checks the fsid against the value recorded in notes/environment.md and aborts
 # otherwise; call it before anything destructive.
 
-# Default: the zero-copy pilot's vstart cluster (/data/zc, notes/environment.md).
+# Default: the vstart cluster in /data/zc (since 2026-10-22: node5, 6 OSDs, PG-destruction
+# phase; notes/environment.md). Earlier zc cluster fsid: 4c038ade-… (old node).
 # The pilot/phase 2 cluster (/data/ceph/build, fsid 224f2f2c-…) is kept for reference
 # only: nothing is to be run on it. To address the release cluster, set both variables.
 CEPH_BUILD=${CEPH_BUILD:-/data/zc}
-RV_EXPECTED_FSID=${RV_EXPECTED_FSID:-4c038ade-03a5-4bcd-8d8e-37b8e7c13ab3}
+RV_EXPECTED_FSID=${RV_EXPECTED_FSID:-0834e292-d097-4128-8719-ef9d6a5031f1}
 RV_ROOT=${RV_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 export CEPH_CONF=$CEPH_BUILD/ceph.conf
 export LD_LIBRARY_PATH=$CEPH_BUILD/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
