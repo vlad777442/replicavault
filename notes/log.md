@@ -213,3 +213,63 @@ So the pilot's coverage model (design-note §§1, 4; GATE_REPORT caveat 2) named
 - Is the cephadm cluster meant for this project at all (e.g. the later multi-host evaluation, which is out of scope this phase)? If so, it should stay separate from the vstart dev cluster.
 
 Also note: CLAUDE.md is modified in the working tree (uncommitted, 151+/159−). I have not committed it; tell me if you want it committed to `main`.
+
+## 2026-10-22 — PG-level destruction phase, Phase 0 resumed on node5 — complete
+
+**Decision taken:** Vlad gave root ssh to every node ("you can access ssh root@node5 and all other nodes"); I took that as option (A) above and made node5 (the cephadm cluster's client node, a fresh CloudLab machine with the same hostname as the earlier dev node) the dev node. Vlad approved formatting node5's `sdb` as XFS `/data`. Nothing was run against the cephadm cluster. node5's `/etc/ceph` (pointing at it) is untouched; scripts always pass `-c /data/zc/ceph.conf`.
+
+**Environment:** `notes/environment.md`, "PG-destruction phase dev node: node5". Same CPU/RAM/OS/SSD/HDD models as the earlier node.
+
+**Prototype rebuilt:** v19.2.3 + `ceph-patch/zc/` = `33b89ae` (same tree hash). Configured with `WITH_TESTS=ON` and `WITH_RADOSGW=ON`. **RGW cost: +503 s build time (921 s for the base targets)**, judged moderate and kept. `ceph-osd.{vanilla,zc,zccopy}` built. RVMoveTest **7/7**.
+
+**Cluster:** fsid `0834e292-d097-4128-8719-ef9d6a5031f1`, 6 OSDs, every OSD `bluefs_db_rotational=0` / `bluefs_wal_rotational=0`; allocator rebuild from onodes confirmed after a SIGKILL. New script `scripts/make-zc-cluster.sh`. vstart's mkfs auth race hit 3 OSDs; worked around (environment.md).
+
+**Baseline on zc** (`scripts/scenarios/pgd-baseline.sh`, `results/pgd/baseline/`, `RV_DISK_SCAN=all`, per-run fsck of all 6 OSDs, batch deep fsck): **every run passed.**
+
+| Scenario | Runs | Result |
+|---|---|---|
+| smoke | 1 | pass |
+| s01 | 10 | 10/10, batch deep fsck ok |
+| s05 | 3 | 3/3 |
+| s06 | 5 | 5/5 |
+| c01s, `--max-delay 0.04` | 5 | 5/5 |
+| z01 (8 GiB fill, ~9 %) | 3 | 3/3: rebuild ran, entries 16/16, free-list overlap 0, sha bad 0 |
+
+**Kill landing (c01s):** no kill landed mid-batch. Runs 1, 3, 5: kill at 20/25/35 ms, all 16 deletes already acked (~15 ms). Runs 2, 4: kill at 7/4 ms, before any ack; all 16 acked ~2 s later via the new primary. Timing matches the earlier node (17–26 ms batches), where 2 of 10 runs landed mid-batch; with 5 runs this is sampling, not a behavior change. Not a failure, but the baseline shows no mid-batch crash on this node. For the g03 crash runs I will scale delays to the measured deletion time as required.
+
+**Harness note:** `run_end` (`scripts/scenarios/common.sh`) computes `pass` from invariants 1–4 and fsck only; a scenario with extra checks folds them into `pass` itself afterwards (z01, z02 `clones_intact`/`vault_modes` at `z02-*.sh:109`). k01 and k02 follow the same pattern. (While working I briefly thought z02's extras were unenforced; they are enforced.)
+
+## 2026-10-22 — PG-level destruction phase, Phase 1 (C1–C3, k01, k02) — complete
+
+Details and citations: `notes/pgd/checks.md`. New scripts: `scripts/scenarios/k01-backdated-delete.sh`, `k02-rbd-snapshots.sh`, runner `pgd-phase1.sh`. Each ran on vanilla first (vault checks skipped), then on zc. All results in `results/pgd/`. Cluster left on the zc build.
+
+- **C1 (deletion time): no change needed.** Every path (repop, primary, recovery, copy fallback) takes `ceph_clock_now()` once in `vault_object` (`ReplicaVault.cc:306`) for both the name's `<sec>.<nsec>` and `rv.vaulted_at`; the client `mtime` only reaches the PG log entry. **k01: zc 3/3 pass**, 32 entries per run, every entry within 0.09 s of the OSD clock although each delete carried `mtime = now − 30 days`; a probe confirmed the OSD does record that backdated `mtime` on writes, so the test is meaningful. (The first k01 attempt failed in the script — `rados.WriteOp` is not a context manager — on both builds; fixed and rerun.)
+- **C2 (snapshots and the copy path): sharing persists after every snapshot is trimmed.** `_do_remove` un-shares only for generation (EC rollback) objects (`BlueStore.cc:17714`), never for snapshot clones. The sole-owner test §4.8 needs already exists there (`ref_map` comparison, `:17761–17790`); report only. **k02 (1 GiB RBD image, 4 snapshots, purged and trimmed, then `rbd rm`): copy share 100 % at 25 % overwrite, 98.8 % at 2 %, 0 % with no snapshots.** All 512 entries intact in every run; deep fsck clean. **`rbd rm` time: vanilla 1 s, zc rename 0 s, zc copy 57–141 s.**
+- **C3 (pool id 0): no change.** v19.2.3 never assigns pool 0 (`OSDMonitor.cc:8212–8214`, `OSDMap.h:680`), but a cluster created on Jewel or earlier kept its id-0 `rbd` pool through upgrades (verified in v10.2.11). The only effect is the per-pool omap estimate in `ceph df`, which vanilla already pollutes with SnapMapper omap. Rekeying vault omap to −1 is fsck-clean and format-neutral but makes vault omap invisible to vanilla tools; not recommended.
+
+## 2026-10-22 — PG-level destruction phase, Phase 2 (design, reading only) — **STOP: waiting for Vlad**
+
+Design: `notes/pgd/design.md` (questions 1–8 with citations, recommended v1 design, C3 proposal). No Ceph code was written or changed; `/data/ceph` is on `replicavault-zc` (`33b89ae`); branch `replicavault-pgd` not yet created.
+
+**Recommended v1:**
+- **Paths:** retain on pool deletion in both removal loops — `PG::do_delete_work` (`PG.cc:2675–2800`; covers pool deletion, size reduction, stray removal, and an OSD that was down during the deletion and boots later) and `OSD::recursive_remove_collection` (`OSD.cc:5068–5110`; boot-time corner case where `_make_pg` finds neither pool nor tombstone). Skip temp and pgmeta objects.
+- **OSDs:** every OSD holding the PG. The primary/retainer role of the last interval cannot be recovered from persisted state (`PastIntervals` keeps an unordered acting set, `osd_types.cc:3836–3839`; `info.stats.acting` is overwritten at the deletion epoch, `PeeringState.cc:589–595`). Cost: size × copies (3× at size 3) for the window.
+- **Shared blobs:** per-object move with the existing copy fallback (a). Correct everywhere and already tested, but **k02 shows any pool that ever had snapshots is ~100 % copy at ~two orders of magnitude over vanilla delete time.**
+- **Naming:** pool ids are never reused (`pool_max` monotonic). Add `rv.pool_name`, `rv.reason`, `rv.snap`, `rv.epoch`, `path=pgremove`, and the snap id in the vault name. All plain xattrs, no format change.
+- **Cost (inferred):** unshared objects ~1.0–1.5× vanilla wall time and ~1–3 KB RocksDB per object per holder; the 1 GiB vstart DB will not hold a 1M-object g05.
+- **Operational:** vault bytes count toward OSD fullness and `RAW USED` but appear under no pool in `ceph df` (paper text in design §7).
+- **C3:** no change.
+
+**Decisions for Vlad:**
+1. **Stray / size-reduction retention in v1?** In the normal case it protects nothing (the data is already on the new acting set) and costs a full copy of every moved PG. It buys something only if an attacker can make a stray removal destroy the *only* copy (e.g. size → 1, then `osd lost` / `force-create-pg` / `mark_unfound_lost`). I have not verified that such a sequence works. Proposal: g06 tests it on vanilla first; retain strays with the short window only if it does.
+2. **Every-holder retention** (3× at size 3 until asymmetric windows exist), or accept the fragility of a primary + retainer rule.
+3. **Shared blobs: (a) copy fallback now, given k02's cost, or (c) retire the whole collection for pool deletion** (O(1), no BlueStore risk, but a new "retired collection" state that `load_pgs` / `clear_temp_objects` must skip, and per-PG restore). (b), moving a clone family together, is efficient but an incomplete family makes fsck *abort* (`BlueStore.cc:9967–9969`); deferred.
+4. **Loop B hook** (`OSD.cc`): a second, PG-less hook point. I read CLAUDE.md rule 4 as allowing it (boot-time removal path); confirm.
+5. **g05 DB headroom:** larger DB files (e.g. 16 GiB per OSD on the SSD; `/` has 55 GiB free) or a smaller g05.
+
+**Other items:**
+- **Ground rule 1:** before reading CLAUDE.md I ran two read-only commands against the node0 cephadm cluster (`ceph -s`, `osd tree`; see the first 2026-10-22 entry). Nothing since.
+- c01s on this node: none of 5 kills landed mid-batch (sampling; Phase 0 entry above). g03 will scale its delays to the measured deletion time.
+- Found while reading, for the command-surface audit (out of scope): `mark_unfound_lost delete` and `osd force-create-pg` are destructive commands outside the paths traced here.
+- `CLAUDE.md` has your uncommitted edits; I left it uncommitted. Tell me if it should go to `main`.
+- Nothing pushed.
