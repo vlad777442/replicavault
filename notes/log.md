@@ -273,3 +273,22 @@ Design: `notes/pgd/design.md` (questions 1–8 with citations, recommended v1 de
 - Found while reading, for the command-surface audit (out of scope): `mark_unfound_lost delete` and `osd force-create-pg` are destructive commands outside the paths traced here.
 - `CLAUDE.md` has your uncommitted edits; I left it uncommitted. Tell me if it should go to `main`.
 - Nothing pushed.
+
+## 2026-10-27 — Vlad's decisions on the Phase 2 design; PGD_CRITERIA.md committed; Phase 3 started
+
+Vlad's decisions (verbatim summary of his message):
+1. **Strays / size reduction:** first run the g06 attack sequences on vanilla — size 1 + `osd lost` + `force-create-pg`, and `mark_unfound_lost delete` — and report whether any destroys the only copy. If none does, drop stray and size-reduction retention from v1 and say so in the report; F1 already covers c03.
+2. **Pool deletion: option (c), retire the collection**, not (a). Every holder retains. Hook Loop A and Loop B; instead of removing objects, mark the PG collection retired with ordinary state (pgmeta omap key or meta object; no new prefix or encoding), recording pool id, pool name, epoch and reason. `load_pgs`, `clear_temp_objects` and every other collection enumeration skip retired collections. Do the rest of vanilla's finish-deletion bookkeeping minus object and collection removal (check `try_finish_pg_delete`, `pg_num_history`, the final-pool-info tombstone, the SnapMapper keys; show nothing is left inconsistent). Keep the tombstone. Restore: read from a retired collection with the OSD stopped, write into a new pool; extend `vault-inspect.sh` and `vault-scan.py`. Document the downgrade caveat (a vanilla OSD booting on retired collections deletes them). Keep (a) only for paths needing per-object retention (strays, if step 1 says so). Defer (b).
+3. **Sole-owner unshare pulled into this phase:** before a move, run the `_do_remove` sole-owner test for each shared blob the onode references; if sole owner of all, unshare as `_do_remove` does, in the same txc, then move. New RVMoveTest cases (snapshot, overwrite, purge, trim, move: succeeds, deep fsck clean; live snapshot: still refuses). Rerun k02; expected ~100 % copy → near 0 % for purged-snapshot variants.
+4. **C3:** no change; keep the write-up.
+5. **g05:** 100k objects on this node with DB files sized to fit; 1M waits for the multi-host cluster.
+
+Then: write `PGD_CRITERIA.md`, show it, commit it, and continue with Phase 3 in this order: g06 vanilla attack test, pool deletion, sole-owner unshare.
+
+**PGD_CRITERIA.md** written from the CLAUDE.md template and these decisions, sent to Vlad, committed (frozen from that commit). Choices I made in filling it in, so they are visible:
+- "vault entry" for pool deletion is defined as the object in the retired collection; "holder" includes an OSD down during the deletion.
+- g03: ≥ 10 runs, **≥ 5 of them landed mid-deletion**, where "landed" means the killed OSD had retired some but not all of its PGs of the pool (from its log). Retirement is O(1) per PG, so this window is short; if I cannot land kills in it, that is reported, not waived.
+- Added a "retired collections stay put" condition (survive every OSD restarting; no PG instantiated for the deleted pool; HEALTH_OK).
+- Stray clause pre-registered for both g06 outcomes (≥ 5 runs per sequence if retention is needed).
+- Sole-owner: k02 purged-snapshot copy share **≤ 5 %**; fail if any live-snapshot clone is lost or corrupted.
+- The downgrade caveat is report-only, shown by test.
