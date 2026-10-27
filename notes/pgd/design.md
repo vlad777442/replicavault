@@ -372,16 +372,16 @@ and no tombstone" (`_make_pg` returns null, `OSD.cc:5345–5347`) a corner case 
 Loop B. For a deleted pool it cannot be reached by a running v19.2.3 OSD.
 `OSD::init` checks every PG collection of a pool missing from the current map
 for a tombstone, and aborts if there is none (`OSD.cc:3852–3868`). That runs
-before `clear_temp_objects` (`:3938`) and `load_pgs` (`:3947`). The one way past
+before `clear_temp_objects` (`:3933`) and `load_pgs` (`:3942`). The one way past
 it is a tombstone without an EC profile (dev release v13.0.2,
-`OSD.cc:5143–5147`).
+`OSD.cc:5145–5149`).
 
 For a deleted pool, Loop B is reached only through:
 - the `_remove` flag, which only `ceph-objectstore-tool` writes, between marking
   and removing (`tools/ceph_objectstore_tool.cc:538, 2069`), so after a crash of
   the tool;
 - `dne` (`epoch_created == 0`), e.g. an empty merge participant created with a
-  zeroed history (`OSD.cc:10795–10803`).
+  zeroed history (`OSD.cc:10796–10801`).
 
 The Loop B hook stays: it is cheap, and both of these exist. g03 exercises it by
 fault injection: it sets `_remove` on an unretired PG of a deleted pool on a
