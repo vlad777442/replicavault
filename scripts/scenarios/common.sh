@@ -324,7 +324,7 @@ print(json.dumps({"copies": copies, "bytes": nbytes}))' "$@"
 }
 
 # vault_mode: true iff the installed OSD build vaults (pilot "rv", phase 2 "p2",
-# zero-copy "zc" or its copy-mode control "zccopy")
+# zero-copy "zc" or its copy-mode control "zccopy", PG-destruction "pgd")
 vault_mode() {
-  [[ $MODE == rv || $MODE == p2 || $MODE == zc || $MODE == zccopy ]]
+  [[ $MODE == rv || $MODE == p2 || $MODE == zc || $MODE == zccopy || $MODE == pgd ]]
 }
