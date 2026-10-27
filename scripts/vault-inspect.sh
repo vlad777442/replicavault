@@ -16,10 +16,24 @@
 #                                                   the original name (or [name]); prints
 #                                                   JSON with the new object version
 #
-# Several OSD names may be given as "0,3" for dump/list; each is stopped in turn.
+#   vault-inspect.sh retired <osd>[,<osd>...]       JSON line per retired collection (pool
+#                                                   deletion, pgd build): its _rv_retired
+#                                                   marker and object counts
+#   vault-inspect.sh restore-retired <osd> <pgid>[,<pgid>...] <pool> [N]
+#                                                   read the objects of retired collections
+#                                                   (all, or the first N per collection)
+#                                                   with the OSD stopped, then write each
+#                                                   into existing pool <pool> as a new
+#                                                   object (data, user xattrs, omap; same
+#                                                   name, namespace and locator; a clone
+#                                                   as <name>@<snap>); JSON line per object
+#                                                   with the digests read back
+#
+# Several OSD names may be given as "0,3" for dump/list/retired; each is stopped in turn.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 export PYTHONPATH=$CEPH_BUILD/lib/cython_modules/lib.3${PYTHONPATH:+:$PYTHONPATH}
+export RV_SCRIPTS=$(cd "$(dirname "$0")" && pwd) CEPH_BUILD
 
 COT=$CEPH_BUILD/bin/ceph-objectstore-tool
 NS=replicavault
@@ -212,7 +226,82 @@ print(json.dumps({
 c.shutdown()
 EOF
     ;;
+  retired)
+    [[ $# -eq 1 ]] || die "usage: $0 retired <osd>[,<osd>...]"
+    IFS=, read -r -a osds <<<"$1"
+    for n in "${osds[@]}"; do
+      stop_for_inspection "$n"
+      python3 "$(dirname "$0")/vault-scan.py" "$COT" "$CEPH_BUILD/dev/osd$n" "$n" "$WORK/mnt$n" \
+        --retired-only --sample 0 | grep '"kind": "retired_collection"' || true
+      resume "$n"
+    done
+    ;;
+  restore-retired)
+    [[ $# -ge 3 ]] || die "usage: $0 restore-retired <osd> <pgid>[,<pgid>...] <pool> [N]"
+    n=$1 pgids=$2 target=$3 sample=${4:-}
+    sargs=(); [[ -n $sample ]] && sargs=(--sample "$sample")
+    stop_for_inspection "$n"
+    python3 "$(dirname "$0")/vault-scan.py" "$COT" "$CEPH_BUILD/dev/osd$n" "$n" "$WORK/mnt$n" \
+      --retired-only --pgids "$pgids" --export "$WORK/exp" "${sargs[@]}" > "$WORK/scan.jsonl"
+    resume "$n"
+    [[ -d $WORK/exp ]] || die "nothing exported from osd.$n for $pgids (not retired here?)"
+    python3 - "$WORK/exp" "$target" "$n" <<'EOF'
+import json, os, subprocess, sys, tempfile, rados
+sys.path.insert(0, os.environ["RV_SCRIPTS"])
+import rvdigest
+exp, target, osd = sys.argv[1:4]
+RADOS = [os.path.join(os.environ["CEPH_BUILD"], "bin", "rados"), "-c", os.environ["CEPH_CONF"]]
+c = rados.Rados(conffile=os.environ["CEPH_CONF"])
+c.connect(timeout=30)
+io = c.open_ioctx(target)
+for d in sorted(os.listdir(exp), key=int):
+    p = os.path.join(exp, d)
+    m = json.load(open(os.path.join(p, "meta.json")))
+    data = open(os.path.join(p, "data"), "rb").read()
+    xattrs = {k: bytes.fromhex(v) for k, v in json.load(open(os.path.join(p, "xattrs.json"))).items()}
+    om = json.load(open(os.path.join(p, "omap.json")))
+    header = bytes.fromhex(om["header"])
+    kv = {k: bytes.fromhex(v) for k, v in om["kv"].items()}
+    io.set_namespace(m["nspace"])
+    io.set_locator_key(m["key"])
+    name = m["name"] if m["snap"] == "head" else "%s@%s" % (m["name"], m["snap"])
+    io.write_full(name, data)
+    for k, v in xattrs.items():
+        io.set_xattr(name, k, v)
+    if kv:
+        with rados.WriteOpCtx() as op:
+            io.set_omap(op, tuple(kv), tuple(kv.values()))
+            io.operate_write_op(op, name)
+    # python-rados has no omap header calls: the rados CLI (text headers only)
+    loc = ["-N", m["nspace"]] + (["--object-locator", m["key"]] if m["key"] else [])
+    if header:
+        subprocess.run(RADOS + ["-p", target] + loc + ["setomapheader", name, header.decode()],
+                       check=True, capture_output=True)
+    # read back through librados
+    st = io.stat(name)[0]
+    back = io.read(name, st) if st else b""
+    bx = {k: v for k, v in io.get_xattrs(name)}
+    with rados.ReadOpCtx() as op:
+        it, _ = io.get_omap_vals(op, "", "", -1)
+        io.operate_read_op(op, name)
+        bkv = dict(it)
+    with tempfile.NamedTemporaryFile() as tf:
+        subprocess.run(RADOS + ["-p", target] + loc + ["getomapheader", name, tf.name],
+                       check=True, capture_output=True)
+        bh = open(tf.name, "rb").read()
+    r = {"osd": int(osd), "pgid": m["pgid"], "nspace": m["nspace"], "key": m["key"],
+         "name": m["name"], "snap": m["snap"], "restored_as": name, "pool": target,
+         "data_sha256": rvdigest.data_sha256(back),
+         "xattrs_sha256": rvdigest.xattrs_sha256(bx),
+         "omap_sha256": rvdigest.omap_sha256(bh, bkv)}
+    r["matches_disk"] = (r["data_sha256"] == m["data_sha256"] and
+                         r["xattrs_sha256"] == m["xattrs_sha256"] and
+                         r["omap_sha256"] == m["omap_sha256"])
+    print(json.dumps(r))
+c.shutdown()
+EOF
+    ;;
   *)
-    sed -n '2,19p' "$0"; exit 2
+    sed -n '2,32p' "$0"; exit 2
     ;;
 esac

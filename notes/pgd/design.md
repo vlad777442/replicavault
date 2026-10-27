@@ -237,3 +237,132 @@ Inside a PG, heads and clones share blobs. The per-object move refuses an object
 3. Option (a) now, (c) as the fallback for pool deletion, (b) deferred (§4). k02 makes this a real choice: with (a), deleting a pool that ever had snapshots copies nearly every object on every holder.
 4. Loop B hook (§1): it adds a second, PG-less hook point in `OSD.cc`. CLAUDE.md rule 4 allows boot-time removal paths.
 5. DB headroom for g05 (§5): the vstart DB is 1 GiB per OSD; 100k objects should fit, 1M will not.
+
+## Addendum (2026-10-27): retired-collection bookkeeping
+
+Findings from code reading before the session stopped. **Re-verified
+2026-10-27** against `33b89ae` (`/data/ceph/src` on node5): every line number
+below is correct as written.
+
+- `OSD::init` aborts the OSD if a PG collection of a deleted pool has no
+  final-pool-info tombstone (`OSD.cc:3852–3868`). Retired collections
+  therefore depend on keeping the tombstone. Nothing in the OSD ever removes
+  it, so keeping it needs no change.
+- `clear_info_log` removes the whole pgmeta object (`PGLog.cc:194–199`). A
+  retire marker in pgmeta's omap means keeping pgmeta, with the PG's info and
+  log. Alternative: put the marker in a meta object, and let pgmeta go.
+- Only three OSD sites enumerate collections: `init`, `clear_temp_objects`
+  and `load_pgs`. All three must skip retired collections.
+- SnapMapper keys of a deleted pool are never cleaned up otherwise:
+  `scrub_purged_snaps` skips them as "pool dne" (`OSD.cc:7357–7361`). So
+  retiring must still call `snap_mapper.remove_oid` per object, as vanilla
+  does. That is metadata only, but it is per object.
+
+Re-verification details (2026-10-27, all **verified**):
+
+- `OSD::init`: the block runs from the comment at `OSD.cc:3852` to
+  `ceph_abort()` at `:3868`; it is the first `list_collections` caller (`:3855`).
+- The tombstone (`make_final_pool_info_oid`) is written only at `OSD.cc:8327`
+  (`handle_osd_map`, in the same transaction as the map) and read at `:3861`
+  (`init`) and `:5133` (`_make_pg`). No code in `src/osd/` removes it.
+- `list_collections` is called in `src/osd/` only at `OSD.cc:3855` (`init`),
+  `:5015` (`clear_temp_objects`) and `:5291` (`load_pgs`).
+- `pg_num_history` is not touched by PG deletion: the pool's deletion is
+  logged when the map is consumed (`OSD.cc:8322`), and the history is pruned
+  with the oldest map (`:8294`). Retirement needs nothing there.
+- `OSD::try_finish_pg_delete` (`OSD.cc:5208–5240`) only detaches the PG from
+  its shard slot (it fails if the slot waits for a merge), un-primes split
+  children and adjusts the PG counters. It touches nothing on disk.
+- A retired pgid cannot be re-created by a late peering message. With no PG
+  in the slot, a peering event creates one only if
+  `osdmap->is_up_acting_osd_shard(token, whoami)` holds on the shard's
+  current map (`OSD.cc:11150–11166`). That map is never older than the PG's,
+  and the pool is gone from it. Mon creates also check the pool
+  (`:5394–5398`). Vanilla relies on the same guard after it removes the
+  collection.
+- The PG log reader skips every pgmeta omap key that starts with `_`
+  (`PGLog.h:1451–1453`; also `PGLog.cc:779, 927, 1096`). That is how the
+  existing `_remove` flag (`PG.cc:969–983`) coexists with the log.
+
+## Decision (2026-10-27): the retire marker lives in pgmeta's omap
+
+The marker is the omap key **`_rv_retired`** on the PG's pgmeta object. Its
+value is plain text, one `key=value` per line: `pool`, `pool_name` (hex),
+`pgid`, `epoch` (the PG's map epoch at retirement), `reason=pool_delete`,
+`path=pgremove`, `loop=A|B`, `trigger` (Loop B only), `osd`, `retired_at`
+(the OSD clock) and `objects`. This is ordinary pgmeta omap: no new prefix, no
+new encoding, nothing BlueStore interprets.
+
+Why pgmeta omap, not a meta object:
+
+1. **Precedent.** `load_pgs` already reads a pgmeta omap flag per collection,
+   `_remove`, through `PG::_has_removal_flag` (`PG.cc:969–983`,
+   `OSD.cc:5301–5302`). `is_retired` is the same read with a different key.
+2. **Same object, same transaction, same sequencer.** In Loop A the marker
+   goes into the final transaction of `do_delete_work`, which is queued on
+   the PG's own collection handle (`PG.cc:2783`). No transaction spans
+   collections, and the marker is never written ahead of or behind the
+   collection it describes.
+3. **No dangling state.** If a retired collection is ever removed (a vanilla
+   OSD after a downgrade, `ceph-objectstore-tool --op remove`), its marker
+   goes with it. A meta object would outlive it, and every reader would have
+   to cross-check the two.
+4. **What it costs: pgmeta stays.** `clear_info_log` is skipped, so the PG's
+   info, past intervals and rolled-forward log stay on disk. They are small
+   (bounded by `osd_max_pg_log_entries`), and they are useful: they record
+   `last_update`, the history and the last interval of the deleted PG. Nothing
+   reads them while the collection is retired, because all three
+   enumerations skip it before `peek_map_epoch`.
+
+The meta-object alternative only buys the removal of pgmeta, and it costs a
+second place to keep consistent. Not chosen.
+
+**When the marker is written.** In Loop A, only in the final transaction,
+after every batch has run `snap_mapper.remove_oid`. A crash before that
+leaves an unmarked collection with all its objects. On restart, `load_pgs`
+instantiates the PG from the tombstone and Loop A runs again from the start
+(`remove_oid` tolerates `-ENOENT`). A crash after it leaves a retired
+collection that every enumeration skips. No object is removed at any point,
+so no crash point loses data.
+
+**Loop A, `PG::do_delete_work`.** Retire iff `!get_osdmap()->have_pg_pool(pool)`
+(pool deletion; ids are never reused, §6). Otherwise vanilla (strays and size
+reduction; pending g06). In retire mode:
+- batches are listed and `snap_mapper.remove_oid` is called as before, but
+  `t.remove` is not;
+- the "list once more from the beginning" check is skipped, because the
+  objects are still there;
+- the final transaction writes `_rv_retired` instead of `clear_info_log` +
+  `remove_collection`;
+- then `try_finish_pg_delete` runs as in vanilla. If it loses the merge race
+  (not expected for a deleted pool), the marker is removed again and the PG
+  stays in `Deleting`, as vanilla's PG does. Vanilla re-creates the
+  collection at that point; retire never removed it.
+
+**Loop B, `OSD::recursive_remove_collection`.** `load_pgs` passes retire
+information when the collection is a PG collection (not temp) and its pool is
+not in the current map. That covers the `_remove` flag, `_make_pg` returning
+null (no tombstone) and `dne`. The loop runs `remove_oid` per object without
+`t.remove` and writes the marker instead of `remove_collection`. The pool
+name comes from the tombstone if one exists, else it is empty. The
+`ceph-objectstore-tool` caller is unchanged (default: vanilla removal).
+
+**Enumerations.** `init` skips a retired collection before the tombstone check,
+since a Loop B retirement has no tombstone. `clear_temp_objects` skips it,
+which leaves its temp objects. `load_pgs` skips it before the `_remove` flag
+check and `peek_map_epoch`.
+
+**Temp objects** in a retired collection are kept, along with everything else.
+They are never user data and they are rare. Keeping them makes "a retired
+collection is the PG as it was" literally true.
+
+**Cost.** Retirement is no longer O(1) per PG. It still lists every object
+and does a SnapMapper lookup for each one, writing only for clones. Only objects with
+`snap < CEPH_MAXSNAP` get SnapMapper keys (`PG.cc:1167`, `:320–343`,
+verified), so heads cost a lookup only. It does no data or onode I/O. g05 measures it.
+
+**Downgrade caveat** (report-only, PGD_CRITERIA). A vanilla OSD:
+- instantiates a retired collection that has a tombstone as a zombie PG and
+  deletes it (Loop A);
+- **aborts in `init`** on a Loop-B-retired collection without a tombstone
+  (`OSD.cc:3858–3868`).

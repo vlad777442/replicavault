@@ -2,6 +2,7 @@
 """Bulk vault scan of one stopped OSD through FuseStore.
 
   vault-scan.py <ceph-objectstore-tool> <osd-data-path> <osd-id> <mountpoint>
+                [--retired | --retired-only] [--export DIR] [--pgids P,...] [--sample N]
 
 Mounts the store read-only through `ceph-objectstore-tool --op fuse` (FuseStore:
 <coll>/all/<object>/{data,attr/,omap/,omap_header}), and prints one JSON line per
@@ -9,37 +10,76 @@ vault entry (meta collection, namespace replicavault): its rv.* attributes, the
 sha256 of its bytes, and whether those bytes were read without error (BlueStore
 verifies blob checksums on read). Unmounts on exit. One mount reads every entry, where
 vault-inspect.sh starts ceph-objectstore-tool twice per entry.
+
+Retired collections (pool deletion, pgd build; notes/pgd/design.md): a PG collection
+whose pgmeta object has the omap key _rv_retired. With --retired (in addition to the
+vault entries) or --retired-only, prints per retired collection
+  {"kind": "retired_collection", "osd", "coll", "pgid", "marker": {...}, "objects", "temp_objects"}
+and per object in it (not pgmeta, not temp objects)
+  {"kind": "retired_object", "osd", "pgid", "pool", "nspace", "key", "name", "snap",
+   "size", "data_sha256", "xattrs_sha256", "omap_sha256", "user_xattrs", "omap_keys",
+   "read_ok"}
+with digests as scripts/rvdigest.py defines them, so they compare with checksums
+recorded by the client. --pgids limits the scan to those PGs, and also prints
+  {"kind": "pg_collection", "osd", "coll", "pgid", "retired": false}
+for each of them that is present but not retired; --export DIR also
+writes each scanned object to DIR/<n>/{meta.json,data,xattrs.json,omap.json}
+(hex-encoded values) for an offline restore; --sample N exports and reports only
+the first N objects per collection.
 """
+import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 
-cot, path, osd, mnt = sys.argv[1:5]
-os.makedirs(mnt, exist_ok=True)
-proc = subprocess.Popen([cot, "--data-path", path, "--op", "fuse", "--mountpoint", mnt],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-try:
-    for _ in range(60):
-        if os.path.ismount(mnt):
-            break
-        time.sleep(0.5)
-    else:
-        print(json.dumps({"osd": int(osd), "error": "fuse mount failed"}))
-        sys.exit(1)
-    base = os.path.join(mnt, "meta", "all")
-    n = 0
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import rvdigest  # noqa: E402
+
+RETIRED_KEY = "_rv_retired"
+PG_COLL = re.compile(r"^(\d+)\.([0-9a-f]+)(s\d+)?_head$")
+
+
+def unescape(s):
+    """hobject_t's append_out_escaped, reversed (%xx -> byte)."""
+    out = bytearray()
+    i = 0
+    while i < len(s):
+        if s[i] == "%":
+            out.append(int(s[i + 1:i + 3], 16))
+            i += 3
+        else:
+            out += s[i].encode()
+            i += 1
+    return out.decode("utf-8", "surrogateescape")
+
+
+def parse_ghobject(d):
+    """'#pool:hash:ns:key:name:snap#[gen]' (ghobject_t operator<<) -> dict."""
+    inner = d[d.index("#") + 1:d.rindex("#")]
+    pool, h, ns, key, name, snap = inner.split(":")
+    return {"pool": int(pool), "hash": h, "nspace": unescape(ns), "key": unescape(key),
+            "name": unescape(name), "snap": snap}
+
+
+def read_file(p):
+    with open(p, "rb") as f:
+        return f.read()
+
+
+def scan_vault(base, osd):
     for d in os.listdir(base):
         if ":replicavault::" not in d:
             continue
         e = os.path.join(base, d)
-        rec = {"osd": int(osd), "vname": d.split("::", 1)[1].rsplit(":", 1)[0]}
+        rec = {"osd": osd, "vname": d.split("::", 1)[1].rsplit(":", 1)[0]}
         attrs = {}
         for a in os.listdir(os.path.join(e, "attr")):
             if a.startswith("rv."):
-                attrs[a] = open(os.path.join(e, "attr", a), "rb").read().decode(errors="replace")
+                attrs[a] = read_file(os.path.join(e, "attr", a)).decode(errors="replace")
         rec["rv"] = attrs
         try:
             h = hashlib.sha256()
@@ -57,10 +97,120 @@ try:
         lazy = attrs.get("rv.sha256") == "lazy"
         rec["intact"] = rec["read_ok"] and (lazy or attrs.get("rv.sha256") == rec.get("data_sha256"))
         print(json.dumps(rec))
-        n += 1
-finally:
-    subprocess.run(["fusermount", "-u", mnt], capture_output=True)
+
+
+def read_object(e):
+    """data, user xattrs and omap of FuseStore object dir e."""
+    data = read_file(os.path.join(e, "data"))
+    xattrs = {}
+    for a in os.listdir(os.path.join(e, "attr")):
+        # BlueStore stores user xattrs as "_<name>"; "_" (object_info) and
+        # "snapset" are the OSD's own
+        if a.startswith("_") and a != "_":
+            xattrs[a[1:]] = read_file(os.path.join(e, "attr", a))
+    header = b""
+    hp = os.path.join(e, "omap_header")
+    if os.path.exists(hp):
+        header = read_file(hp)
+    omap = {}
+    od = os.path.join(e, "omap")
+    if os.path.isdir(od):
+        for k in os.listdir(od):
+            omap[k] = read_file(os.path.join(od, k))
+    return data, xattrs, header, omap
+
+
+def scan_retired(mnt, osd, pgids, export, sample):
+    nexp = 0
+    for coll in sorted(os.listdir(mnt)):
+        m = PG_COLL.match(coll)
+        if not m:
+            continue
+        pgid = coll[:-len("_head")]
+        if pgids and pgid not in pgids:
+            continue
+        mk = os.path.join(mnt, coll, "pgmeta", "omap", RETIRED_KEY)
+        if not os.path.exists(mk):
+            if pgids:   # asked for this PG, and it is here but not retired
+                print(json.dumps({"kind": "pg_collection", "osd": osd, "coll": coll,
+                                  "pgid": pgid, "retired": False}))
+            continue
+        marker = dict(l.split("=", 1) for l in read_file(mk).decode().splitlines() if "=" in l)
+        if "pool_name" in marker:
+            marker["pool_name_decoded"] = bytes.fromhex(marker["pool_name"]).decode(errors="replace")
+        base = os.path.join(mnt, coll, "all")
+        nobj = ntemp = 0
+        for d in sorted(os.listdir(base)):
+            g = parse_ghobject(d)
+            if g["pool"] < 0:
+                ntemp += 1
+                continue
+            if g["name"] == "" and g["nspace"] == "" and g["key"] == "":
+                continue   # pgmeta
+            nobj += 1
+            if sample is not None and nobj > sample:
+                continue
+            rec = {"kind": "retired_object", "osd": osd, "pgid": pgid, "pool": g["pool"],
+                   "nspace": g["nspace"], "key": g["key"], "name": g["name"], "snap": g["snap"]}
+            try:
+                data, xattrs, header, omap = read_object(os.path.join(base, d))
+                rec.update(size=len(data), data_sha256=rvdigest.data_sha256(data),
+                           xattrs_sha256=rvdigest.xattrs_sha256(xattrs),
+                           omap_sha256=rvdigest.omap_sha256(header, omap),
+                           user_xattrs=len(xattrs), omap_keys=len(omap), read_ok=True)
+                if export:
+                    od = os.path.join(export, str(nexp))
+                    os.makedirs(od)
+                    with open(os.path.join(od, "data"), "wb") as f:
+                        f.write(data)
+                    json.dump({k: v.hex() for k, v in xattrs.items()},
+                              open(os.path.join(od, "xattrs.json"), "w"))
+                    json.dump({"header": header.hex(), "kv": {k: v.hex() for k, v in omap.items()}},
+                              open(os.path.join(od, "omap.json"), "w"))
+                    json.dump(rec, open(os.path.join(od, "meta.json"), "w"))
+                    nexp += 1
+            except OSError as ex:
+                rec.update(read_ok=False, error=str(ex))
+            print(json.dumps(rec))
+        print(json.dumps({"kind": "retired_collection", "osd": osd, "coll": coll, "pgid": pgid,
+                          "marker": marker, "objects": nobj, "temp_objects": ntemp}))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cot")
+    ap.add_argument("path")
+    ap.add_argument("osd", type=int)
+    ap.add_argument("mnt")
+    ap.add_argument("--retired", action="store_true")
+    ap.add_argument("--retired-only", action="store_true")
+    ap.add_argument("--export")
+    ap.add_argument("--pgids", default="")
+    ap.add_argument("--sample", type=int)
+    a = ap.parse_args()
+    os.makedirs(a.mnt, exist_ok=True)
+    proc = subprocess.Popen([a.cot, "--data-path", a.path, "--op", "fuse", "--mountpoint", a.mnt],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        proc.wait(timeout=60)
-    except subprocess.TimeoutExpired:
-        proc.kill()
+        for _ in range(60):
+            if os.path.ismount(a.mnt):
+                break
+            time.sleep(0.5)
+        else:
+            print(json.dumps({"osd": a.osd, "error": "fuse mount failed"}))
+            sys.exit(1)
+        if not a.retired_only:
+            scan_vault(os.path.join(a.mnt, "meta", "all"), a.osd)
+        if a.retired or a.retired_only:
+            pgids = set(filter(None, a.pgids.split(",")))
+            scan_retired(a.mnt, a.osd, pgids, a.export, a.sample)
+    finally:
+        subprocess.run(["fusermount", "-u", a.mnt], capture_output=True)
+        try:
+            proc.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+if __name__ == "__main__":
+    main()
