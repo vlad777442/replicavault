@@ -366,3 +366,30 @@ verified), so heads cost a lookup only. It does no data or onode I/O. g05 measur
   deletes it (Loop A);
 - **aborts in `init`** on a Loop-B-retired collection without a tombstone
   (`OSD.cc:3858–3868`).
+
+**Loop B reachability, corrected (2026-10-27, verified).** §1 called "pool gone
+and no tombstone" (`_make_pg` returns null, `OSD.cc:5345–5347`) a corner case of
+Loop B. For a deleted pool it cannot be reached by a running v19.2.3 OSD.
+`OSD::init` checks every PG collection of a pool missing from the current map
+for a tombstone, and aborts if there is none (`OSD.cc:3852–3868`). That runs
+before `clear_temp_objects` (`:3938`) and `load_pgs` (`:3947`). The one way past
+it is a tombstone without an EC profile (dev release v13.0.2,
+`OSD.cc:5143–5147`).
+
+For a deleted pool, Loop B is reached only through:
+- the `_remove` flag, which only `ceph-objectstore-tool` writes, between marking
+  and removing (`tools/ceph_objectstore_tool.cc:538, 2069`), so after a crash of
+  the tool;
+- `dne` (`epoch_created == 0`), e.g. an empty merge participant created with a
+  zeroed history (`OSD.cc:10795–10803`).
+
+The Loop B hook stays: it is cheap, and both of these exist. g03 exercises it by
+fault injection: it sets `_remove` on an unretired PG of a deleted pool on a
+killed OSD with `ceph-objectstore-tool set-omap`, as a crash inside
+`--op remove` would leave it.
+
+One more consequence: a `_remove`-flagged collection whose pool is still in the
+OSD's current map at boot is removed as in vanilla. That map can predate the
+deletion, for an OSD that was down when the pool was deleted. That is the tool's
+explicit "remove this PG" request (host access, out of scope), not a pool
+deletion, so it is left as is.
