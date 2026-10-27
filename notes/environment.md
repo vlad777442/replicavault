@@ -117,8 +117,11 @@ Disks (`lsblk -o NAME,SIZE,ROTA,MOUNTPOINT,MODEL`):
 ## PG-destruction phase dev node: node5 (from 2026-10-22) — the default for all scripts
 
 Vlad: "node5 is client" of the node0–node4 cephadm cluster; root ssh to every node. The vstart dev
-cluster and the canonical working copy (`/users/vlad777/research/replicavault`, owner vlad777) are
-on node5. node0's copy is a mirror.
+cluster, the Ceph source and builds are on node5. **The canonical git working copy is node0's**
+`/users/vlad777/research/replicavault` (from 2026-10-27; edits and commits happen there). node5's
+`/users/vlad777/research/replicavault` (owner vlad777) is the run copy: `scripts/` and `notes/` are
+rsynced node0 → node5 before a run, and new `results/` files are rsynced node5 → node0 to commit.
+Do not commit on node5.
 
 | Item | Value |
 |---|---|
