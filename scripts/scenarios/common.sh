@@ -50,7 +50,10 @@ scenario_init() {
   CEPH_GIT=$(rv_ceph_git)
   SCEN_START=$SECONDS
   log "scenario $SCENARIO: mode=$MODE ceph=$CEPH_GIT runs=$RUNS pool=$POOL"
-  trap 'ceph osd unset noout >/dev/null 2>&1 || true; rm -rf "$WORK"' EXIT
+  # a scenario that dies keeps the runs it completed: $OUT minus .json plus .partial.jsonl
+  trap 'ceph osd unset noout >/dev/null 2>&1 || true
+        [[ -n ${SCEN_FINISHED:-} || ! -s $RUNS_FILE ]] || cp "$RUNS_FILE" "${OUT%.json}.partial.jsonl"
+        rm -rf "$WORK"' EXIT
   wait_clean 600 || die "cluster not clean at start"
 }
 
@@ -221,6 +224,7 @@ EOF
 }
 
 scenario_finish() {
+  SCEN_FINISHED=1
   local deep='{"pass": null, "skipped": "RV_DEEP_FSCK_BATCH=0"}'
   if [[ ${RV_DEEP_FSCK_BATCH:-1} == 1 ]]; then
     log "batch deep fsck on every OSD"
