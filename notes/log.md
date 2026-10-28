@@ -292,3 +292,31 @@ Then: write `PGD_CRITERIA.md`, show it, commit it, and continue with Phase 3 in 
 - Stray clause pre-registered for both g06 outcomes (≥ 5 runs per sequence if retention is needed).
 - Sole-owner: k02 purged-snapshot copy share **≤ 5 %**; fail if any live-snapshot clone is lost or corrupted.
 - The downgrade caveat is report-only, shown by test.
+
+## 2026-10-27 (evening) — Phase 3: pool deletion by retired collections, sole-owner unshare
+
+**1. Addendum citations re-verified** against `33b89ae`, all correct (details in `notes/pgd/design.md`, addendum). **Marker decision:** pgmeta omap key `_rv_retired` (plain text), not a meta object. Reasons: same pattern as the `_remove` flag, same object/txc/sequencer as the collection, no dangling state. Cost: pgmeta (info, log) is kept. Also verified: a late peering message cannot re-create a retired pgid (`OSD.cc:11150–11166`); `pg_num_history` needs nothing; SnapMapper keys exist only for clones.
+
+**Finding (design §1 corrected):** for a deleted pool, Loop B's "no tombstone" case is unreachable: `OSD::init` aborts on a PG collection of a deleted pool without a tombstone (`OSD.cc:3852–3868`), before `load_pgs`. Loop B is reachable only via the `_remove` flag (ceph-objectstore-tool crash) and `dne`. The hook is kept; g03 exercises it by fault injection.
+
+**2. Ceph, branch `replicavault-pgd`** (node5 `/data/ceph`):
+- `7cc2f22` retirement. Loop A (`do_delete_work`) and Loop B (`recursive_remove_collection`) keep `snap_mapper.remove_oid` per object and skip `t.remove`. The final transaction writes `_rv_retired` instead of `clear_info_log` + `remove_collection`. The tombstone is kept. `init`, `clear_temp_objects` and `load_pgs` skip retired collections. Log line `replicavault: retired pool=… path=pgremove reason=pool_delete loop=A|B …` at commit. Strays and size reduction are unchanged.
+- `83219fc` sole-owner unshare. `can_move_to_collection` also accepts an onode that is the sole owner of all its shared blobs (`_do_remove`'s ref_map test); `_move_to_collection` unshares in the same txc, then moves. RVMoveTest **10/10** (7 old + `SoleOwnerAfterCloneTrimmed`, `SoleOwnerOnlyAfterEveryCloneTrimmed`, `LiveSnapshotStillRefused`), deep fsck clean in each, `/data/pgd-ostest/rvmove-pgd.out`. With `debug_bluestore=20`: refused while the clone lives (ref 2 vs 1), then "sole owner of 15 shared blob(s); unsharing".
+- `bin/ceph-osd.pgd` = `83219fc` (sha256 `befc620f1ddafee0`), used for every pgd run below.
+- Harness slip (no code issue): my first RVMoveTest run omitted `--plugin-dir`, so CompressionForced failed its precondition (no compressor plugin; documented in `notes/zc/phase2.md:47`). Rerun with it: pass.
+
+**3. Scripts:** `vault-scan.py --retired/--retired-only/--export/--pgids/--sample`; `rvdigest.py` (canonical data/xattr/omap digests); `vault-inspect.sh retired|restore-retired`; `use-build.sh pgd`; scenarios g01, g02, g03 (with Loop B injection), g04, g07, gx (downgrade caveat); runner `pgd-phase3.sh`; `pgd` added to `vault_mode`/`rvcheck.py`.
+
+**4. Vanilla first** (results in `results/pgd/`), all passed:
+
+| Scenario | Runs | Result |
+|---|---|---|
+| g01 | 1 | pass: 3,000 objects, deletion 17.2 s, no collection of the pool left on any OSD |
+| g02 | 1 | pass (osd.0 down during the deletion) |
+| g03 | 3 + calibration | pass; vanilla deletion of 6,000 objects 30.8 s; kills landed before/before/mid |
+| g04 | 1 | pass (600 objects, 3 snapshots, 2,400 versions) |
+| g07 | 2 | pass (rebuild ran, fsck/qfsck clean) |
+
+Script bugs found and fixed on the way: `lookup_snap` returns a `rados.Snap` (g04 writer); python-rados returns `None` for empty omap values (restore read-back). The first pgd g01 attempt hit the second one after its data check had **passed** (3,000 objects, 96/96 holder PGs retired and intact). I stopped it, fixed the read-back, and restarted the pgd runner from g01. The partial attempt's log is `/data/pgd-logs/phase3-pgd-attempt1.log` on node5.
+
+**Health baseline:** `BLUEFS_SPILLOVER` (1 GiB DB files) and `MGR_MODULE_DEPENDENCY` were present before this phase. The "HEALTH_OK" part of PGD_CRITERIA's stay-put condition is checked as "no health check beyond those two". I flag this as a deviation from the frozen wording; with these vstart DB sizes, a literal HEALTH_OK is not reachable.
