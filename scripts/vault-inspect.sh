@@ -284,7 +284,8 @@ for d in sorted(os.listdir(exp), key=int):
     with rados.ReadOpCtx() as op:
         it, _ = io.get_omap_vals(op, "", "", -1)
         io.operate_read_op(op, name)
-        bkv = dict(it)
+        # python-rados gives None for a zero-length value
+        bkv = {k: (v or b"") for k, v in it}
     with tempfile.NamedTemporaryFile() as tf:
         subprocess.run(RADOS + ["-p", target] + loc + ["getomapheader", name, tf.name],
                        check=True, capture_output=True)
