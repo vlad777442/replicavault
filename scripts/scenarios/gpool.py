@@ -130,7 +130,7 @@ def cmd_write(a):
         for k in range(1, a.snapshots + 1):
             sname = "%s-snap%d" % (a.prefix, k)
             io.create_snap(sname)
-            snapid = io.lookup_snap(sname)
+            snapid = io.lookup_snap(sname).snap_id
             # the content every object has at this snapshot
             for s in specs:
                 d = content[s["name"]]
