@@ -29,6 +29,8 @@ scenario_init g03-kill-mid-delete "$@"
 CHECK=$(g_check_mode)
 COUNT=${G03_COUNT:-6000}
 LOOPB=${G03_LOOPB:-1}
+TRIGGER=${G03_TRIGGER:-time}   # time | log (pgd only: kill relative to X's first retired line)
+[[ $TRIGGER == time || $CHECK == retire ]] || die "G03_TRIGGER=log needs the pgd build"
 mapfile -t OSDS < <(osd_ids)
 COT=$CEPH_BUILD/bin/ceph-objectstore-tool
 WIN=$WORK/windows.jsonl   # per OSD per run: {"osd", "first", "last"} seconds after rm
@@ -88,7 +90,7 @@ log "calibration: $(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); prin
 for run in $(seq 1 "$RUNS"); do
   X=${OSDS[$(( (run - 1) % ${#OSDS[@]} ))]}
   delay=$(pick_delay "$X")
-  run_begin "$run" "{\"objects\": $COUNT, \"kill_osd\": $X, \"kill_delay_s\": $delay, \"check\": \"$CHECK\"}"
+  run_begin "$run" "{\"objects\": $COUNT, \"kill_osd\": $X, \"kill_delay_s\": $delay, \"trigger\": \"$TRIGGER\", \"check\": \"$CHECK\"}"
   one_pool "$run"
   xpgs=$(python3 -c 'import json,sys; print(sum(int(sys.argv[2]) in a for a in json.load(open(sys.argv[1])).values()))' \
          "$WORK/holders-$run.json" "$X")
@@ -96,11 +98,36 @@ for run in $(seq 1 "$RUNS"); do
   xexp=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$exp" "$X")
   ceph osd set noout >/dev/null
   xpid=$(osd_pid "$X")
+  xoff0=$(stat -c %s "$CEPH_BUILD/out/osd.$X.log")
 
   # 2. delete, kill X after the delay
   t0=$(date +%s.%N)
   ceph osd pool rm "$P" "$P" --yes-i-really-really-mean-it >/dev/null || die "pool rm"
-  python3 -c 'import sys,time; t=float(sys.argv[1])+float(sys.argv[2]); time.sleep(max(0, t-time.time()))' "$t0" "$delay"
+  if [[ $TRIGGER == log ]]; then
+    # wait for X's first retired line of this pool, then a delay uniform in the
+    # first 3/4 of X's median retire burst (time-based delays miss the burst:
+    # its start varies by seconds between runs)
+    delay=$(python3 - "$CEPH_BUILD/out/osd.$X.log" "$xoff0" "$PID" "$WIN" "$X" "$t0" <<'EOF'
+import json, random, statistics, sys, time
+path, off, pid, win, x, t0 = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5], float(sys.argv[6])
+w = [json.loads(l) for l in open(win) if l.strip()]
+mine = [v for v in w if v["osd"] == x] or w
+burst = statistics.median(v["last"] - v["first"] for v in mine) if mine else 2.0
+pat = ("replicavault: retired pool=%s " % pid).encode()
+f = open(path, "rb"); f.seek(off); buf = b""
+while time.time() - t0 < 120:
+    buf += f.read()
+    if pat in buf:
+        break
+    buf = buf[-4096:]
+    time.sleep(0.005)
+time.sleep(random.uniform(0, 0.75 * burst))
+print(round(time.time() - t0, 3))
+EOF
+)
+  else
+    python3 -c 'import sys,time; t=float(sys.argv[1])+float(sys.argv[2]); time.sleep(max(0, t-time.time()))' "$t0" "$delay"
+  fi
   kill -KILL "$xpid"
   tk=$(date +%s.%N)
   for k in $(seq 1 60); do kill -0 "$xpid" 2>/dev/null || break; sleep 0.2; done
