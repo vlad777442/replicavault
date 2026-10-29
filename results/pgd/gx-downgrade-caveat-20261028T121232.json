@@ -1,0 +1,108 @@
+{
+ "scenario": "gx-downgrade-caveat",
+ "timestamp": "20261028T121232",
+ "mode": "pgd",
+ "ceph_git": "83219fc6ef598f5e49a88a5e71218406f1076aa6",
+ "osd_build_marker": "pgd 83219fc6ef598f5e49a88a5e71218406f1076aa6 befc620f1ddafee0",
+ "command": "scripts/scenarios/gx-downgrade-caveat.sh ",
+ "pool": "rvtest",
+ "duration_s": 200,
+ "summary": {
+  "runs": 1,
+  "runs_passed": 1,
+  "1_no_resurrection": {
+   "pass": 1,
+   "fail": 0,
+   "skipped": 0
+  },
+  "2_no_inconsistency": {
+   "pass": 1,
+   "fail": 0,
+   "skipped": 0
+  },
+  "3_vault_intact": {
+   "pass": 1,
+   "fail": 0,
+   "skipped": 0
+  },
+  "4_live_intact": {
+   "pass": 1,
+   "fail": 0,
+   "skipped": 0
+  }
+ },
+ "batch_deep_fsck": {
+  "pass": null,
+  "skipped": "RV_DEEP_FSCK_BATCH=0"
+ },
+ "result": "pass",
+ "runs": [
+  {
+   "run": 1,
+   "params": {
+    "objects": 300
+   },
+   "notes": {
+    "delete": {
+     "seconds": 4.479,
+     "rm_at": 1793211186.00947,
+     "expected_num_pgs": {
+      "0": 103,
+      "1": 87,
+      "2": 90,
+      "3": 93,
+      "4": 99,
+      "5": 104
+     }
+    }
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": [],
+     "entries": [],
+     "vault_lines_in_run": 0,
+     "disk_scan": "missing",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 194,
+   "gx": {
+    "osd": 3,
+    "x_pgs": 9,
+    "before": {
+     "retired": 9,
+     "unretired": 0
+    },
+    "after_vanilla_boot": {
+     "retired": 0,
+     "unretired": 0
+    },
+    "vanilla_log_lines_for_pool": 18,
+    "caveat_shown": true
+   },
+   "fsck_all": {
+    "pass": null,
+    "skipped": "RV_FSCK=off"
+   },
+   "pass": true
+  }
+ ]
+}

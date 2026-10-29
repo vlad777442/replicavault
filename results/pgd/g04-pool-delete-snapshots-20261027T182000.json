@@ -1,0 +1,183 @@
+{
+ "scenario": "g04-pool-delete-snapshots",
+ "timestamp": "20261027T182000",
+ "mode": "vanilla",
+ "ceph_git": "c92aebb279828e9c3c1f5d24613efca272649e62",
+ "osd_build_marker": "vanilla c92aebb279828e9c3c1f5d24613efca272649e62 ed7f38952385b609",
+ "command": "scripts/scenarios/g04-pool-delete-snapshots.sh ",
+ "pool": "rvtest",
+ "duration_s": 632,
+ "summary": {
+  "runs": 1,
+  "runs_passed": 1,
+  "1_no_resurrection": {
+   "pass": 1,
+   "fail": 0,
+   "skipped": 0
+  },
+  "2_no_inconsistency": {
+   "pass": 1,
+   "fail": 0,
+   "skipped": 0
+  },
+  "3_vault_intact": {
+   "pass": 0,
+   "fail": 0,
+   "skipped": 1
+  },
+  "4_live_intact": {
+   "pass": 1,
+   "fail": 0,
+   "skipped": 0
+  }
+ },
+ "batch_deep_fsck": {
+  "pass": true,
+  "deep": true,
+  "osds": {
+   "0": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 55
+   },
+   "1": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 35
+   },
+   "2": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 38
+   },
+   "3": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 37
+   },
+   "4": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 53
+   },
+   "5": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 39
+   }
+  }
+ },
+ "result": "pass",
+ "runs": [
+  {
+   "run": 1,
+   "params": {
+    "objects": 600,
+    "snapshots": 3,
+    "overwrite": 0.25,
+    "check": "remove"
+   },
+   "notes": {
+    "pool_stats": {
+     "objects": 1050,
+     "stored": 611620032,
+     "bytes_used": 1096163328
+    },
+    "delete": {
+     "seconds": 8.094,
+     "rm_at": 1793146862.1159,
+     "expected_num_pgs": {
+      "0": 43,
+      "1": 27,
+      "2": 27,
+      "3": 30,
+      "4": 37,
+      "5": 28
+     }
+    },
+    "retired_lines": {}
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": null,
+     "skipped": "mode=vanilla"
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 343,
+   "g04": {
+    "check": {
+     "mode": "remove",
+     "objects": 600,
+     "versions": 2400,
+     "pgs": 32,
+     "holder_pgs": 96,
+     "retired_collections": 0,
+     "unretired_collections": 0,
+     "pass": true
+    },
+    "clones": {
+     "retired_objects": 0,
+     "clones": 0
+    },
+    "stay_put": {
+     "pass": true,
+     "pool_pgs_listed": 0,
+     "new_health_checks": []
+    }
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 10
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 10
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 10
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 10
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 10
+     }
+    }
+   },
+   "pass": true
+  }
+ ]
+}

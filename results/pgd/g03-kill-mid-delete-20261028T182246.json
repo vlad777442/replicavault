@@ -1,0 +1,1786 @@
+{
+ "scenario": "g03-kill-mid-delete",
+ "timestamp": "20261028T182246",
+ "mode": "pgd",
+ "ceph_git": "83219fc6ef598f5e49a88a5e71218406f1076aa6",
+ "osd_build_marker": "pgd 83219fc6ef598f5e49a88a5e71218406f1076aa6 befc620f1ddafee0",
+ "command": "scripts/scenarios/g03-kill-mid-delete.sh ",
+ "pool": "rvtest",
+ "duration_s": 15325,
+ "summary": {
+  "runs": 10,
+  "runs_passed": 10,
+  "1_no_resurrection": {
+   "pass": 10,
+   "fail": 0,
+   "skipped": 0
+  },
+  "2_no_inconsistency": {
+   "pass": 10,
+   "fail": 0,
+   "skipped": 0
+  },
+  "3_vault_intact": {
+   "pass": 10,
+   "fail": 0,
+   "skipped": 0
+  },
+  "4_live_intact": {
+   "pass": 10,
+   "fail": 0,
+   "skipped": 0
+  }
+ },
+ "batch_deep_fsck": {
+  "pass": true,
+  "deep": true,
+  "osds": {
+   "0": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 1106
+   },
+   "1": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 899
+   },
+   "2": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 918
+   },
+   "3": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 1526
+   },
+   "4": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 1875
+   },
+   "5": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 1045
+   }
+  }
+ },
+ "result": "pass",
+ "runs": [
+  {
+   "run": 1,
+   "params": {
+    "objects": 6000,
+    "kill_osd": 0,
+    "kill_delay_s": 29.397,
+    "trigger": "log",
+    "check": "retire"
+   },
+   "notes": {
+    "kill": {
+     "at_s": 29.671
+    },
+    "landing": {
+     "x_pgs": 20,
+     "retired_at_kill": 18,
+     "unretired_at_kill": 2,
+     "done_at_kill": 18,
+     "landed_mid_deletion": true,
+     "where": "mid",
+     "unretired_pgids": [
+      "79.2",
+      "79.f"
+     ]
+    },
+    "loopb": {
+     "injected": true,
+     "pgid": "79.2"
+    },
+    "x_after_restart": {
+     "done": true,
+     "log": {
+      "retired_lines_after_restart": 2,
+      "loops": [
+       "A",
+       "B"
+      ],
+      "loop_b_lines": [
+       "retired pool=79 pg=79.2 osd=0 path=pgremove reason=pool_delete loop=B trigger=remove_flag epoch=8210 objects=213 pool_name=6730332d3230323631303238543138323234362d7231 r=0"
+      ]
+     }
+    }
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": [],
+     "entries": [],
+     "vault_lines_in_run": 0,
+     "disk_scan": "missing",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 791,
+   "g03": {
+    "check": {
+     "mode": "retire",
+     "objects": 6000,
+     "versions": 6000,
+     "pgs": 32,
+     "holder_pgs": 96,
+     "retired_collections": 96,
+     "unretired_collections": 0,
+     "entries_checked": 18000,
+     "missing_collections": [],
+     "n_missing_collections": 0,
+     "bad_markers": [],
+     "missing": [],
+     "n_missing": 0,
+     "mismatch": [],
+     "n_mismatch": 0,
+     "unreadable": [],
+     "retired_loops": {
+      "A": 95,
+      "B": 1
+     },
+     "retired_objects": 18000,
+     "unexpected_unretired": [],
+     "pass": true
+    },
+    "landing": {
+     "x_pgs": 20,
+     "retired_at_kill": 18,
+     "unretired_at_kill": 2,
+     "done_at_kill": 18,
+     "landed_mid_deletion": true,
+     "where": "mid",
+     "unretired_pgids": [
+      "79.2",
+      "79.f"
+     ]
+    },
+    "loopb": {
+     "pass": true,
+     "pgid": "79.2",
+     "retired_loops": {
+      "A": 95,
+      "B": 1
+     }
+    },
+    "calibration": {
+     "delete": {
+      "seconds": 32.755,
+      "rm_at": 1793233441.936891,
+      "expected_num_pgs": {
+       "0": 103,
+       "1": 87,
+       "2": 90,
+       "3": 93,
+       "4": 99,
+       "5": 104
+      }
+     },
+     "windows": [
+      {
+       "osd": "0",
+       "first": 23.0711088180542,
+       "last": 30.86410903930664,
+       "pgs": 20
+      },
+      {
+       "osd": "1",
+       "first": 19.068109035491943,
+       "last": 24.728108882904053,
+       "pgs": 16
+      },
+      {
+       "osd": "2",
+       "first": 15.70210886001587,
+       "last": 20.517108917236328,
+       "pgs": 14
+      },
+      {
+       "osd": "3",
+       "first": 19.79910898208618,
+       "last": 23.909108877182007,
+       "pgs": 15
+      },
+      {
+       "osd": "4",
+       "first": 17.66710901260376,
+       "last": 20.48210883140564,
+       "pgs": 13
+      },
+      {
+       "osd": "5",
+       "first": 21.817108869552612,
+       "last": 27.30510902404785,
+       "pgs": 18
+      }
+     ]
+    }
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 22
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 21
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 21
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 26
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 27
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 23
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 2,
+   "params": {
+    "objects": 6000,
+    "kill_osd": 1,
+    "kill_delay_s": 19.078,
+    "trigger": "log",
+    "check": "retire"
+   },
+   "notes": {
+    "kill": {
+     "at_s": 19.892
+    },
+    "landing": {
+     "x_pgs": 14,
+     "retired_at_kill": 7,
+     "unretired_at_kill": 7,
+     "done_at_kill": 7,
+     "landed_mid_deletion": true,
+     "where": "mid",
+     "unretired_pgids": [
+      "80.12",
+      "80.15",
+      "80.17",
+      "80.1a",
+      "80.6",
+      "80.7",
+      "80.9"
+     ]
+    },
+    "loopb": {
+     "injected": true,
+     "pgid": "80.12"
+    },
+    "x_after_restart": {
+     "done": true,
+     "log": {
+      "retired_lines_after_restart": 7,
+      "loops": [
+       "A",
+       "B"
+      ],
+      "loop_b_lines": [
+       "retired pool=80 pg=80.12 osd=1 path=pgremove reason=pool_delete loop=B trigger=remove_flag epoch=8275 objects=180 pool_name=6730332d3230323631303238543138323234362d7232 r=0"
+      ]
+     }
+    }
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": [],
+     "entries": [],
+     "vault_lines_in_run": 0,
+     "disk_scan": "missing",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 784,
+   "g03": {
+    "check": {
+     "mode": "retire",
+     "objects": 6000,
+     "versions": 6000,
+     "pgs": 32,
+     "holder_pgs": 96,
+     "retired_collections": 96,
+     "unretired_collections": 0,
+     "entries_checked": 18000,
+     "missing_collections": [],
+     "n_missing_collections": 0,
+     "bad_markers": [],
+     "missing": [],
+     "n_missing": 0,
+     "mismatch": [],
+     "n_mismatch": 0,
+     "unreadable": [],
+     "retired_loops": {
+      "A": 95,
+      "B": 1
+     },
+     "retired_objects": 18000,
+     "unexpected_unretired": [],
+     "pass": true
+    },
+    "landing": {
+     "x_pgs": 14,
+     "retired_at_kill": 7,
+     "unretired_at_kill": 7,
+     "done_at_kill": 7,
+     "landed_mid_deletion": true,
+     "where": "mid",
+     "unretired_pgids": [
+      "80.12",
+      "80.15",
+      "80.17",
+      "80.1a",
+      "80.6",
+      "80.7",
+      "80.9"
+     ]
+    },
+    "loopb": {
+     "pass": true,
+     "pgid": "80.12",
+     "retired_loops": {
+      "A": 95,
+      "B": 1
+     }
+    },
+    "calibration": null
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 23
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 22
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 22
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 26
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 27
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 23
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 3,
+   "params": {
+    "objects": 6000,
+    "kill_osd": 2,
+    "kill_delay_s": 21.659,
+    "trigger": "log",
+    "check": "retire"
+   },
+   "notes": {
+    "kill": {
+     "at_s": 23.385
+    },
+    "landing": {
+     "x_pgs": 17,
+     "retired_at_kill": 6,
+     "unretired_at_kill": 11,
+     "done_at_kill": 6,
+     "landed_mid_deletion": true,
+     "where": "mid",
+     "unretired_pgids": [
+      "81.0",
+      "81.10",
+      "81.12",
+      "81.15",
+      "81.1a",
+      "81.1c",
+      "81.2",
+      "81.4",
+      "81.6",
+      "81.a",
+      "81.c"
+     ]
+    },
+    "loopb": {
+     "injected": false
+    },
+    "x_after_restart": {
+     "done": true,
+     "log": {
+      "retired_lines_after_restart": 11,
+      "loops": [
+       "A"
+      ],
+      "loop_b_lines": []
+     }
+    }
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": [],
+     "entries": [],
+     "vault_lines_in_run": 0,
+     "disk_scan": "missing",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 792,
+   "g03": {
+    "check": {
+     "mode": "retire",
+     "objects": 6000,
+     "versions": 6000,
+     "pgs": 32,
+     "holder_pgs": 96,
+     "retired_collections": 96,
+     "unretired_collections": 0,
+     "entries_checked": 18000,
+     "missing_collections": [],
+     "n_missing_collections": 0,
+     "bad_markers": [],
+     "missing": [],
+     "n_missing": 0,
+     "mismatch": [],
+     "n_mismatch": 0,
+     "unreadable": [],
+     "retired_loops": {
+      "A": 96
+     },
+     "retired_objects": 18000,
+     "unexpected_unretired": [],
+     "pass": true
+    },
+    "landing": {
+     "x_pgs": 17,
+     "retired_at_kill": 6,
+     "unretired_at_kill": 11,
+     "done_at_kill": 6,
+     "landed_mid_deletion": true,
+     "where": "mid",
+     "unretired_pgids": [
+      "81.0",
+      "81.10",
+      "81.12",
+      "81.15",
+      "81.1a",
+      "81.1c",
+      "81.2",
+      "81.4",
+      "81.6",
+      "81.a",
+      "81.c"
+     ]
+    },
+    "loopb": {
+     "pass": null
+    },
+    "calibration": null
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 23
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 21
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 22
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 28
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 29
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 23
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 4,
+   "params": {
+    "objects": 6000,
+    "kill_osd": 3,
+    "kill_delay_s": 21.536,
+    "trigger": "log",
+    "check": "retire"
+   },
+   "notes": {
+    "kill": {
+     "at_s": 22.309
+    },
+    "landing": {
+     "x_pgs": 17,
+     "retired_at_kill": 3,
+     "unretired_at_kill": 14,
+     "done_at_kill": 3,
+     "landed_mid_deletion": true,
+     "where": "mid",
+     "unretired_pgids": [
+      "82.0",
+      "82.13",
+      "82.18",
+      "82.19",
+      "82.1b",
+      "82.1c",
+      "82.1e",
+      "82.1f",
+      "82.2",
+      "82.7",
+      "82.b",
+      "82.c",
+      "82.d",
+      "82.f"
+     ]
+    },
+    "loopb": {
+     "injected": true,
+     "pgid": "82.0"
+    },
+    "x_after_restart": {
+     "done": true,
+     "log": {
+      "retired_lines_after_restart": 14,
+      "loops": [
+       "A",
+       "B"
+      ],
+      "loop_b_lines": [
+       "retired pool=82 pg=82.0 osd=3 path=pgremove reason=pool_delete loop=B trigger=remove_flag epoch=8404 objects=190 pool_name=6730332d3230323631303238543138323234362d7234 r=0"
+      ]
+     }
+    }
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": [],
+     "entries": [],
+     "vault_lines_in_run": 0,
+     "disk_scan": "missing",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 818,
+   "g03": {
+    "check": {
+     "mode": "retire",
+     "objects": 6000,
+     "versions": 6000,
+     "pgs": 32,
+     "holder_pgs": 96,
+     "retired_collections": 96,
+     "unretired_collections": 0,
+     "entries_checked": 18000,
+     "missing_collections": [],
+     "n_missing_collections": 0,
+     "bad_markers": [],
+     "missing": [],
+     "n_missing": 0,
+     "mismatch": [],
+     "n_mismatch": 0,
+     "unreadable": [],
+     "retired_loops": {
+      "A": 95,
+      "B": 1
+     },
+     "retired_objects": 18000,
+     "unexpected_unretired": [],
+     "pass": true
+    },
+    "landing": {
+     "x_pgs": 17,
+     "retired_at_kill": 3,
+     "unretired_at_kill": 14,
+     "done_at_kill": 3,
+     "landed_mid_deletion": true,
+     "where": "mid",
+     "unretired_pgids": [
+      "82.0",
+      "82.13",
+      "82.18",
+      "82.19",
+      "82.1b",
+      "82.1c",
+      "82.1e",
+      "82.1f",
+      "82.2",
+      "82.7",
+      "82.b",
+      "82.c",
+      "82.d",
+      "82.f"
+     ]
+    },
+    "loopb": {
+     "pass": true,
+     "pgid": "82.0",
+     "retired_loops": {
+      "A": 95,
+      "B": 1
+     }
+    },
+    "calibration": null
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 22
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 22
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 22
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 27
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 30
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 23
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 5,
+   "params": {
+    "objects": 6000,
+    "kill_osd": 4,
+    "kill_delay_s": 21.817,
+    "trigger": "log",
+    "check": "retire"
+   },
+   "notes": {
+    "kill": {
+     "at_s": 29.211
+    },
+    "landing": {
+     "x_pgs": 22,
+     "retired_at_kill": 3,
+     "unretired_at_kill": 19,
+     "done_at_kill": 3,
+     "landed_mid_deletion": true,
+     "where": "mid",
+     "unretired_pgids": [
+      "83.0",
+      "83.10",
+      "83.13",
+      "83.14",
+      "83.17",
+      "83.19",
+      "83.1a",
+      "83.1b",
+      "83.1c",
+      "83.1d",
+      "83.1f",
+      "83.2",
+      "83.3",
+      "83.4",
+      "83.5",
+      "83.8",
+      "83.a",
+      "83.d",
+      "83.e"
+     ]
+    },
+    "loopb": {
+     "injected": false
+    },
+    "x_after_restart": {
+     "done": true,
+     "log": {
+      "retired_lines_after_restart": 19,
+      "loops": [
+       "A"
+      ],
+      "loop_b_lines": []
+     }
+    }
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": [],
+     "entries": [],
+     "vault_lines_in_run": 0,
+     "disk_scan": "missing",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 780,
+   "g03": {
+    "check": {
+     "mode": "retire",
+     "objects": 6000,
+     "versions": 6000,
+     "pgs": 32,
+     "holder_pgs": 96,
+     "retired_collections": 96,
+     "unretired_collections": 0,
+     "entries_checked": 18000,
+     "missing_collections": [],
+     "n_missing_collections": 0,
+     "bad_markers": [],
+     "missing": [],
+     "n_missing": 0,
+     "mismatch": [],
+     "n_mismatch": 0,
+     "unreadable": [],
+     "retired_loops": {
+      "A": 96
+     },
+     "retired_objects": 18000,
+     "unexpected_unretired": [],
+     "pass": true
+    },
+    "landing": {
+     "x_pgs": 22,
+     "retired_at_kill": 3,
+     "unretired_at_kill": 19,
+     "done_at_kill": 3,
+     "landed_mid_deletion": true,
+     "where": "mid",
+     "unretired_pgids": [
+      "83.0",
+      "83.10",
+      "83.13",
+      "83.14",
+      "83.17",
+      "83.19",
+      "83.1a",
+      "83.1b",
+      "83.1c",
+      "83.1d",
+      "83.1f",
+      "83.2",
+      "83.3",
+      "83.4",
+      "83.5",
+      "83.8",
+      "83.a",
+      "83.d",
+      "83.e"
+     ]
+    },
+    "loopb": {
+     "pass": null
+    },
+    "calibration": null
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 24
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 21
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 23
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 28
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 28
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 23
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 6,
+   "params": {
+    "objects": 6000,
+    "kill_osd": 5,
+    "kill_delay_s": 24.729,
+    "trigger": "log",
+    "check": "retire"
+   },
+   "notes": {
+    "kill": {
+     "at_s": 18.177
+    },
+    "landing": {
+     "x_pgs": 14,
+     "retired_at_kill": 2,
+     "unretired_at_kill": 12,
+     "done_at_kill": 2,
+     "landed_mid_deletion": true,
+     "where": "mid",
+     "unretired_pgids": [
+      "84.0",
+      "84.12",
+      "84.13",
+      "84.16",
+      "84.18",
+      "84.19",
+      "84.1c",
+      "84.1f",
+      "84.6",
+      "84.8",
+      "84.c",
+      "84.d"
+     ]
+    },
+    "loopb": {
+     "injected": true,
+     "pgid": "84.0"
+    },
+    "x_after_restart": {
+     "done": true,
+     "log": {
+      "retired_lines_after_restart": 12,
+      "loops": [
+       "A",
+       "B"
+      ],
+      "loop_b_lines": [
+       "retired pool=84 pg=84.0 osd=5 path=pgremove reason=pool_delete loop=B trigger=remove_flag epoch=8534 objects=205 pool_name=6730332d3230323631303238543138323234362d7236 r=0"
+      ]
+     }
+    }
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": [],
+     "entries": [],
+     "vault_lines_in_run": 0,
+     "disk_scan": "missing",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 794,
+   "g03": {
+    "check": {
+     "mode": "retire",
+     "objects": 6000,
+     "versions": 6000,
+     "pgs": 32,
+     "holder_pgs": 96,
+     "retired_collections": 96,
+     "unretired_collections": 0,
+     "entries_checked": 18000,
+     "missing_collections": [],
+     "n_missing_collections": 0,
+     "bad_markers": [],
+     "missing": [],
+     "n_missing": 0,
+     "mismatch": [],
+     "n_mismatch": 0,
+     "unreadable": [],
+     "retired_loops": {
+      "A": 95,
+      "B": 1
+     },
+     "retired_objects": 18000,
+     "unexpected_unretired": [],
+     "pass": true
+    },
+    "landing": {
+     "x_pgs": 14,
+     "retired_at_kill": 2,
+     "unretired_at_kill": 12,
+     "done_at_kill": 2,
+     "landed_mid_deletion": true,
+     "where": "mid",
+     "unretired_pgids": [
+      "84.0",
+      "84.12",
+      "84.13",
+      "84.16",
+      "84.18",
+      "84.19",
+      "84.1c",
+      "84.1f",
+      "84.6",
+      "84.8",
+      "84.c",
+      "84.d"
+     ]
+    },
+    "loopb": {
+     "pass": true,
+     "pgid": "84.0",
+     "retired_loops": {
+      "A": 95,
+      "B": 1
+     }
+    },
+    "calibration": null
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 24
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 22
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 23
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 30
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 29
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 25
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 7,
+   "params": {
+    "objects": 6000,
+    "kill_osd": 0,
+    "kill_delay_s": 19.014,
+    "trigger": "log",
+    "check": "retire"
+   },
+   "notes": {
+    "kill": {
+     "at_s": 23.511
+    },
+    "landing": {
+     "x_pgs": 17,
+     "retired_at_kill": 10,
+     "unretired_at_kill": 7,
+     "done_at_kill": 10,
+     "landed_mid_deletion": true,
+     "where": "mid",
+     "unretired_pgids": [
+      "85.0",
+      "85.1a",
+      "85.1c",
+      "85.1f",
+      "85.2",
+      "85.3",
+      "85.e"
+     ]
+    },
+    "loopb": {
+     "injected": false
+    },
+    "x_after_restart": {
+     "done": true,
+     "log": {
+      "retired_lines_after_restart": 7,
+      "loops": [
+       "A"
+      ],
+      "loop_b_lines": []
+     }
+    }
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": [],
+     "entries": [],
+     "vault_lines_in_run": 0,
+     "disk_scan": "missing",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 747,
+   "g03": {
+    "check": {
+     "mode": "retire",
+     "objects": 6000,
+     "versions": 6000,
+     "pgs": 32,
+     "holder_pgs": 96,
+     "retired_collections": 96,
+     "unretired_collections": 0,
+     "entries_checked": 18000,
+     "missing_collections": [],
+     "n_missing_collections": 0,
+     "bad_markers": [],
+     "missing": [],
+     "n_missing": 0,
+     "mismatch": [],
+     "n_mismatch": 0,
+     "unreadable": [],
+     "retired_loops": {
+      "A": 96
+     },
+     "retired_objects": 18000,
+     "unexpected_unretired": [],
+     "pass": true
+    },
+    "landing": {
+     "x_pgs": 17,
+     "retired_at_kill": 10,
+     "unretired_at_kill": 7,
+     "done_at_kill": 10,
+     "landed_mid_deletion": true,
+     "where": "mid",
+     "unretired_pgids": [
+      "85.0",
+      "85.1a",
+      "85.1c",
+      "85.1f",
+      "85.2",
+      "85.3",
+      "85.e"
+     ]
+    },
+    "loopb": {
+     "pass": null
+    },
+    "calibration": null
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 25
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 22
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 23
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 28
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 32
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 26
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 8,
+   "params": {
+    "objects": 6000,
+    "kill_osd": 1,
+    "kill_delay_s": 21.342,
+    "trigger": "log",
+    "check": "retire"
+   },
+   "notes": {
+    "kill": {
+     "at_s": 25.096
+    },
+    "landing": {
+     "x_pgs": 20,
+     "retired_at_kill": 2,
+     "unretired_at_kill": 18,
+     "done_at_kill": 2,
+     "landed_mid_deletion": true,
+     "where": "mid",
+     "unretired_pgids": [
+      "86.1",
+      "86.11",
+      "86.12",
+      "86.13",
+      "86.15",
+      "86.17",
+      "86.18",
+      "86.1b",
+      "86.1c",
+      "86.1d",
+      "86.1f",
+      "86.2",
+      "86.3",
+      "86.5",
+      "86.7",
+      "86.9",
+      "86.a",
+      "86.b"
+     ]
+    },
+    "loopb": {
+     "injected": true,
+     "pgid": "86.1"
+    },
+    "x_after_restart": {
+     "done": true,
+     "log": {
+      "retired_lines_after_restart": 18,
+      "loops": [
+       "A",
+       "B"
+      ],
+      "loop_b_lines": [
+       "retired pool=86 pg=86.1 osd=1 path=pgremove reason=pool_delete loop=B trigger=remove_flag epoch=8665 objects=233 pool_name=6730332d3230323631303238543138323234362d7238 r=0"
+      ]
+     }
+    }
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": [],
+     "entries": [],
+     "vault_lines_in_run": 0,
+     "disk_scan": "missing",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 808,
+   "g03": {
+    "check": {
+     "mode": "retire",
+     "objects": 6000,
+     "versions": 6000,
+     "pgs": 32,
+     "holder_pgs": 96,
+     "retired_collections": 96,
+     "unretired_collections": 0,
+     "entries_checked": 18000,
+     "missing_collections": [],
+     "n_missing_collections": 0,
+     "bad_markers": [],
+     "missing": [],
+     "n_missing": 0,
+     "mismatch": [],
+     "n_mismatch": 0,
+     "unreadable": [],
+     "retired_loops": {
+      "A": 95,
+      "B": 1
+     },
+     "retired_objects": 18000,
+     "unexpected_unretired": [],
+     "pass": true
+    },
+    "landing": {
+     "x_pgs": 20,
+     "retired_at_kill": 2,
+     "unretired_at_kill": 18,
+     "done_at_kill": 2,
+     "landed_mid_deletion": true,
+     "where": "mid",
+     "unretired_pgids": [
+      "86.1",
+      "86.11",
+      "86.12",
+      "86.13",
+      "86.15",
+      "86.17",
+      "86.18",
+      "86.1b",
+      "86.1c",
+      "86.1d",
+      "86.1f",
+      "86.2",
+      "86.3",
+      "86.5",
+      "86.7",
+      "86.9",
+      "86.a",
+      "86.b"
+     ]
+    },
+    "loopb": {
+     "pass": true,
+     "pgid": "86.1",
+     "retired_loops": {
+      "A": 95,
+      "B": 1
+     }
+    },
+    "calibration": null
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 24
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 24
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 23
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 28
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 31
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 26
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 9,
+   "params": {
+    "objects": 6000,
+    "kill_osd": 2,
+    "kill_delay_s": 24.667,
+    "trigger": "log",
+    "check": "retire"
+   },
+   "notes": {
+    "kill": {
+     "at_s": 25.318
+    },
+    "landing": {
+     "x_pgs": 18,
+     "retired_at_kill": 15,
+     "unretired_at_kill": 3,
+     "done_at_kill": 15,
+     "landed_mid_deletion": true,
+     "where": "mid",
+     "unretired_pgids": [
+      "87.11",
+      "87.16",
+      "87.c"
+     ]
+    },
+    "loopb": {
+     "injected": false
+    },
+    "x_after_restart": {
+     "done": true,
+     "log": {
+      "retired_lines_after_restart": 3,
+      "loops": [
+       "A"
+      ],
+      "loop_b_lines": []
+     }
+    }
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": [],
+     "entries": [],
+     "vault_lines_in_run": 0,
+     "disk_scan": "missing",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 756,
+   "g03": {
+    "check": {
+     "mode": "retire",
+     "objects": 6000,
+     "versions": 6000,
+     "pgs": 32,
+     "holder_pgs": 96,
+     "retired_collections": 96,
+     "unretired_collections": 0,
+     "entries_checked": 18000,
+     "missing_collections": [],
+     "n_missing_collections": 0,
+     "bad_markers": [],
+     "missing": [],
+     "n_missing": 0,
+     "mismatch": [],
+     "n_mismatch": 0,
+     "unreadable": [],
+     "retired_loops": {
+      "A": 96
+     },
+     "retired_objects": 18000,
+     "unexpected_unretired": [],
+     "pass": true
+    },
+    "landing": {
+     "x_pgs": 18,
+     "retired_at_kill": 15,
+     "unretired_at_kill": 3,
+     "done_at_kill": 15,
+     "landed_mid_deletion": true,
+     "where": "mid",
+     "unretired_pgids": [
+      "87.11",
+      "87.16",
+      "87.c"
+     ]
+    },
+    "loopb": {
+     "pass": null
+    },
+    "calibration": null
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 25
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 23
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 25
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 30
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 31
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 27
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 10,
+   "params": {
+    "objects": 6000,
+    "kill_osd": 3,
+    "kill_delay_s": 19.644,
+    "trigger": "log",
+    "check": "retire"
+   },
+   "notes": {
+    "kill": {
+     "at_s": 15.875
+    },
+    "landing": {
+     "x_pgs": 11,
+     "retired_at_kill": 11,
+     "unretired_at_kill": 0,
+     "done_at_kill": 11,
+     "landed_mid_deletion": false,
+     "where": "after",
+     "unretired_pgids": []
+    },
+    "loopb": {
+     "injected": false
+    },
+    "x_after_restart": {
+     "done": true,
+     "log": {
+      "retired_lines_after_restart": 0,
+      "loops": [],
+      "loop_b_lines": []
+     }
+    }
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": [],
+     "entries": [],
+     "vault_lines_in_run": 0,
+     "disk_scan": "missing",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 751,
+   "g03": {
+    "check": {
+     "mode": "retire",
+     "objects": 6000,
+     "versions": 6000,
+     "pgs": 32,
+     "holder_pgs": 96,
+     "retired_collections": 96,
+     "unretired_collections": 0,
+     "entries_checked": 18000,
+     "missing_collections": [],
+     "n_missing_collections": 0,
+     "bad_markers": [],
+     "missing": [],
+     "n_missing": 0,
+     "mismatch": [],
+     "n_mismatch": 0,
+     "unreadable": [],
+     "retired_loops": {
+      "A": 96
+     },
+     "retired_objects": 18000,
+     "unexpected_unretired": [],
+     "pass": true
+    },
+    "landing": {
+     "x_pgs": 11,
+     "retired_at_kill": 11,
+     "unretired_at_kill": 0,
+     "done_at_kill": 11,
+     "landed_mid_deletion": false,
+     "where": "after",
+     "unretired_pgids": []
+    },
+    "loopb": {
+     "pass": null
+    },
+    "calibration": null
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 26
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 22
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 24
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 30
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 31
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 25
+     }
+    }
+   },
+   "pass": true
+  }
+ ]
+}
