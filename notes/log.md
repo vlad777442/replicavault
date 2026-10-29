@@ -320,3 +320,51 @@ Then: write `PGD_CRITERIA.md`, show it, commit it, and continue with Phase 3 in 
 Script bugs found and fixed on the way: `lookup_snap` returns a `rados.Snap` (g04 writer); python-rados returns `None` for empty omap values (restore read-back). The first pgd g01 attempt hit the second one after its data check had **passed** (3,000 objects, 96/96 holder PGs retired and intact). I stopped it, fixed the read-back, and restarted the pgd runner from g01. The partial attempt's log is `/data/pgd-logs/phase3-pgd-attempt1.log` on node5.
 
 **Health baseline:** `BLUEFS_SPILLOVER` (1 GiB DB files) and `MGR_MODULE_DEPENDENCY` were present before this phase. The "HEALTH_OK" part of PGD_CRITERIA's stay-put condition is checked as "no health check beyond those two". I flag this as a deviation from the frozen wording; with these vstart DB sizes, a literal HEALTH_OK is not reachable.
+
+**5. pgd results** (`bin/ceph-osd.pgd` = `83219fc`; result files in `results/pgd/`, runner logs in `results/pgd/logs/`). No run lost or mismatched an entry; no format change.
+
+| Scenario | Runs | Result |
+|---|---|---|
+| g01 | 3 | 3/3 pass, batch deep fsck clean. Each run: 3,000 objects, 96/96 holder PGs retired, 0 missing, 0 mismatch; stay-put after restarting every OSD; restore of ≥200 objects matched data, xattrs and omap. Deletion 15.4 / 19.5 / 16.2 s (vanilla 17.2 s). |
+| g02 | 3 | 3/3 pass, deep fsck clean. The down OSD retired all its PGs after starting (11, 17, 18 PGs). |
+| g03, time-triggered (`…T211008`) | 12 + calibration | 12/12 pass, deep fsck clean. Landed **mid in 4**, before in 5, after in 3. Loop B injected and passed in the 4 mid runs. Short of the gate's 5. |
+| g03, log-triggered (`…T182246`) | 10 + calibration | 10/10 pass, deep fsck clean. Landed **mid in 9**, after in 1. Loop B injected and passed in 5. |
+| g04 | 3 | 3/3 pass, deep fsck clean. 2,400 versions per run, 1,350 clones retired, 0 missing. Deletion 8.9–9.6 s (vanilla 8.1 s). |
+| g07, first batch (`…T011904`) | 6 of 10 | runs 1–6 passed (below); stopped at run 7: osd.5 segfault (§7). |
+| g07, fresh batch (`…T045832`) | 10 | 10/10 pass, deep fsck clean. Rebuild in every run, free-list overlap 0, every retired object's digest verified (103–763 objects). Full fills: run 5 69 %, run 10 62 % (target 70 %). |
+| gx downgrade caveat | 1 | shown: osd.3 had retired 9/9 PGs; one boot on vanilla deleted all 9 (18 vanilla log lines for the pool). |
+| k02 25 % snaps + control | 2 | pass; snaps: 512 entries, `rename` 512, **copy share 0 %**; control: 512, copy 0 %; deep fsck clean. |
+| k02 2 % snaps | 1 | pass; 512 entries, copy share 0 %; deep fsck clean. |
+
+First g07 batch, per-run lines (the per-run JSON was lost when the scenario died: its EXIT trap removed WORK; fixed in `e752e46`, a dying scenario now writes `<result>.partial.jsonl`). From `results/pgd/logs/phase3-pgd.log`:
+```
+g07 run 1 osd.0: PASS  fsck=True qfsck=True rebuild=True objects=73 free_overlap=0 digests=True (checked 73) fill=19%
+g07 run 2 osd.1: PASS  fsck=True qfsck=True rebuild=True objects=136 free_overlap=0 digests=True (checked 136) fill=18%
+g07 run 3 osd.2: PASS  fsck=True qfsck=True rebuild=True objects=230 free_overlap=0 digests=True (checked 230) fill=19%
+g07 run 4 osd.3: PASS  fsck=True qfsck=True rebuild=True objects=327 free_overlap=0 digests=True (checked 327) fill=18%
+g07 run 5 osd.4: PASS  fsck=True qfsck=True rebuild=True objects=384 free_overlap=0 digests=True (checked 384) fill=70%
+g07 run 6 osd.5: PASS  fsck=True qfsck=True rebuild=True objects=451 free_overlap=0 digests=True (checked 451) fill=19%
+```
+
+**Retirement timing.** Per pool, pgd matches vanilla within run-to-run noise (g01 15.4–19.5 s vs 17.2 s; g03 6,000 objects 29.8 / 32.8 s vs 30.8 s; g04 8.9–9.6 s vs 8.1 s). Per OSD, the retirements come in one burst of 2.8–7.8 s for 13–20 PGs, starting 15.7–23.1 s after `pool rm`; that is **0.22–0.41 s per PG** of ~190 small objects (g03 calibrations). Most of the wall time is before the first retirement, which vanilla spends too (inferred: map propagation and the PG delete queue; not measured separately).
+
+## 2026-10-28 — Vlad's decisions on the interim report
+
+1. Stay-put: accepted as a disclosed deviation; name the two warnings, show them pre-existing, explain why they cannot clear; a RECENT_CRASH from osd.5 would not count as pre-existing.
+2. g03: run the second batch with log-triggered kills; report both batches in full, every run must pass; note retirement time per PG and per pool.
+3. osd.5 segfault: full backtrace in the report; check for frames in init, load_pgs, clear_temp_objects or their callees; try to reproduce on vanilla with the same restart pattern; keep the core; stop if it touches modified code.
+4. Report the first g07 batch's 6 runs alongside the fresh 10/10.
+
+**6. Stay-put health.** The two warnings, both present in the vanilla g01 and g02 runs of 2026-10-27 (`health_checks` in `results/pgd/g01-pool-delete-20261027T172847.json` and `g02-…-20261027T174326.json`, before any pgd run):
+- `BLUEFS_SPILLOVER`: the vstart 1 GiB DB devices; each OSD spills 103–170 MiB of RocksDB to the slow device. Clears only with larger DB devices (a cluster rebuild).
+- `MGR_MODULE_DEPENDENCY`: 12 mgr modules fail to load: the mgr picks up the distro `/lib/x86_64-linux-gnu/libcephfs.so.2`, which lacks `CommonSafeTimer<std::mutex>::cancel_event` from the source build. Clears only by fixing the library path of the vstart mgr.
+- **No RECENT_CRASH can appear:** the mgr `crash` module is one of the 12 that fail, so the osd.5 crash raised no health warning. Its absence is not evidence.
+The pgd stay-put checks (g01, g02) found no health check beyond these two.
+
+**7. osd.5 segfault, 2026-10-28 04:14:04** (pgd build, ~1 min after g07 run 6 restarted it, while g07 restarted the other OSDs). Full backtrace and the preceding events: `results/pgd/logs/osd5-segfault-20261028T041404.txt`.
+- Frames: `OSD::tick_without_osd_lock()+0x3b9` → `OSDSuperblock::get_newest_map()` → `interval_set<unsigned>::range_end()` → `std::_Rb_tree_decrement` (SIGSEGV), on the `safe_timer` thread. `addr2line` on `ceph-osd.pgd`: `OSD.cc:6492` and `osd_types.h:5555` (verified). No frame is in `init`, `load_pgs`, `clear_temp_objects`, the removal loops or anything they call; `git diff 33b89ae 83219fc -- src/osd/OSD.cc` has no hunk touching `superblock` or the tick (verified). `OSD.cc:6492` here is `OSD.cc:6436` in v19.2.3, identical.
+- Mechanism (inferred; both sides verified by reading): `tick_without_osd_lock` holds only `tick_timer_lock` (`OSD.cc:6450`; comment at `:6464` "osd_lock is not being held") and reads `superblock.maps` at `:6492`; `handle_osd_map` holds `osd_lock` (`:8153`) and mutates `superblock.maps` via `trim_maps` (`:8049`) and `insert_osdmap_epochs` (`:8352`). A read during a tree rebalance can walk a freed node. `:6492` runs only when a shard waits for a newer map than the OSD has, i.e. while a freshly booted OSD catches up on maps: the restart-all pattern.
+- Caveat: the crashed OSD had just booted, so `init`/`load_pgs` ran earlier in the same process, though not in the crashing call chain.
+- **No core exists:** node5's `core_pattern` pipes to apport, and the OSDs ran with `ulimit -c 0`; `/var/crash` and `/var/lib/apport/coredump` are empty. Deep fsck of osd.5 after the crash: clean.
+- It is the only "Caught signal" in any OSD log of this cluster.
+- Reproduction on vanilla: `scripts/scenarios/gx-restart-crash-repro.sh --cycles 40` (g07's restart-all pattern, 60 s settle, stop at first crash), with `core_pattern=/data/cores/core.%e.%p.%t` and `ulimit -c unlimited` (original pattern saved in `/data/pgd-logs/core_pattern.saved`, restored afterwards). Switching to vanilla deleted every retired collection still on disk (the downgrade caveat); their contents are in the result files. Result: pending.
