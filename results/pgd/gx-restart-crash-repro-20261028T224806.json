@@ -1,0 +1,83 @@
+{
+ "scenario": "gx-restart-crash-repro",
+ "timestamp": "20261028T224806",
+ "mode": "vanilla",
+ "ceph_git": "c92aebb279828e9c3c1f5d24613efca272649e62",
+ "osd_build_marker": "vanilla c92aebb279828e9c3c1f5d24613efca272649e62 ed7f38952385b609",
+ "command": "scripts/scenarios/gx-restart-crash-repro.sh ",
+ "pool": "rvtest",
+ "duration_s": 5490,
+ "summary": {
+  "runs": 1,
+  "runs_passed": 1,
+  "1_no_resurrection": {
+   "pass": 1,
+   "fail": 0,
+   "skipped": 0
+  },
+  "2_no_inconsistency": {
+   "pass": 1,
+   "fail": 0,
+   "skipped": 0
+  },
+  "3_vault_intact": {
+   "pass": 0,
+   "fail": 0,
+   "skipped": 1
+  },
+  "4_live_intact": {
+   "pass": 1,
+   "fail": 0,
+   "skipped": 0
+  }
+ },
+ "batch_deep_fsck": {
+  "pass": null,
+  "skipped": "RV_DEEP_FSCK_BATCH=0"
+ },
+ "result": "pass",
+ "runs": [
+  {
+   "run": 1,
+   "params": {
+    "cycles": 40,
+    "core_pattern": "/data/cores/core.%e.%p.%t",
+    "core_limit": "unlimited"
+   },
+   "notes": {},
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": null,
+     "skipped": "mode=vanilla"
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 5484,
+   "repro": {
+    "build": "vanilla",
+    "cycles_run": 40,
+    "crash": null
+   },
+   "fsck_all": {
+    "pass": null,
+    "skipped": "RV_FSCK=off"
+   },
+   "pass": true
+  }
+ ]
+}
