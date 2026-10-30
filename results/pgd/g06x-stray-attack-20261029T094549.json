@@ -1,0 +1,173 @@
+{
+ "scenario": "g06x-stray-attack",
+ "sequence": "x",
+ "timestamp": "20261029T094549",
+ "mode": "vanilla",
+ "ceph_git": "c92aebb279828e9c3c1f5d24613efca272649e62",
+ "osd_build_marker": "vanilla c92aebb279828e9c3c1f5d24613efca272649e62 ed7f38952385b609",
+ "command": "scripts/scenarios/g06-stray-attack.sh ",
+ "duration_s": 816,
+ "summary": {
+  "runs": 1,
+  "runs_destroying_only_copy": 0,
+  "only_copy_destroyed_per_run": [
+   0
+  ]
+ },
+ "runs": [
+  {
+   "run": 1,
+   "notes": {
+    "target": {
+     "pgid": "90.3",
+     "before": {
+      "state": "active+clean",
+      "up": [
+       4,
+       0,
+       2
+      ],
+      "acting": [
+       4,
+       0,
+       2
+      ],
+      "objects": 45,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "history_before": {
+      "state": "active+clean",
+      "epoch_created": 10042,
+      "last_epoch_started": 10046,
+      "num_objects": 45
+     }
+    },
+    "force_create": "pg  now creating, ok",
+    "after_60s": {
+     "pg": {
+      "state": "active+clean",
+      "up": [
+       4,
+       0,
+       2
+      ],
+      "acting": [
+       4,
+       0,
+       2
+      ],
+      "objects": 45,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "history": {
+      "state": "active+clean",
+      "epoch_created": 10042,
+      "last_epoch_started": 10046,
+      "num_objects": 45
+     },
+     "pool_flags": "hashpspool,creating",
+     "primary_create_lines": [
+      "2026-10-29T09:46:25.394-0600 78ea43c006c0  7 osd.4 10046 handle_fast_pg_create pg_create2(e10047 {90.3=10046,2026-10-29T09:46:25.103502-0600}) from mon.0",
+      "2026-10-29T09:46:25.394-0600 78ea43c006c0 20 osd.4 10046 handle_fast_pg_create 90.3 e10046@2026-10-29T09:46:25.103502-0600 history ec=10046/10046 lis/c=0/0 les/c/f=0/0/0 sis=10046 pi ([0,0] all_participants={} intervals=[])"
+     ]
+    },
+    "pg_num_change_while_creating": "set pool 90 pg_num to 16",
+    "pg_num_after": 8,
+    "pool_flags_before_pg_num": "hashpspool,creating"
+   },
+   "check": {
+    "target": "90.3",
+    "target_v1": {
+     "objects": 45,
+     "with_copy": 45,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/pg_object": 45,
+      "2/pg_object": 17,
+      "4/pg_object": 17
+     },
+     "vault_copies": 0
+    },
+    "target_v1_overwritten": {
+     "objects": 0,
+     "with_copy": 0,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {},
+     "vault_copies": 0
+    },
+    "control_other_pgs": {
+     "objects": 255,
+     "with_copy": 241,
+     "no_copy": 14,
+     "no_copy_names": [
+      "g06x-20261029T094549-r1-13",
+      "g06x-20261029T094549-r1-21",
+      "g06x-20261029T094549-r1-30",
+      "g06x-20261029T094549-r1-72",
+      "g06x-20261029T094549-r1-98",
+      "g06x-20261029T094549-r1-161",
+      "g06x-20261029T094549-r1-167",
+      "g06x-20261029T094549-r1-178",
+      "g06x-20261029T094549-r1-204",
+      "g06x-20261029T094549-r1-205",
+      "g06x-20261029T094549-r1-247",
+      "g06x-20261029T094549-r1-258",
+      "g06x-20261029T094549-r1-271",
+      "g06x-20261029T094549-r1-294"
+     ],
+     "copies_by_osd": {
+      "0/pg_object": 226,
+      "1/pg_object": 28,
+      "2/pg_object": 60,
+      "3/pg_object": 34,
+      "4/pg_object": 57,
+      "5/pg_object": 72
+     },
+     "vault_copies": 0
+    },
+    "collections": [
+     {
+      "osd": 0,
+      "pgid": "90.3",
+      "retired": false,
+      "objects": 45
+     },
+     {
+      "osd": 2,
+      "pgid": "90.3",
+      "retired": false,
+      "objects": 17
+     },
+     {
+      "osd": 4,
+      "pgid": "90.3",
+      "retired": false,
+      "objects": 17
+     }
+    ],
+    "vault_entries_scanned": 4060,
+    "live_target": {
+     "readable": 45,
+     "errors": {},
+     "matches_v1": 45,
+     "matches_v2": 0
+    },
+    "live_control": {
+     "objects": 255,
+     "matches_v1": 255
+    },
+    "only_copy_destroyed": 0
+   },
+   "duration_s": 810,
+   "health_after": [
+    "BLUEFS_SPILLOVER",
+    "MGR_MODULE_DEPENDENCY"
+   ],
+   "only_copy_destroyed": 0
+  }
+ ]
+}

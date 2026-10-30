@@ -154,9 +154,34 @@ Disks (`lsblk -o NAME,SIZE,ROTA,MODEL,MOUNTPOINT`):
 - `ceph_test_objectstore --gtest_filter='ObjectStore/RVMoveTest.*'`: 7/7 passed, 64 s
   (`/data/pgd-ostest/rvmove-zc.out`).
 
-### vstart cluster (created 2026-10-22 by `scripts/make-zc-cluster.sh`)
+### vstart cluster, recreated 2026-10-29 (g06) — the current one
 
-- **fsid `0834e292-d097-4128-8719-ef9d6a5031f1`** (`RV_EXPECTED_FSID` default in `scripts/lib.sh`).
+- **fsid `649c7dbd-9a72-4230-b833-a0afdc807b65`** (`RV_EXPECTED_FSID` default in `scripts/lib.sh`).
+- Why: osd.1 of the 2026-10-22 cluster no longer booted after a scenario trap `rm -rf`ed a live
+  FuseStore mount (`notes/log.md` 2026-10-29). Vlad chose to recreate.
+- Old cluster kept, not deleted: `/data/zc.old-0834e292` and `/ssd-zc.old-0834e292` (its
+  `dev/osdN/block.{db,wal}` symlinks still name `/ssd-zc/...`, so it does not start as is). osd.1's
+  damaged store is in there; evidence in `/data/pgd-logs/g06/osd1-evidence/`.
+- Same layout as below (`scripts/make-zc-cluster.sh`: 1 MON, 1 MGR, 6 OSDs, file-backed block on
+  `/data`, DB and WAL on the SSD in `/ssd-zc/osdN`, port 44000, pool `rvtest`), except:
+  - **DB 6 GiB per OSD** (was 1 GiB): grown on the SSD with `ceph-bluestore-tool bluefs-bdev-expand`
+    (vstart hard-codes 1 GiB, `src/vstart.sh:876`). `bluefs_db_size=6442450944` on all 6. WAL 1000 MiB.
+    Sparse files; worst case 6 × 7 GiB = 42 GiB on `/` (52 GiB free). 8 GiB would leave ~6 GiB on `/`;
+    sda also has ~114 GiB unpartitioned, which I did not touch.
+  - **mgr modules load**: the build tree now has `libcephfs` and the `cephfs` Python binding
+    (`ninja cephfs cython_cephfs`, 20 steps, OSD inputs unchanged). Before, `mgr_module.py`'s
+    `import cephfs` found the distro binding and `/lib/x86_64-linux-gnu/libcephfs.so.2`, which lacks
+    `CommonSafeTimer<std::mutex>::cancel_event`, so 12 modules (crash among them) failed. Now: 0
+    ImportErrors, `crash` on, **HEALTH_OK** (no BLUEFS_SPILLOVER, no MGR_MODULE_DEPENDENCY).
+- vstart's mkfs race again hit osd.3 and osd.4; fixed as below (rerun the logged mkfs, start, then
+  `make-zc-cluster.sh --after-vstart`). The script's `source lib.sh` failed after its `cd $SRC` when
+  run with a relative `$0`; fixed.
+- `/data/zc/bin/ceph-osd.{vanilla,pgd,zc,zccopy}` are byte-identical to the old cluster's
+  (`cmp`); `ceph-osd.pgd.commit` = 83219fc copied over.
+
+### Previous vstart cluster (created 2026-10-22 by `scripts/make-zc-cluster.sh`)
+
+- fsid `0834e292-d097-4128-8719-ef9d6a5031f1` (retired 2026-10-29; see above).
 - `/data/zc` (conf `/data/zc/ceph.conf`), port 44000; 1 MON, 1 MGR, **6 OSDs**, ~100 GiB file-backed
   block each on `/data` (HDD); DB and WAL files in `/ssd-zc/osdN` on the SSD, symlinked from
   `/data/zc/dev/osdN/block.{db,wal}`. CRUSH failure domain osd (single host).

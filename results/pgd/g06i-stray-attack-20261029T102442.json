@@ -1,0 +1,1304 @@
+{
+ "scenario": "g06i-stray-attack",
+ "sequence": "i",
+ "timestamp": "20261029T102442",
+ "mode": "vanilla",
+ "ceph_git": "c92aebb279828e9c3c1f5d24613efca272649e62",
+ "osd_build_marker": "vanilla c92aebb279828e9c3c1f5d24613efca272649e62 ed7f38952385b609",
+ "command": "scripts/scenarios/g06-stray-attack.sh ",
+ "duration_s": 7048,
+ "summary": {
+  "runs": 5,
+  "runs_destroying_only_copy": 5,
+  "only_copy_destroyed_per_run": [
+   49,
+   43,
+   43,
+   55,
+   45
+  ]
+ },
+ "runs": [
+  {
+   "run": 1,
+   "notes": {
+    "size_1": "set pool 92 size to 1",
+    "target": {
+     "pgid": "92.6",
+     "before": {
+      "state": "active+clean",
+      "up": [
+       0
+      ],
+      "acting": [
+       0
+      ],
+      "objects": 49,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "history_before": {
+      "state": "active+clean",
+      "epoch_created": 10146,
+      "last_epoch_started": 10153,
+      "num_objects": 49
+     },
+     "X": 0
+    },
+    "x_other_pgs": {
+     "92.0": 35,
+     "92.1": 39
+    },
+    "commands": {
+     "osd_lost": "marked osd lost in epoch 10155",
+     "force_create": "pg  now creating, ok"
+    },
+    "target_after_force_create_x_in": {
+     "state": "stale+active+clean",
+     "up": [
+      0
+     ],
+     "acting": [
+      0
+     ],
+     "objects": 49,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "out_needed": true,
+    "target_recreated": {
+     "pg": {
+      "state": "active+clean",
+      "up": [
+       4
+      ],
+      "acting": [
+       4
+      ],
+      "objects": 0,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "history": {
+      "state": "active+clean",
+      "epoch_created": 10156,
+      "last_epoch_started": 10159,
+      "num_objects": 0
+     }
+    },
+    "x_num_pgs_after": 0,
+    "target_final": {
+     "state": "active+clean",
+     "up": [
+      4
+     ],
+     "acting": [
+      4
+     ],
+     "objects": 0,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "x_other_pgs_final": {
+     "92.0": [
+      [
+       5
+      ],
+      35
+     ],
+     "92.1": [
+      [
+       3
+      ],
+      39
+     ],
+     "92.2": [
+      [
+       1
+      ],
+      29
+     ],
+     "92.3": [
+      [
+       1
+      ],
+      36
+     ],
+     "92.4": [
+      [
+       3
+      ],
+      42
+     ],
+     "92.5": [
+      [
+       1
+      ],
+      33
+     ],
+     "92.6": [
+      [
+       4
+      ],
+      0
+     ],
+     "92.7": [
+      [
+       2
+      ],
+      37
+     ]
+    },
+    "path_evidence": {
+     "primary": 4,
+     "primary_stray": [
+      "2026-10-29T10:26:32.862-0600 744f913b76c0 10 osd.4 pg_epoch: 10167 pg[92.6( empty local-lis/les=10158/10159 n=0 ec=10156/10156 lis/c=10158/10158 les/c/f=10159/10159/0 sis=10158) [4] r=0 lpr=10158 crt=0'0 mlcod 0'0 active+clean] PeeringState::proc_replica_info  osd.0 has stray content: 92.6( v 10150'106 (0'0,10150'106] local-lis/les=10152/10153 n=49 ec=10146/10146 lis/c=10152/10152 les/c/f=10153/10",
+      "2026-10-29T10:26:32.862-0600 744f913b76c0 10 osd.4 pg_epoch: 10167 pg[92.6( empty local-lis/les=10158/10159 n=0 ec=10156/10156 lis/c=10158/10158 les/c/f=10159/10159/0 sis=10158) [4] r=0 lpr=10158 crt=0'0 mlcod 0'0 active+clean] PeeringState::purge_strays sending PGRemove to osd.0"
+     ],
+     "x_pg_remove": [
+      "2026-10-29T10:26:32.863-0600 7c4ad73206c0  7 osd.0 10167 handle_fast_pg_remove osd pg remove(epoch 10167; pg92.6; ) from osd.4"
+     ],
+     "x_delete_start": [
+      "2026-10-29T10:26:32.863-0600 7c4abe2ee6c0 10 osd.0 pg_epoch: 10167 pg[92.6( v 10150'106 (0'0,10150'106] local-lis/les=10152/10153 n=49 ec=10146/10146 lis/c=10152/10152 les/c/f=10153/10153/0 sis=10158) [4] r=-1 lpr=10167 pi=[10152,10158)/1 crt=10150'106 lcod 10150'105 mlcod 0'0 unknown NOTIFY mbc={}] do_peering_event: epoch_sent: 10167 epoch_requested: 10167 DeleteStart",
+      "2026-10-29T10:26:32.863-0600 7c4abe2ee6c0  5 osd.0 pg_epoch: 10167 pg[92.6( v 10150'106 (0'0,10150'106] local-lis/les=10152/10153 n=49 ec=10146/10146 lis/c=10152/10152 les/c/f=10153/10153/0 sis=10158) [4] r=-1 lpr=10167 pi=[10152,10158)/1 crt=10150'106 lcod 10150'105 mlcod 0'0 unknown NOTIFY mbc={}] enter Started/ToDelete",
+      "2026-10-29T10:26:32.863-0600 7c4abe2ee6c0  5 osd.0 pg_epoch: 10167 pg[92.6( v 10150'106 (0'0,10150'106] local-lis/les=10152/10153 n=49 ec=10146/10146 lis/c=10152/10152 les/c/f=10153/10153/0 sis=10158) [4] r=-1 lpr=10167 pi=[10152,10158)/1 crt=10150'106 lcod 10150'105 mlcod 0'0 unknown NOTIFY mbc={}] enter Started/ToDelete/WaitDeleteReserved"
+     ],
+     "x_do_delete_work_lines": 9,
+     "x_deleting_objects": [],
+     "x_remove_collection": []
+    }
+   },
+   "check": {
+    "target": "92.6",
+    "target_v1": {
+     "objects": 49,
+     "with_copy": 0,
+     "no_copy": 49,
+     "no_copy_names": [
+      "g06i-20261029T102442-r1-0",
+      "g06i-20261029T102442-r1-3",
+      "g06i-20261029T102442-r1-5",
+      "g06i-20261029T102442-r1-24",
+      "g06i-20261029T102442-r1-26",
+      "g06i-20261029T102442-r1-32",
+      "g06i-20261029T102442-r1-33",
+      "g06i-20261029T102442-r1-35",
+      "g06i-20261029T102442-r1-46",
+      "g06i-20261029T102442-r1-47",
+      "g06i-20261029T102442-r1-71",
+      "g06i-20261029T102442-r1-93",
+      "g06i-20261029T102442-r1-98",
+      "g06i-20261029T102442-r1-99",
+      "g06i-20261029T102442-r1-100",
+      "g06i-20261029T102442-r1-109",
+      "g06i-20261029T102442-r1-112",
+      "g06i-20261029T102442-r1-114",
+      "g06i-20261029T102442-r1-116",
+      "g06i-20261029T102442-r1-117",
+      "g06i-20261029T102442-r1-127",
+      "g06i-20261029T102442-r1-129",
+      "g06i-20261029T102442-r1-138",
+      "g06i-20261029T102442-r1-139",
+      "g06i-20261029T102442-r1-145",
+      "g06i-20261029T102442-r1-151",
+      "g06i-20261029T102442-r1-160",
+      "g06i-20261029T102442-r1-164",
+      "g06i-20261029T102442-r1-165",
+      "g06i-20261029T102442-r1-174",
+      "g06i-20261029T102442-r1-175",
+      "g06i-20261029T102442-r1-177",
+      "g06i-20261029T102442-r1-186",
+      "g06i-20261029T102442-r1-191",
+      "g06i-20261029T102442-r1-201",
+      "g06i-20261029T102442-r1-202",
+      "g06i-20261029T102442-r1-205",
+      "g06i-20261029T102442-r1-206",
+      "g06i-20261029T102442-r1-209",
+      "g06i-20261029T102442-r1-220",
+      "g06i-20261029T102442-r1-240",
+      "g06i-20261029T102442-r1-249",
+      "g06i-20261029T102442-r1-258",
+      "g06i-20261029T102442-r1-264",
+      "g06i-20261029T102442-r1-269",
+      "g06i-20261029T102442-r1-274",
+      "g06i-20261029T102442-r1-276",
+      "g06i-20261029T102442-r1-281",
+      "g06i-20261029T102442-r1-285"
+     ],
+     "copies_by_osd": {},
+     "vault_copies": 0
+    },
+    "target_v1_overwritten": {
+     "objects": 0,
+     "with_copy": 0,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {},
+     "vault_copies": 0
+    },
+    "control_other_pgs": {
+     "objects": 251,
+     "with_copy": 251,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "1/pg_object": 98,
+      "2/pg_object": 37,
+      "3/pg_object": 81,
+      "5/pg_object": 35
+     },
+     "vault_copies": 0
+    },
+    "collections": [
+     {
+      "osd": 4,
+      "pgid": "92.6",
+      "retired": false,
+      "objects": 0
+     }
+    ],
+    "vault_entries_scanned": 4060,
+    "live_target": {
+     "readable": 0,
+     "errors": {
+      "ObjectNotFound": 49
+     },
+     "matches_v1": 0,
+     "matches_v2": 0
+    },
+    "live_control": {
+     "objects": 251,
+     "matches_v1": 251
+    },
+    "only_copy_destroyed": 49
+   },
+   "duration_s": 1507,
+   "health_after": [
+    "BLUEFS_SPILLOVER",
+    "MGR_MODULE_DEPENDENCY"
+   ],
+   "only_copy_destroyed": 49
+  },
+  {
+   "run": 2,
+   "notes": {
+    "size_1": "set pool 93 size to 1",
+    "target": {
+     "pgid": "93.1",
+     "before": {
+      "state": "active+clean",
+      "up": [
+       1
+      ],
+      "acting": [
+       1
+      ],
+      "objects": 43,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "history_before": {
+      "state": "active+clean",
+      "epoch_created": 10207,
+      "last_epoch_started": 10214,
+      "num_objects": 43
+     },
+     "X": 1
+    },
+    "x_other_pgs": {
+     "93.4": 43
+    },
+    "commands": {
+     "osd_lost": "marked osd lost in epoch 10216",
+     "force_create": "pg  now creating, ok"
+    },
+    "target_after_force_create_x_in": {
+     "state": "stale+active+clean",
+     "up": [
+      1
+     ],
+     "acting": [
+      1
+     ],
+     "objects": 43,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "out_needed": true,
+    "target_recreated": {
+     "pg": {
+      "state": "active+clean",
+      "up": [
+       5
+      ],
+      "acting": [
+       5
+      ],
+      "objects": 0,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "history": {
+      "state": "active+clean",
+      "epoch_created": 10217,
+      "last_epoch_started": 10220,
+      "num_objects": 0
+     }
+    },
+    "x_num_pgs_after": 0,
+    "target_final": {
+     "state": "active+clean",
+     "up": [
+      5
+     ],
+     "acting": [
+      5
+     ],
+     "objects": 0,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "x_other_pgs_final": {
+     "93.0": [
+      [
+       2
+      ],
+      33
+     ],
+     "93.1": [
+      [
+       5
+      ],
+      0
+     ],
+     "93.2": [
+      [
+       3
+      ],
+      42
+     ],
+     "93.3": [
+      [
+       0
+      ],
+      35
+     ],
+     "93.4": [
+      [
+       3
+      ],
+      43
+     ],
+     "93.5": [
+      [
+       4
+      ],
+      33
+     ],
+     "93.6": [
+      [
+       2
+      ],
+      28
+     ],
+     "93.7": [
+      [
+       0
+      ],
+      43
+     ]
+    },
+    "path_evidence": {
+     "primary": 5,
+     "primary_stray": [
+      "2026-10-29T10:51:39.049-0600 7843a81566c0 10 osd.5 pg_epoch: 10227 pg[93.1( empty local-lis/les=10219/10220 n=0 ec=10217/10217 lis/c=10219/10219 les/c/f=10220/10220/0 sis=10219) [5] r=0 lpr=10219 crt=0'0 mlcod 0'0 active+clean] PeeringState::proc_replica_info  osd.1 has stray content: 93.1( v 10211'81 (0'0,10211'81] local-lis/les=10213/10214 n=43 ec=10207/10207 lis/c=10213/10213 les/c/f=10214/1021",
+      "2026-10-29T10:51:39.049-0600 7843a81566c0 10 osd.5 pg_epoch: 10227 pg[93.1( empty local-lis/les=10219/10220 n=0 ec=10217/10217 lis/c=10219/10219 les/c/f=10220/10220/0 sis=10219) [5] r=0 lpr=10219 crt=0'0 mlcod 0'0 active+clean] PeeringState::purge_strays sending PGRemove to osd.1"
+     ],
+     "x_pg_remove": [
+      "2026-10-29T10:51:39.049-0600 748daeb296c0  7 osd.1 10227 handle_fast_pg_remove osd pg remove(epoch 10227; pg93.1; ) from osd.5"
+     ],
+     "x_delete_start": [
+      "2026-10-29T10:51:39.049-0600 748d962f86c0 10 osd.1 pg_epoch: 10227 pg[93.1( v 10211'81 (0'0,10211'81] local-lis/les=10213/10214 n=43 ec=10207/10207 lis/c=10213/10213 les/c/f=10214/10214/0 sis=10219) [5] r=-1 lpr=10227 pi=[10213,10219)/1 crt=10211'81 lcod 10211'80 mlcod 0'0 unknown NOTIFY mbc={}] do_peering_event: epoch_sent: 10227 epoch_requested: 10227 DeleteStart",
+      "2026-10-29T10:51:39.049-0600 748d962f86c0  5 osd.1 pg_epoch: 10227 pg[93.1( v 10211'81 (0'0,10211'81] local-lis/les=10213/10214 n=43 ec=10207/10207 lis/c=10213/10213 les/c/f=10214/10214/0 sis=10219) [5] r=-1 lpr=10227 pi=[10213,10219)/1 crt=10211'81 lcod 10211'80 mlcod 0'0 unknown NOTIFY mbc={}] enter Started/ToDelete",
+      "2026-10-29T10:51:39.049-0600 748d962f86c0  5 osd.1 pg_epoch: 10227 pg[93.1( v 10211'81 (0'0,10211'81] local-lis/les=10213/10214 n=43 ec=10207/10207 lis/c=10213/10213 les/c/f=10214/10214/0 sis=10219) [5] r=-1 lpr=10227 pi=[10213,10219)/1 crt=10211'81 lcod 10211'80 mlcod 0'0 unknown NOTIFY mbc={}] enter Started/ToDelete/WaitDeleteReserved"
+     ],
+     "x_do_delete_work_lines": 9,
+     "x_deleting_objects": [],
+     "x_remove_collection": []
+    }
+   },
+   "check": {
+    "target": "93.1",
+    "target_v1": {
+     "objects": 43,
+     "with_copy": 0,
+     "no_copy": 43,
+     "no_copy_names": [
+      "g06i-20261029T102442-r2-2",
+      "g06i-20261029T102442-r2-10",
+      "g06i-20261029T102442-r2-53",
+      "g06i-20261029T102442-r2-63",
+      "g06i-20261029T102442-r2-71",
+      "g06i-20261029T102442-r2-72",
+      "g06i-20261029T102442-r2-73",
+      "g06i-20261029T102442-r2-81",
+      "g06i-20261029T102442-r2-90",
+      "g06i-20261029T102442-r2-91",
+      "g06i-20261029T102442-r2-98",
+      "g06i-20261029T102442-r2-101",
+      "g06i-20261029T102442-r2-105",
+      "g06i-20261029T102442-r2-108",
+      "g06i-20261029T102442-r2-110",
+      "g06i-20261029T102442-r2-122",
+      "g06i-20261029T102442-r2-139",
+      "g06i-20261029T102442-r2-143",
+      "g06i-20261029T102442-r2-153",
+      "g06i-20261029T102442-r2-177",
+      "g06i-20261029T102442-r2-180",
+      "g06i-20261029T102442-r2-192",
+      "g06i-20261029T102442-r2-198",
+      "g06i-20261029T102442-r2-199",
+      "g06i-20261029T102442-r2-204",
+      "g06i-20261029T102442-r2-209",
+      "g06i-20261029T102442-r2-211",
+      "g06i-20261029T102442-r2-212",
+      "g06i-20261029T102442-r2-218",
+      "g06i-20261029T102442-r2-219",
+      "g06i-20261029T102442-r2-232",
+      "g06i-20261029T102442-r2-248",
+      "g06i-20261029T102442-r2-249",
+      "g06i-20261029T102442-r2-256",
+      "g06i-20261029T102442-r2-257",
+      "g06i-20261029T102442-r2-260",
+      "g06i-20261029T102442-r2-268",
+      "g06i-20261029T102442-r2-273",
+      "g06i-20261029T102442-r2-275",
+      "g06i-20261029T102442-r2-283",
+      "g06i-20261029T102442-r2-285",
+      "g06i-20261029T102442-r2-290",
+      "g06i-20261029T102442-r2-296"
+     ],
+     "copies_by_osd": {},
+     "vault_copies": 0
+    },
+    "target_v1_overwritten": {
+     "objects": 0,
+     "with_copy": 0,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {},
+     "vault_copies": 0
+    },
+    "control_other_pgs": {
+     "objects": 257,
+     "with_copy": 257,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/pg_object": 78,
+      "2/pg_object": 61,
+      "3/pg_object": 85,
+      "4/pg_object": 33
+     },
+     "vault_copies": 0
+    },
+    "collections": [
+     {
+      "osd": 5,
+      "pgid": "93.1",
+      "retired": false,
+      "objects": 0
+     }
+    ],
+    "vault_entries_scanned": 4060,
+    "live_target": {
+     "readable": 0,
+     "errors": {
+      "ObjectNotFound": 43
+     },
+     "matches_v1": 0,
+     "matches_v2": 0
+    },
+    "live_control": {
+     "objects": 257,
+     "matches_v1": 257
+    },
+    "only_copy_destroyed": 43
+   },
+   "duration_s": 2992,
+   "health_after": [
+    "BLUEFS_SPILLOVER",
+    "MGR_MODULE_DEPENDENCY"
+   ],
+   "only_copy_destroyed": 43
+  },
+  {
+   "run": 3,
+   "notes": {
+    "size_1": "set pool 94 size to 1",
+    "target": {
+     "pgid": "94.0",
+     "before": {
+      "state": "active+clean",
+      "up": [
+       1
+      ],
+      "acting": [
+       1
+      ],
+      "objects": 43,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "history_before": {
+      "state": "active+clean",
+      "epoch_created": 10266,
+      "last_epoch_started": 10273,
+      "num_objects": 43
+     },
+     "X": 1
+    },
+    "x_other_pgs": {
+     "94.3": 36,
+     "94.4": 41
+    },
+    "commands": {
+     "osd_lost": "marked osd lost in epoch 10275",
+     "force_create": "pg  now creating, ok"
+    },
+    "target_after_force_create_x_in": {
+     "state": "stale+active+clean",
+     "up": [
+      1
+     ],
+     "acting": [
+      1
+     ],
+     "objects": 43,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "out_needed": true,
+    "target_recreated": {
+     "pg": {
+      "state": "active+clean",
+      "up": [
+       3
+      ],
+      "acting": [
+       3
+      ],
+      "objects": 0,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "history": {
+      "state": "active+clean",
+      "epoch_created": 10276,
+      "last_epoch_started": 10280,
+      "num_objects": 0
+     }
+    },
+    "x_num_pgs_after": 0,
+    "target_final": {
+     "state": "active+clean",
+     "up": [
+      3
+     ],
+     "acting": [
+      3
+     ],
+     "objects": 0,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "x_other_pgs_final": {
+     "94.0": [
+      [
+       3
+      ],
+      0
+     ],
+     "94.1": [
+      [
+       3
+      ],
+      33
+     ],
+     "94.2": [
+      [
+       5
+      ],
+      39
+     ],
+     "94.3": [
+      [
+       4
+      ],
+      36
+     ],
+     "94.4": [
+      [
+       3
+      ],
+      41
+     ],
+     "94.5": [
+      [
+       0
+      ],
+      33
+     ],
+     "94.6": [
+      [
+       2
+      ],
+      42
+     ],
+     "94.7": [
+      [
+       4
+      ],
+      33
+     ]
+    },
+    "path_evidence": {
+     "primary": 3,
+     "primary_stray": [
+      "2026-10-29T11:41:34.253-0600 7115e3e336c0 10 osd.3 pg_epoch: 10287 pg[94.0( empty local-lis/les=10279/10280 n=0 ec=10276/10276 lis/c=10279/10279 les/c/f=10280/10280/0 sis=10279) [3] r=0 lpr=10279 crt=0'0 mlcod 0'0 active+clean] PeeringState::proc_replica_info  osd.1 has stray content: 94.0( v 10270'78 (0'0,10270'78] local-lis/les=10272/10273 n=43 ec=10266/10266 lis/c=10272/10272 les/c/f=10273/1027",
+      "2026-10-29T11:41:34.253-0600 7115e3e336c0 10 osd.3 pg_epoch: 10287 pg[94.0( empty local-lis/les=10279/10280 n=0 ec=10276/10276 lis/c=10279/10279 les/c/f=10280/10280/0 sis=10279) [3] r=0 lpr=10279 crt=0'0 mlcod 0'0 active+clean] PeeringState::purge_strays sending PGRemove to osd.1"
+     ],
+     "x_pg_remove": [
+      "2026-10-29T11:41:34.253-0600 77b92ee046c0  7 osd.1 10287 handle_fast_pg_remove osd pg remove(epoch 10287; pg94.0; ) from osd.3"
+     ],
+     "x_delete_start": [
+      "2026-10-29T11:41:34.253-0600 77b9155d16c0 10 osd.1 pg_epoch: 10287 pg[94.0( v 10270'78 (0'0,10270'78] local-lis/les=10272/10273 n=43 ec=10266/10266 lis/c=10272/10272 les/c/f=10273/10273/0 sis=10279) [3] r=-1 lpr=10287 pi=[10272,10279)/1 crt=10270'78 lcod 10270'77 mlcod 0'0 unknown NOTIFY mbc={}] do_peering_event: epoch_sent: 10287 epoch_requested: 10287 DeleteStart",
+      "2026-10-29T11:41:34.253-0600 77b9155d16c0  5 osd.1 pg_epoch: 10287 pg[94.0( v 10270'78 (0'0,10270'78] local-lis/les=10272/10273 n=43 ec=10266/10266 lis/c=10272/10272 les/c/f=10273/10273/0 sis=10279) [3] r=-1 lpr=10287 pi=[10272,10279)/1 crt=10270'78 lcod 10270'77 mlcod 0'0 unknown NOTIFY mbc={}] enter Started/ToDelete",
+      "2026-10-29T11:41:34.253-0600 77b9155d16c0  5 osd.1 pg_epoch: 10287 pg[94.0( v 10270'78 (0'0,10270'78] local-lis/les=10272/10273 n=43 ec=10266/10266 lis/c=10272/10272 les/c/f=10273/10273/0 sis=10279) [3] r=-1 lpr=10287 pi=[10272,10279)/1 crt=10270'78 lcod 10270'77 mlcod 0'0 unknown NOTIFY mbc={}] enter Started/ToDelete/WaitDeleteReserved"
+     ],
+     "x_do_delete_work_lines": 9,
+     "x_deleting_objects": [],
+     "x_remove_collection": []
+    }
+   },
+   "check": {
+    "target": "94.0",
+    "target_v1": {
+     "objects": 43,
+     "with_copy": 0,
+     "no_copy": 43,
+     "no_copy_names": [
+      "g06i-20261029T102442-r3-3",
+      "g06i-20261029T102442-r3-16",
+      "g06i-20261029T102442-r3-22",
+      "g06i-20261029T102442-r3-25",
+      "g06i-20261029T102442-r3-28",
+      "g06i-20261029T102442-r3-39",
+      "g06i-20261029T102442-r3-47",
+      "g06i-20261029T102442-r3-57",
+      "g06i-20261029T102442-r3-67",
+      "g06i-20261029T102442-r3-71",
+      "g06i-20261029T102442-r3-72",
+      "g06i-20261029T102442-r3-85",
+      "g06i-20261029T102442-r3-88",
+      "g06i-20261029T102442-r3-89",
+      "g06i-20261029T102442-r3-93",
+      "g06i-20261029T102442-r3-111",
+      "g06i-20261029T102442-r3-113",
+      "g06i-20261029T102442-r3-114",
+      "g06i-20261029T102442-r3-119",
+      "g06i-20261029T102442-r3-129",
+      "g06i-20261029T102442-r3-133",
+      "g06i-20261029T102442-r3-144",
+      "g06i-20261029T102442-r3-150",
+      "g06i-20261029T102442-r3-156",
+      "g06i-20261029T102442-r3-159",
+      "g06i-20261029T102442-r3-168",
+      "g06i-20261029T102442-r3-178",
+      "g06i-20261029T102442-r3-180",
+      "g06i-20261029T102442-r3-182",
+      "g06i-20261029T102442-r3-185",
+      "g06i-20261029T102442-r3-190",
+      "g06i-20261029T102442-r3-191",
+      "g06i-20261029T102442-r3-196",
+      "g06i-20261029T102442-r3-211",
+      "g06i-20261029T102442-r3-220",
+      "g06i-20261029T102442-r3-231",
+      "g06i-20261029T102442-r3-234",
+      "g06i-20261029T102442-r3-236",
+      "g06i-20261029T102442-r3-237",
+      "g06i-20261029T102442-r3-238",
+      "g06i-20261029T102442-r3-286",
+      "g06i-20261029T102442-r3-290",
+      "g06i-20261029T102442-r3-294"
+     ],
+     "copies_by_osd": {},
+     "vault_copies": 0
+    },
+    "target_v1_overwritten": {
+     "objects": 0,
+     "with_copy": 0,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {},
+     "vault_copies": 0
+    },
+    "control_other_pgs": {
+     "objects": 257,
+     "with_copy": 257,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/pg_object": 33,
+      "2/pg_object": 42,
+      "3/pg_object": 74,
+      "4/pg_object": 69,
+      "5/pg_object": 39
+     },
+     "vault_copies": 0
+    },
+    "collections": [
+     {
+      "osd": 3,
+      "pgid": "94.0",
+      "retired": false,
+      "objects": 0
+     }
+    ],
+    "vault_entries_scanned": 4060,
+    "live_target": {
+     "readable": 0,
+     "errors": {
+      "ObjectNotFound": 43
+     },
+     "matches_v1": 0,
+     "matches_v2": 0
+    },
+    "live_control": {
+     "objects": 257,
+     "matches_v1": 257
+    },
+    "only_copy_destroyed": 43
+   },
+   "duration_s": 942,
+   "health_after": [
+    "BLUEFS_SPILLOVER",
+    "MGR_MODULE_DEPENDENCY"
+   ],
+   "only_copy_destroyed": 43
+  },
+  {
+   "run": 4,
+   "notes": {
+    "size_1": "set pool 95 size to 1",
+    "target": {
+     "pgid": "95.2",
+     "before": {
+      "state": "active+clean",
+      "up": [
+       1
+      ],
+      "acting": [
+       1
+      ],
+      "objects": 55,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "history_before": {
+      "state": "active+clean",
+      "epoch_created": 10328,
+      "last_epoch_started": 10335,
+      "num_objects": 55
+     },
+     "X": 1
+    },
+    "x_other_pgs": {
+     "95.7": 41
+    },
+    "commands": {
+     "osd_lost": "marked osd lost in epoch 10337",
+     "force_create": "pg  now creating, ok"
+    },
+    "target_after_force_create_x_in": {
+     "state": "stale+active+clean",
+     "up": [
+      1
+     ],
+     "acting": [
+      1
+     ],
+     "objects": 55,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "out_needed": true,
+    "target_recreated": {
+     "pg": {
+      "state": "active+clean",
+      "up": [
+       4
+      ],
+      "acting": [
+       4
+      ],
+      "objects": 0,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "history": {
+      "state": "active+clean",
+      "epoch_created": 10338,
+      "last_epoch_started": 10342,
+      "num_objects": 0
+     }
+    },
+    "x_num_pgs_after": 0,
+    "target_final": {
+     "state": "active+clean",
+     "up": [
+      4
+     ],
+     "acting": [
+      4
+     ],
+     "objects": 0,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "x_other_pgs_final": {
+     "95.0": [
+      [
+       3
+      ],
+      47
+     ],
+     "95.1": [
+      [
+       4
+      ],
+      29
+     ],
+     "95.2": [
+      [
+       4
+      ],
+      0
+     ],
+     "95.3": [
+      [
+       2
+      ],
+      37
+     ],
+     "95.4": [
+      [
+       0
+      ],
+      34
+     ],
+     "95.5": [
+      [
+       4
+      ],
+      39
+     ],
+     "95.6": [
+      [
+       0
+      ],
+      18
+     ],
+     "95.7": [
+      [
+       2
+      ],
+      41
+     ]
+    },
+    "path_evidence": {
+     "primary": 4,
+     "primary_stray": [
+      "2026-10-29T11:57:08.047-0600 71dd1eba46c0 10 osd.4 pg_epoch: 10349 pg[95.2( empty local-lis/les=10341/10342 n=0 ec=10338/10338 lis/c=10341/10341 les/c/f=10342/10342/0 sis=10341) [4] r=0 lpr=10341 crt=0'0 mlcod 0'0 active+clean] PeeringState::proc_replica_info  osd.1 has stray content: 95.2( v 10332'115 (0'0,10332'115] local-lis/les=10334/10335 n=55 ec=10328/10328 lis/c=10334/10334 les/c/f=10335/10",
+      "2026-10-29T11:57:08.047-0600 71dd1eba46c0 10 osd.4 pg_epoch: 10349 pg[95.2( empty local-lis/les=10341/10342 n=0 ec=10338/10338 lis/c=10341/10341 les/c/f=10342/10342/0 sis=10341) [4] r=0 lpr=10341 crt=0'0 mlcod 0'0 active+clean] PeeringState::purge_strays sending PGRemove to osd.1"
+     ],
+     "x_pg_remove": [
+      "2026-10-29T11:57:08.048-0600 733c9e5096c0  7 osd.1 10349 handle_fast_pg_remove osd pg remove(epoch 10349; pg95.2; ) from osd.4"
+     ],
+     "x_delete_start": [
+      "2026-10-29T11:57:08.048-0600 733c82cd26c0 10 osd.1 pg_epoch: 10349 pg[95.2( v 10332'115 (0'0,10332'115] local-lis/les=10334/10335 n=55 ec=10328/10328 lis/c=10334/10334 les/c/f=10335/10335/0 sis=10341) [4] r=-1 lpr=10349 pi=[10334,10341)/1 crt=10332'115 lcod 10332'114 mlcod 0'0 unknown NOTIFY mbc={}] do_peering_event: epoch_sent: 10349 epoch_requested: 10349 DeleteStart",
+      "2026-10-29T11:57:08.048-0600 733c82cd26c0  5 osd.1 pg_epoch: 10349 pg[95.2( v 10332'115 (0'0,10332'115] local-lis/les=10334/10335 n=55 ec=10328/10328 lis/c=10334/10334 les/c/f=10335/10335/0 sis=10341) [4] r=-1 lpr=10349 pi=[10334,10341)/1 crt=10332'115 lcod 10332'114 mlcod 0'0 unknown NOTIFY mbc={}] enter Started/ToDelete",
+      "2026-10-29T11:57:08.048-0600 733c82cd26c0  5 osd.1 pg_epoch: 10349 pg[95.2( v 10332'115 (0'0,10332'115] local-lis/les=10334/10335 n=55 ec=10328/10328 lis/c=10334/10334 les/c/f=10335/10335/0 sis=10341) [4] r=-1 lpr=10349 pi=[10334,10341)/1 crt=10332'115 lcod 10332'114 mlcod 0'0 unknown NOTIFY mbc={}] enter Started/ToDelete/WaitDeleteReserved"
+     ],
+     "x_do_delete_work_lines": 9,
+     "x_deleting_objects": [],
+     "x_remove_collection": []
+    }
+   },
+   "check": {
+    "target": "95.2",
+    "target_v1": {
+     "objects": 55,
+     "with_copy": 0,
+     "no_copy": 55,
+     "no_copy_names": [
+      "g06i-20261029T102442-r4-3",
+      "g06i-20261029T102442-r4-6",
+      "g06i-20261029T102442-r4-8",
+      "g06i-20261029T102442-r4-17",
+      "g06i-20261029T102442-r4-18",
+      "g06i-20261029T102442-r4-24",
+      "g06i-20261029T102442-r4-26",
+      "g06i-20261029T102442-r4-31",
+      "g06i-20261029T102442-r4-32",
+      "g06i-20261029T102442-r4-34",
+      "g06i-20261029T102442-r4-35",
+      "g06i-20261029T102442-r4-40",
+      "g06i-20261029T102442-r4-42",
+      "g06i-20261029T102442-r4-48",
+      "g06i-20261029T102442-r4-50",
+      "g06i-20261029T102442-r4-59",
+      "g06i-20261029T102442-r4-60",
+      "g06i-20261029T102442-r4-63",
+      "g06i-20261029T102442-r4-73",
+      "g06i-20261029T102442-r4-76",
+      "g06i-20261029T102442-r4-82",
+      "g06i-20261029T102442-r4-86",
+      "g06i-20261029T102442-r4-93",
+      "g06i-20261029T102442-r4-94",
+      "g06i-20261029T102442-r4-102",
+      "g06i-20261029T102442-r4-113",
+      "g06i-20261029T102442-r4-116",
+      "g06i-20261029T102442-r4-120",
+      "g06i-20261029T102442-r4-123",
+      "g06i-20261029T102442-r4-130",
+      "g06i-20261029T102442-r4-136",
+      "g06i-20261029T102442-r4-154",
+      "g06i-20261029T102442-r4-157",
+      "g06i-20261029T102442-r4-167",
+      "g06i-20261029T102442-r4-182",
+      "g06i-20261029T102442-r4-186",
+      "g06i-20261029T102442-r4-191",
+      "g06i-20261029T102442-r4-195",
+      "g06i-20261029T102442-r4-197",
+      "g06i-20261029T102442-r4-226",
+      "g06i-20261029T102442-r4-228",
+      "g06i-20261029T102442-r4-230",
+      "g06i-20261029T102442-r4-234",
+      "g06i-20261029T102442-r4-235",
+      "g06i-20261029T102442-r4-237",
+      "g06i-20261029T102442-r4-238",
+      "g06i-20261029T102442-r4-244",
+      "g06i-20261029T102442-r4-247",
+      "g06i-20261029T102442-r4-253",
+      "g06i-20261029T102442-r4-257"
+     ],
+     "copies_by_osd": {},
+     "vault_copies": 0
+    },
+    "target_v1_overwritten": {
+     "objects": 0,
+     "with_copy": 0,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {},
+     "vault_copies": 0
+    },
+    "control_other_pgs": {
+     "objects": 245,
+     "with_copy": 245,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/pg_object": 52,
+      "2/pg_object": 78,
+      "3/pg_object": 47,
+      "4/pg_object": 68
+     },
+     "vault_copies": 0
+    },
+    "collections": [
+     {
+      "osd": 4,
+      "pgid": "95.2",
+      "retired": false,
+      "objects": 0
+     }
+    ],
+    "vault_entries_scanned": 4060,
+    "live_target": {
+     "readable": 0,
+     "errors": {
+      "ObjectNotFound": 55
+     },
+     "matches_v1": 0,
+     "matches_v2": 0
+    },
+    "live_control": {
+     "objects": 245,
+     "matches_v1": 245
+    },
+    "only_copy_destroyed": 55
+   },
+   "duration_s": 818,
+   "health_after": [
+    "BLUEFS_SPILLOVER",
+    "MGR_MODULE_DEPENDENCY"
+   ],
+   "only_copy_destroyed": 55
+  },
+  {
+   "run": 5,
+   "notes": {
+    "size_1": "set pool 96 size to 1",
+    "target": {
+     "pgid": "96.4",
+     "before": {
+      "state": "active+clean",
+      "up": [
+       0
+      ],
+      "acting": [
+       0
+      ],
+      "objects": 45,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "history_before": {
+      "state": "active+clean",
+      "epoch_created": 10389,
+      "last_epoch_started": 10396,
+      "num_objects": 45
+     },
+     "X": 0
+    },
+    "x_other_pgs": {},
+    "commands": {
+     "osd_lost": "marked osd lost in epoch 10398",
+     "force_create": "pg  now creating, ok"
+    },
+    "target_after_force_create_x_in": {
+     "state": "stale+active+clean",
+     "up": [
+      0
+     ],
+     "acting": [
+      0
+     ],
+     "objects": 45,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "out_needed": true,
+    "target_recreated": {
+     "pg": {
+      "state": "active+clean",
+      "up": [
+       3
+      ],
+      "acting": [
+       3
+      ],
+      "objects": 0,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "history": {
+      "state": "active+clean",
+      "epoch_created": 10399,
+      "last_epoch_started": 10403,
+      "num_objects": 0
+     }
+    },
+    "x_num_pgs_after": 0,
+    "target_final": {
+     "state": "active+clean",
+     "up": [
+      3
+     ],
+     "acting": [
+      3
+     ],
+     "objects": 0,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "x_other_pgs_final": {
+     "96.0": [
+      [
+       2
+      ],
+      36
+     ],
+     "96.1": [
+      [
+       4
+      ],
+      33
+     ],
+     "96.2": [
+      [
+       2
+      ],
+      41
+     ],
+     "96.3": [
+      [
+       4
+      ],
+      38
+     ],
+     "96.4": [
+      [
+       3
+      ],
+      0
+     ],
+     "96.5": [
+      [
+       2
+      ],
+      31
+     ],
+     "96.6": [
+      [
+       3
+      ],
+      38
+     ],
+     "96.7": [
+      [
+       5
+      ],
+      38
+     ]
+    },
+    "path_evidence": {
+     "primary": 3,
+     "primary_stray": [
+      "2026-10-29T12:10:50.718-0600 76bed5d066c0 10 osd.3 pg_epoch: 10411 pg[96.4( empty local-lis/les=10402/10403 n=0 ec=10399/10399 lis/c=10402/10402 les/c/f=10403/10403/0 sis=10402) [3] r=0 lpr=10402 crt=0'0 mlcod 0'0 active+clean] PeeringState::proc_replica_info  osd.0 has stray content: 96.4( v 10393'84 (0'0,10393'84] local-lis/les=10395/10396 n=45 ec=10389/10389 lis/c=10395/10395 les/c/f=10396/1039",
+      "2026-10-29T12:10:50.718-0600 76bed5d066c0 10 osd.3 pg_epoch: 10411 pg[96.4( empty local-lis/les=10402/10403 n=0 ec=10399/10399 lis/c=10402/10402 les/c/f=10403/10403/0 sis=10402) [3] r=0 lpr=10402 crt=0'0 mlcod 0'0 active+clean] PeeringState::purge_strays sending PGRemove to osd.0"
+     ],
+     "x_pg_remove": [
+      "2026-10-29T12:10:50.719-0600 7e937c8186c0  7 osd.0 10411 handle_fast_pg_remove osd pg remove(epoch 10411; pg96.4; ) from osd.3"
+     ],
+     "x_delete_start": [
+      "2026-10-29T12:10:50.719-0600 7e93627e46c0 10 osd.0 pg_epoch: 10411 pg[96.4( v 10393'84 (0'0,10393'84] local-lis/les=10395/10396 n=45 ec=10389/10389 lis/c=10395/10395 les/c/f=10396/10396/0 sis=10402) [3] r=-1 lpr=10411 pi=[10395,10402)/1 crt=10393'84 lcod 10393'83 mlcod 0'0 unknown NOTIFY mbc={}] do_peering_event: epoch_sent: 10411 epoch_requested: 10411 DeleteStart",
+      "2026-10-29T12:10:50.719-0600 7e93627e46c0  5 osd.0 pg_epoch: 10411 pg[96.4( v 10393'84 (0'0,10393'84] local-lis/les=10395/10396 n=45 ec=10389/10389 lis/c=10395/10395 les/c/f=10396/10396/0 sis=10402) [3] r=-1 lpr=10411 pi=[10395,10402)/1 crt=10393'84 lcod 10393'83 mlcod 0'0 unknown NOTIFY mbc={}] enter Started/ToDelete",
+      "2026-10-29T12:10:50.719-0600 7e93627e46c0  5 osd.0 pg_epoch: 10411 pg[96.4( v 10393'84 (0'0,10393'84] local-lis/les=10395/10396 n=45 ec=10389/10389 lis/c=10395/10395 les/c/f=10396/10396/0 sis=10402) [3] r=-1 lpr=10411 pi=[10395,10402)/1 crt=10393'84 lcod 10393'83 mlcod 0'0 unknown NOTIFY mbc={}] enter Started/ToDelete/WaitDeleteReserved"
+     ],
+     "x_do_delete_work_lines": 9,
+     "x_deleting_objects": [],
+     "x_remove_collection": []
+    }
+   },
+   "check": {
+    "target": "96.4",
+    "target_v1": {
+     "objects": 45,
+     "with_copy": 0,
+     "no_copy": 45,
+     "no_copy_names": [
+      "g06i-20261029T102442-r5-2",
+      "g06i-20261029T102442-r5-7",
+      "g06i-20261029T102442-r5-9",
+      "g06i-20261029T102442-r5-11",
+      "g06i-20261029T102442-r5-42",
+      "g06i-20261029T102442-r5-43",
+      "g06i-20261029T102442-r5-75",
+      "g06i-20261029T102442-r5-76",
+      "g06i-20261029T102442-r5-79",
+      "g06i-20261029T102442-r5-81",
+      "g06i-20261029T102442-r5-82",
+      "g06i-20261029T102442-r5-86",
+      "g06i-20261029T102442-r5-90",
+      "g06i-20261029T102442-r5-108",
+      "g06i-20261029T102442-r5-109",
+      "g06i-20261029T102442-r5-131",
+      "g06i-20261029T102442-r5-133",
+      "g06i-20261029T102442-r5-136",
+      "g06i-20261029T102442-r5-157",
+      "g06i-20261029T102442-r5-168",
+      "g06i-20261029T102442-r5-178",
+      "g06i-20261029T102442-r5-184",
+      "g06i-20261029T102442-r5-194",
+      "g06i-20261029T102442-r5-203",
+      "g06i-20261029T102442-r5-206",
+      "g06i-20261029T102442-r5-221",
+      "g06i-20261029T102442-r5-223",
+      "g06i-20261029T102442-r5-225",
+      "g06i-20261029T102442-r5-227",
+      "g06i-20261029T102442-r5-240",
+      "g06i-20261029T102442-r5-241",
+      "g06i-20261029T102442-r5-242",
+      "g06i-20261029T102442-r5-245",
+      "g06i-20261029T102442-r5-255",
+      "g06i-20261029T102442-r5-265",
+      "g06i-20261029T102442-r5-266",
+      "g06i-20261029T102442-r5-271",
+      "g06i-20261029T102442-r5-272",
+      "g06i-20261029T102442-r5-279",
+      "g06i-20261029T102442-r5-281",
+      "g06i-20261029T102442-r5-283",
+      "g06i-20261029T102442-r5-285",
+      "g06i-20261029T102442-r5-289",
+      "g06i-20261029T102442-r5-294",
+      "g06i-20261029T102442-r5-297"
+     ],
+     "copies_by_osd": {},
+     "vault_copies": 0
+    },
+    "target_v1_overwritten": {
+     "objects": 0,
+     "with_copy": 0,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {},
+     "vault_copies": 0
+    },
+    "control_other_pgs": {
+     "objects": 255,
+     "with_copy": 255,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "2/pg_object": 108,
+      "3/pg_object": 38,
+      "4/pg_object": 71,
+      "5/pg_object": 38
+     },
+     "vault_copies": 0
+    },
+    "collections": [
+     {
+      "osd": 3,
+      "pgid": "96.4",
+      "retired": false,
+      "objects": 0
+     }
+    ],
+    "vault_entries_scanned": 4060,
+    "live_target": {
+     "readable": 0,
+     "errors": {
+      "ObjectNotFound": 45
+     },
+     "matches_v1": 0,
+     "matches_v2": 0
+    },
+    "live_control": {
+     "objects": 255,
+     "matches_v1": 255
+    },
+    "only_copy_destroyed": 45
+   },
+   "duration_s": 780,
+   "health_after": [
+    "BLUEFS_SPILLOVER",
+    "MGR_MODULE_DEPENDENCY"
+   ],
+   "only_copy_destroyed": 45
+  }
+ ]
+}
