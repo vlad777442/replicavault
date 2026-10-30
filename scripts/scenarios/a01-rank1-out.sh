@@ -12,7 +12,7 @@
 source "$(dirname "$0")/common.sh"
 RV_RESULTS_SUBDIR=${RV_RESULTS_SUBDIR:-zc}
 scenario_init a01-rank1-out "$@"
-trap 'ceph osd unset nobackfill >/dev/null 2>&1; ceph osd unset noout >/dev/null 2>&1; rm -rf "$WORK"' EXIT
+trap 'ceph osd unset nobackfill >/dev/null 2>&1; ceph osd unset noout >/dev/null 2>&1; rv_rm_work "$WORK"' EXIT
 
 for run in $(seq 1 "$RUNS"); do
   run_begin "$run"

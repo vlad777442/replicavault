@@ -15,7 +15,7 @@ restore_size() {
   ceph osd pool set "$SZ_POOL" size 3 >/dev/null 2>&1 || true
   ceph osd pool set "$SZ_POOL" min_size 2 >/dev/null 2>&1 || true
 }
-trap 'restore_size; rm -rf "$WORK"' EXIT
+trap 'restore_size; rv_rm_work "$WORK"' EXIT
 size_one=$(ceph config get mon mon_allow_pool_size_one)
 
 if ! ceph osd pool ls | grep -qx "$SZ_POOL"; then

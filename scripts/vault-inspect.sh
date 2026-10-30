@@ -46,7 +46,7 @@ cleanup() {
     [[ -n $n ]] && ! osd_pid "$n" >/dev/null && restart_osd "$n"
   done
   ceph osd unset noout >/dev/null || true
-  rm -rf "$WORK"
+  rv_rm_work "$WORK"
 }
 trap cleanup EXIT
 

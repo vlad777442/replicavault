@@ -26,7 +26,7 @@ done
 scenario_init "$NAME" "${args[@]}"
 SIZES=(4096 65536 1048576 4194304 8388608)
 OUT_OSD=""
-trap '[[ -n $OUT_OSD ]] && { osd_pid "$OUT_OSD" >/dev/null || restart_osd "$OUT_OSD"; ceph osd in "$OUT_OSD" >/dev/null 2>&1; }; rm -rf "$WORK"' EXIT
+trap '[[ -n $OUT_OSD ]] && { osd_pid "$OUT_OSD" >/dev/null || restart_osd "$OUT_OSD"; ceph osd in "$OUT_OSD" >/dev/null 2>&1; }; rv_rm_work "$WORK"' EXIT
 
 # PG states only: R is deliberately down, which wait_clean would treat as unclean
 wait_pgs_clean() {

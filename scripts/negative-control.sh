@@ -14,7 +14,7 @@ TS=$(date +%Y%m%dT%H%M%S)
 RUN_ID=negative-control-$TS
 OUT=$RV_ROOT/results/${RV_RESULTS_SUBDIR:-zc}/$RUN_ID.json   # pilot results/ is frozen
 WORK=$(mktemp -d)
-trap 'rm -rf "$WORK"' EXIT
+trap 'rv_rm_work "$WORK"' EXIT
 mkdir -p "$(dirname "$OUT")"
 
 rv_require_cluster
@@ -31,7 +31,7 @@ log "object $obj pg $pg acting ${acting[*]}; corrupting replica on osd.$victim"
 
 # Keep the cluster from rebalancing while the OSD is down for offline surgery.
 ceph osd set noout >/dev/null
-trap 'ceph osd unset noout >/dev/null; rm -rf "$WORK"' EXIT
+trap 'ceph osd unset noout >/dev/null; rv_rm_work "$WORK"' EXIT
 kill_osd "$victim" TERM
 head -c 65536 /dev/urandom > "$WORK/bad"
 "$CEPH_BUILD/bin/ceph-objectstore-tool" --data-path "$CEPH_BUILD/dev/osd$victim" \

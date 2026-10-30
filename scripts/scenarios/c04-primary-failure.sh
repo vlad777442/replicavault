@@ -43,7 +43,7 @@ restore_out_osd() {
   ceph osd in "$OUT_OSD" >/dev/null 2>&1
   OUT_OSD=""
 }
-trap 'restore_out_osd; rm -rf "$WORK"' EXIT
+trap 'restore_out_osd; rv_rm_work "$WORK"' EXIT
 
 wait_pgs_clean() {
   local timeout=${1:-900} start=$SECONDS streak=0

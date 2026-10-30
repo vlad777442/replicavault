@@ -8,7 +8,7 @@
 source "$(dirname "$0")/common.sh"
 RV_RESULTS_SUBDIR=${RV_RESULTS_SUBDIR:-zc}
 scenario_init a02-upmap-empty "$@"
-trap 'ceph osd unset nobackfill >/dev/null 2>&1; rm -rf "$WORK"' EXIT
+trap 'ceph osd unset nobackfill >/dev/null 2>&1; rv_rm_work "$WORK"' EXIT
 compat=$(ceph osd dump | awk '/^require_min_compat_client/{print $2}')
 
 for run in $(seq 1 "$RUNS"); do

@@ -55,7 +55,7 @@ cleanup_fill() {
     FILL_POOL=""
   fi
 }
-trap 'cleanup_fill; ceph osd unset noout >/dev/null 2>&1 || true; rm -rf "$WORK"' EXIT
+trap 'cleanup_fill; ceph osd unset noout >/dev/null 2>&1 || true; rv_rm_work "$WORK"' EXIT
 
 osd_used() {  # osd_used N -> "used_bytes total_bytes"
   ceph osd df -f json | python3 -c 'import json,sys

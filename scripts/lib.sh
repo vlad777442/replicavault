@@ -10,7 +10,7 @@
 # The pilot/phase 2 cluster (/data/ceph/build, fsid 224f2f2c-…) is kept for reference
 # only: nothing is to be run on it. To address the release cluster, set both variables.
 CEPH_BUILD=${CEPH_BUILD:-/data/zc}
-RV_EXPECTED_FSID=${RV_EXPECTED_FSID:-0834e292-d097-4128-8719-ef9d6a5031f1}
+RV_EXPECTED_FSID=${RV_EXPECTED_FSID:-649c7dbd-9a72-4230-b833-a0afdc807b65}
 RV_ROOT=${RV_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 export CEPH_CONF=$CEPH_BUILD/ceph.conf
 export LD_LIBRARY_PATH=$CEPH_BUILD/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
@@ -22,6 +22,20 @@ rados() { "$CEPH_BUILD/bin/rados" -c "$CEPH_CONF" "$@" 2>/dev/null; }
 
 log() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
 die() { log "FATAL: $*"; exit 1; }
+
+# Remove a scratch dir that may hold live FuseStore mounts (vault-scan.py). FuseStore
+# is read-write and turns unlink into truncate/rmattr/omap_rmkey, so a plain rm -rf
+# into a mount strips the OSD's objects (g06, 2026-10-29: osd.1, notes/log.md).
+# Detach every mount under the dir first; --one-file-system skips any that remain.
+# Never kill the tool holding the store: lazy unmount lets it exit cleanly.
+rv_rm_work() {
+  local d=$1 m
+  [[ -n $d && -d $d ]] || return 0
+  while read -r m; do
+    fusermount -u "$m" 2>/dev/null || fusermount -uz "$m" 2>/dev/null || log "could not unmount $m"
+  done < <(awk -v d="$(realpath "$d")/" 'index($2, d) == 1 {print $2}' /proc/mounts)
+  rm -rf --one-file-system "$d"
+}
 
 rv_require_cluster() {
   local fsid

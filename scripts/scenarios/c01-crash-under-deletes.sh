@@ -41,7 +41,7 @@ clear_cfg() {
     R_CFG=""
   fi
 }
-trap 'clear_cfg; ceph osd unset noout >/dev/null 2>&1; rm -rf "$WORK"' EXIT
+trap 'clear_cfg; ceph osd unset noout >/dev/null 2>&1; rv_rm_work "$WORK"' EXIT
 
 for run in $(seq 1 "$RUNS"); do
   if (( run <= RUNS * 6 / 10 )); then mode=default

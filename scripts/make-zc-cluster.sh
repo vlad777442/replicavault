@@ -3,7 +3,9 @@
 # 1 MON, 1 MGR, $OSDS BlueStore OSDs (file-backed block on /data, HDD), with each
 # OSD's DB and WAL moved to the SSD (/ssd-zc/osdN) so BlueStore runs with
 # allocation-from-file and rebuilds the allocator from onodes after a crash
-# (notes/zc/step1.md Q6; notes/environment.md). Then the test pool rvtest.
+# (notes/zc/step1.md Q6; notes/environment.md). vstart makes a 1 GiB DB
+# (src/vstart.sh:876); on the SSD it is grown to $DB_SIZE with bluefs-bdev-expand, so
+# RocksDB does not spill to the HDD (BLUEFS_SPILLOVER). Then the test pool rvtest.
 #
 #   scripts/make-zc-cluster.sh                 # refuses if /data/zc already exists
 #   scripts/make-zc-cluster.sh --after-vstart  # continue after fixing the vstart --mkfs
@@ -13,12 +15,14 @@
 # ceph-osd.<build>, which are real copies (scripts/use-build.sh installs one of them).
 # Prints the new fsid; set RV_EXPECTED_FSID in scripts/lib.sh to it.
 set -euo pipefail
+HERE=$(dirname "$(readlink -f "$0")")   # before the cd below: $0 may be relative
 
 SRC=${SRC:-/data/ceph/build}
 DEST=${DEST:-/data/zc}
 SSD=${SSD:-/ssd-zc}
 OSDS=${OSDS:-6}
 PORT=${PORT:-44000}
+DB_SIZE=${DB_SIZE:-6G}   # 6 OSDs x (6 GiB DB + 1 GiB WAL) fits the root SSD with room left
 
 if [[ ${1:-} != --after-vstart ]]; then
 [[ -e $DEST ]] && { echo "$DEST exists; refusing" >&2; exit 1; }
@@ -44,7 +48,7 @@ fi
 
 export RV_EXPECTED_FSID=$("$DEST/bin/ceph" -c "$DEST/ceph.conf" fsid 2>/dev/null)
 export CEPH_BUILD=$DEST
-source "$(dirname "$(readlink -f "$0")")/lib.sh"
+source "$HERE/lib.sh"
 log "fsid $RV_EXPECTED_FSID"
 
 for n in $(osd_ids); do
@@ -62,6 +66,9 @@ for n in $(osd_ids); do
     ln -sfn "$SSD/osd$n/block.$k.file" "$d/block.$k"
     ln -sfn "$SSD/osd$n/block.$k.file" "$d/block.$k.file"
   done
+  truncate -s "$DB_SIZE" "$SSD/osd$n/block.db.file"
+  "$DEST/bin/ceph-bluestore-tool" bluefs-bdev-expand --path "$d" >> /data/vstart-zc.log 2>&1 \
+    || die "bluefs-bdev-expand osd.$n"
   restart_osd "$n"
 done
 
@@ -75,7 +82,7 @@ ceph osd metadata -f json | python3 -c '
 import json,sys
 bad = 0
 for m in json.load(sys.stdin):
-    keys = ("bluefs_db_rotational","bluefs_wal_rotational","bluestore_bdev_rotational","bluestore_allocation_from_file")
+    keys = ("bluefs_db_rotational","bluefs_wal_rotational","bluestore_bdev_rotational","bluestore_allocation_from_file","bluefs_db_size")
     print("osd.%s" % m["id"], *("%s=%s" % (k, m.get(k)) for k in keys))
     bad += m.get("bluefs_db_rotational") != "0" or m.get("bluefs_wal_rotational") != "0"
 sys.exit(1 if bad else 0)' || die "some OSD has a rotational DB or WAL"

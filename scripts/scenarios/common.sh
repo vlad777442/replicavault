@@ -53,7 +53,7 @@ scenario_init() {
   # a scenario that dies keeps the runs it completed: $OUT minus .json plus .partial.jsonl
   trap 'ceph osd unset noout >/dev/null 2>&1 || true
         [[ -n ${SCEN_FINISHED:-} || ! -s $RUNS_FILE ]] || cp "$RUNS_FILE" "${OUT%.json}.partial.jsonl"
-        rm -rf "$WORK"' EXIT
+        rv_rm_work "$WORK"' EXIT
   wait_clean 600 || die "cluster not clean at start"
 }
 

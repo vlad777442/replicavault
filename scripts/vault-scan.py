@@ -4,11 +4,13 @@
   vault-scan.py <ceph-objectstore-tool> <osd-data-path> <osd-id> <mountpoint>
                 [--retired | --retired-only] [--export DIR] [--pgids P,...] [--sample N]
 
-Mounts the store read-only through `ceph-objectstore-tool --op fuse` (FuseStore:
+Mounts the store through `ceph-objectstore-tool --op fuse` (FuseStore:
 <coll>/all/<object>/{data,attr/,omap/,omap_header}), and prints one JSON line per
 vault entry (meta collection, namespace replicavault): its rv.* attributes, the
 sha256 of its bytes, and whether those bytes were read without error (BlueStore
-verifies blob checksums on read). Unmounts on exit. One mount reads every entry, where
+verifies blob checksums on read). The scan only reads, but the mount itself is
+read-write: an unlink under it truncates data or removes attrs and omap keys, so never
+rm -rf a directory holding a live mount (scripts/lib.sh rv_rm_work). Unmounts on exit. One mount reads every entry, where
 vault-inspect.sh starts ceph-objectstore-tool twice per entry.
 
 Retired collections (pool deletion, pgd build; notes/pgd/design.md): a PG collection
@@ -26,6 +28,10 @@ for each of them that is present but not retired; --export DIR also
 writes each scanned object to DIR/<n>/{meta.json,data,xattrs.json,omap.json}
 (hex-encoded values) for an offline restore; --sample N exports and reports only
 the first N objects per collection.
+
+--pg-objects (with --pgids; g06, stray removal on vanilla): also reads every object of
+those PGs' collections that are not retired, printed like retired objects but with
+"kind": "pg_object", and adds "objects" to their pg_collection line.
 """
 import argparse
 import hashlib
@@ -120,7 +126,46 @@ def read_object(e):
     return data, xattrs, header, omap
 
 
-def scan_retired(mnt, osd, pgids, export, sample):
+def scan_objects(mnt, osd, coll, pgid, kind, export, sample, nexp):
+    """Print one record per object of collection coll -> (objects, temp objects, nexp)."""
+    base = os.path.join(mnt, coll, "all")
+    nobj = ntemp = 0
+    for d in sorted(os.listdir(base)):
+        g = parse_ghobject(d)
+        if g["pool"] < 0:
+            ntemp += 1
+            continue
+        if g["name"] == "" and g["nspace"] == "" and g["key"] == "":
+            continue   # pgmeta
+        nobj += 1
+        if sample is not None and nobj > sample:
+            continue
+        rec = {"kind": kind, "osd": osd, "pgid": pgid, "pool": g["pool"],
+               "nspace": g["nspace"], "key": g["key"], "name": g["name"], "snap": g["snap"]}
+        try:
+            data, xattrs, header, omap = read_object(os.path.join(base, d))
+            rec.update(size=len(data), data_sha256=rvdigest.data_sha256(data),
+                       xattrs_sha256=rvdigest.xattrs_sha256(xattrs),
+                       omap_sha256=rvdigest.omap_sha256(header, omap),
+                       user_xattrs=len(xattrs), omap_keys=len(omap), read_ok=True)
+            if export:
+                od = os.path.join(export, str(nexp))
+                os.makedirs(od)
+                with open(os.path.join(od, "data"), "wb") as f:
+                    f.write(data)
+                json.dump({k: v.hex() for k, v in xattrs.items()},
+                          open(os.path.join(od, "xattrs.json"), "w"))
+                json.dump({"header": header.hex(), "kv": {k: v.hex() for k, v in omap.items()}},
+                          open(os.path.join(od, "omap.json"), "w"))
+                json.dump(rec, open(os.path.join(od, "meta.json"), "w"))
+                nexp += 1
+        except OSError as ex:
+            rec.update(read_ok=False, error=str(ex))
+        print(json.dumps(rec))
+    return nobj, ntemp, nexp
+
+
+def scan_retired(mnt, osd, pgids, export, sample, pg_objects=False):
     nexp = 0
     for coll in sorted(os.listdir(mnt)):
         m = PG_COLL.match(coll)
@@ -132,46 +177,16 @@ def scan_retired(mnt, osd, pgids, export, sample):
         mk = os.path.join(mnt, coll, "pgmeta", "omap", RETIRED_KEY)
         if not os.path.exists(mk):
             if pgids:   # asked for this PG, and it is here but not retired
-                print(json.dumps({"kind": "pg_collection", "osd": osd, "coll": coll,
-                                  "pgid": pgid, "retired": False}))
+                rec = {"kind": "pg_collection", "osd": osd, "coll": coll, "pgid": pgid, "retired": False}
+                if pg_objects:
+                    rec["objects"], rec["temp_objects"], nexp = scan_objects(
+                        mnt, osd, coll, pgid, "pg_object", export, sample, nexp)
+                print(json.dumps(rec))
             continue
         marker = dict(l.split("=", 1) for l in read_file(mk).decode().splitlines() if "=" in l)
         if "pool_name" in marker:
             marker["pool_name_decoded"] = bytes.fromhex(marker["pool_name"]).decode(errors="replace")
-        base = os.path.join(mnt, coll, "all")
-        nobj = ntemp = 0
-        for d in sorted(os.listdir(base)):
-            g = parse_ghobject(d)
-            if g["pool"] < 0:
-                ntemp += 1
-                continue
-            if g["name"] == "" and g["nspace"] == "" and g["key"] == "":
-                continue   # pgmeta
-            nobj += 1
-            if sample is not None and nobj > sample:
-                continue
-            rec = {"kind": "retired_object", "osd": osd, "pgid": pgid, "pool": g["pool"],
-                   "nspace": g["nspace"], "key": g["key"], "name": g["name"], "snap": g["snap"]}
-            try:
-                data, xattrs, header, omap = read_object(os.path.join(base, d))
-                rec.update(size=len(data), data_sha256=rvdigest.data_sha256(data),
-                           xattrs_sha256=rvdigest.xattrs_sha256(xattrs),
-                           omap_sha256=rvdigest.omap_sha256(header, omap),
-                           user_xattrs=len(xattrs), omap_keys=len(omap), read_ok=True)
-                if export:
-                    od = os.path.join(export, str(nexp))
-                    os.makedirs(od)
-                    with open(os.path.join(od, "data"), "wb") as f:
-                        f.write(data)
-                    json.dump({k: v.hex() for k, v in xattrs.items()},
-                              open(os.path.join(od, "xattrs.json"), "w"))
-                    json.dump({"header": header.hex(), "kv": {k: v.hex() for k, v in omap.items()}},
-                              open(os.path.join(od, "omap.json"), "w"))
-                    json.dump(rec, open(os.path.join(od, "meta.json"), "w"))
-                    nexp += 1
-            except OSError as ex:
-                rec.update(read_ok=False, error=str(ex))
-            print(json.dumps(rec))
+        nobj, ntemp, nexp = scan_objects(mnt, osd, coll, pgid, "retired_object", export, sample, nexp)
         print(json.dumps({"kind": "retired_collection", "osd": osd, "coll": coll, "pgid": pgid,
                           "marker": marker, "objects": nobj, "temp_objects": ntemp}))
 
@@ -187,6 +202,7 @@ def main():
     ap.add_argument("--export")
     ap.add_argument("--pgids", default="")
     ap.add_argument("--sample", type=int)
+    ap.add_argument("--pg-objects", action="store_true")
     a = ap.parse_args()
     os.makedirs(a.mnt, exist_ok=True)
     proc = subprocess.Popen([a.cot, "--data-path", a.path, "--op", "fuse", "--mountpoint", a.mnt],
@@ -203,13 +219,15 @@ def main():
             scan_vault(os.path.join(a.mnt, "meta", "all"), a.osd)
         if a.retired or a.retired_only:
             pgids = set(filter(None, a.pgids.split(",")))
-            scan_retired(a.mnt, a.osd, pgids, a.export, a.sample)
+            scan_retired(a.mnt, a.osd, pgids, a.export, a.sample, a.pg_objects)
     finally:
         subprocess.run(["fusermount", "-u", a.mnt], capture_output=True)
         try:
             proc.wait(timeout=60)
         except subprocess.TimeoutExpired:
-            proc.kill()
+            # never SIGKILL the tool holding a store: detach lazily and let it exit
+            subprocess.run(["fusermount", "-uz", a.mnt], capture_output=True)
+            proc.wait()
 
 
 if __name__ == "__main__":

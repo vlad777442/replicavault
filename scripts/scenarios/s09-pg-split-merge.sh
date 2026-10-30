@@ -17,7 +17,7 @@ SPLIT_PG=64
 restore_pg_num() {
   ceph osd pool set "$POOL" pg_num "$BASE_PG" >/dev/null 2>&1 || true
 }
-trap 'restore_pg_num; ceph osd unset noout >/dev/null 2>&1 || true; rm -rf "$WORK"' EXIT
+trap 'restore_pg_num; ceph osd unset noout >/dev/null 2>&1 || true; rv_rm_work "$WORK"' EXIT
 
 # run 1: split
 run_begin 1 "{\"pg_num\": [$BASE_PG, $SPLIT_PG]}"
