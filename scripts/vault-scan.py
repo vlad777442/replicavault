@@ -3,14 +3,22 @@
 
   vault-scan.py <ceph-objectstore-tool> <osd-data-path> <osd-id> <mountpoint>
                 [--retired | --retired-only] [--export DIR] [--pgids P,...] [--sample N]
+                [--vault-digests]
 
 Mounts the store through `ceph-objectstore-tool --op fuse` (FuseStore:
 <coll>/all/<object>/{data,attr/,omap/,omap_header}), and prints one JSON line per
 vault entry (meta collection, namespace replicavault): its rv.* attributes, the
 sha256 of its bytes, and whether those bytes were read without error (BlueStore
-verifies blob checksums on read). The scan only reads, but the mount itself is
-read-write: an unlink under it truncates data or removes attrs and omap keys, so never
-rm -rf a directory holding a live mount (scripts/lib.sh rv_rm_work). Unmounts on exit. One mount reads every entry, where
+verifies blob checksums on read).
+
+THE MOUNT IS READ-WRITE. FuseStore implements writes (an unlink under it truncates data
+or removes attrs and omap keys; os/FuseStore.cc) and ceph-objectstore-tool has no option
+to mount it read-only: its FUSE argv is fixed (os/FuseStore.cc:1186-1198). The scan
+itself only reads. Run as root, it also sets the mount's per-mount read-only flag
+(mount -o remount,bind,ro: writes then fail with EROFS in the VFS) and refuses to scan if
+that fails. The scenarios run it as the cluster user, who may not remount (and node5
+blocks unprivileged user namespaces), so there the mount stays read-write. Never rm -rf
+a directory holding a live mount (scripts/lib.sh rv_rm_work). Unmounts on exit. One mount reads every entry, where
 vault-inspect.sh starts ceph-objectstore-tool twice per entry.
 
 Retired collections (pool deletion, pgd build; notes/pgd/design.md): a PG collection
@@ -76,7 +84,7 @@ def read_file(p):
         return f.read()
 
 
-def scan_vault(base, osd):
+def scan_vault(base, osd, digests=False):
     for d in os.listdir(base):
         if ":replicavault::" not in d:
             continue
@@ -102,6 +110,15 @@ def scan_vault(base, osd):
             rec["error"] = str(ex)
         lazy = attrs.get("rv.sha256") == "lazy"
         rec["intact"] = rec["read_ok"] and (lazy or attrs.get("rv.sha256") == rec.get("data_sha256"))
+        if digests and rec["read_ok"]:
+            # the object's own user xattrs and omap, digested as the client did (rvdigest)
+            try:
+                _, xattrs, header, omap = read_object(e)
+                rec.update(xattrs_sha256=rvdigest.xattrs_sha256(xattrs),
+                           omap_sha256=rvdigest.omap_sha256(header, omap),
+                           user_xattrs=len(xattrs), omap_keys=len(omap))
+            except OSError as ex:
+                rec.update(read_ok=False, intact=False, error=str(ex))
         print(json.dumps(rec))
 
 
@@ -191,6 +208,16 @@ def scan_retired(mnt, osd, pgids, export, sample, pg_objects=False):
                           "marker": marker, "objects": nobj, "temp_objects": ntemp}))
 
 
+def mount_is_ro(mnt):
+    mnt = os.path.realpath(mnt)
+    with open("/proc/mounts") as f:
+        for line in f:
+            fields = line.split()
+            if fields[1] == mnt:
+                return "ro" in fields[3].split(",")
+    return False
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cot")
@@ -203,6 +230,8 @@ def main():
     ap.add_argument("--pgids", default="")
     ap.add_argument("--sample", type=int)
     ap.add_argument("--pg-objects", action="store_true")
+    ap.add_argument("--vault-digests", action="store_true",
+                    help="also digest each vault entry's user xattrs and omap")
     a = ap.parse_args()
     os.makedirs(a.mnt, exist_ok=True)
     proc = subprocess.Popen([a.cot, "--data-path", a.path, "--op", "fuse", "--mountpoint", a.mnt],
@@ -215,8 +244,14 @@ def main():
         else:
             print(json.dumps({"osd": a.osd, "error": "fuse mount failed"}))
             sys.exit(1)
+        if os.geteuid() == 0:
+            # -i: no mount.fuse.* helper (the FuseStore fs type is fuse.foo)
+            subprocess.run(["mount", "-i", "-o", "remount,bind,ro", a.mnt], capture_output=True)
+            if not mount_is_ro(a.mnt):
+                print(json.dumps({"osd": a.osd, "error": "read-only remount failed"}))
+                sys.exit(1)
         if not a.retired_only:
-            scan_vault(os.path.join(a.mnt, "meta", "all"), a.osd)
+            scan_vault(os.path.join(a.mnt, "meta", "all"), a.osd, a.vault_digests)
         if a.retired or a.retired_only:
             pgids = set(filter(None, a.pgids.split(",")))
             scan_retired(a.mnt, a.osd, pgids, a.export, a.sample, a.pg_objects)

@@ -173,11 +173,18 @@ Disks (`lsblk -o NAME,SIZE,ROTA,MODEL,MOUNTPOINT`):
     `import cephfs` found the distro binding and `/lib/x86_64-linux-gnu/libcephfs.so.2`, which lacks
     `CommonSafeTimer<std::mutex>::cancel_event`, so 12 modules (crash among them) failed. Now: 0
     ImportErrors, `crash` on, **HEALTH_OK** (no BLUEFS_SPILLOVER, no MGR_MODULE_DEPENDENCY).
+  - **Side effect, found 2026-10-30:** the mgr **balancer** now loads too and was active (upmap),
+    which it never was on the old cluster (it failed to load there). It executed 18 plans from
+    2026-10-29 15:43 to 2026-10-30 16:10. **Turned off 2026-10-30 16:2x** (`ceph balancer off`, its
+    `pg_upmap_items` for 2.5 and 2.11 removed), so placement is plain CRUSH, as in every earlier
+    phase. Keep it off for scenario runs (`notes/pgd/stray-retention.md`, balancer note).
 - vstart's mkfs race again hit osd.3 and osd.4; fixed as below (rerun the logged mkfs, start, then
   `make-zc-cluster.sh --after-vstart`). The script's `source lib.sh` failed after its `cd $SRC` when
   run with a relative `$0`; fixed.
 - `/data/zc/bin/ceph-osd.{vanilla,pgd,zc,zccopy}` are byte-identical to the old cluster's
   (`cmp`); `ceph-osd.pgd.commit` = 83219fc copied over.
+- 2026-10-30: `ceph-osd.pgd` is now `01d1398` (stray retention; sha256 `22d2268d11de8897`); the
+  `83219fc` binary is kept as `ceph-osd.pgd-83219fc` (`use-build.sh pgd-83219fc`).
 
 ### Previous vstart cluster (created 2026-10-22 by `scripts/make-zc-cluster.sh`)
 

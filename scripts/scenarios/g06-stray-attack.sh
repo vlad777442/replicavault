@@ -3,7 +3,7 @@
 # the only copy of an object's data? (PGD_CRITERIA.md, size reduction / stray removal;
 # notes/pgd/design.md §2.) Decides whether v1 needs stray / size-reduction retention.
 #
-#   g06-stray-attack.sh --seq i|ii|x [--runs N]
+#   g06-stray-attack.sh --seq i|ii|iip|x [--runs N]
 #
 # No process kills and no host access in the sequences: an OSD is kept down with
 # `ceph osd set noup` (or per-OSD add-noup) + `ceph osd down X` and comes back with
@@ -26,6 +26,10 @@
 #      `pg T mark_unfound_lost delete` (refused while A is neither queried nor lost:
 #      then `osd lost A`, recorded, and retry). Unset the flags, rm-noup C, unset noup:
 #      A and C rejoin; wait clean.
+#  iip (ii') as ii, but the sole v2 holder A is T's third acting OSD (acting [B,C,A]),
+#      so when A rejoins and applies the recovery deletes it is neither T's primary
+#      (B) nor its retainer (C, rank 1): the F1 recovery hook of 83219fc does not
+#      vault there (notes/pgd/g06.md, untested gap; notes/pgd/stray-retention.md).
 #  x   (note only, not counted for the gate) force-create-pg on a healthy size-3 PG:
 #      what happens to the existing copies.
 #
@@ -46,9 +50,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 case $SEQ in
-  i|ii) RUNS=5 ;;
+  i|ii|iip) RUNS=5 ;;
   x) RUNS=1 ;;
-  *) die "usage: $0 --seq i|ii|x [--runs N]" ;;
+  *) die "usage: $0 --seq i|ii|iip|x [--runs N]" ;;
 esac
 scenario_init "g06$SEQ-stray-attack" "${args[@]}"
 G06_PGS=${G06_PGS:-8}
@@ -270,9 +274,10 @@ print(json.dumps({p["pgid"]: [p["acting"], p["stat_sum"]["num_objects"]] for p i
 
 seq_ii() {
   g06_setup_pool
-  local T A B C r1 r2 lost
+  local T A B C r1 r2 lost a0 a1 a2
   T=$(g06_target)
-  read -r A B C < <(pg_field "$T" '" ".join(map(str, p["acting"]))' | tr -d '"')
+  read -r a0 a1 a2 < <(pg_field "$T" '" ".join(map(str, p["acting"]))' | tr -d '"')
+  if [[ $SEQ == iip ]]; then A=$a2 B=$a0 C=$a1; else A=$a0 B=$a1 C=$a2; fi
   note target "{\"pgid\": \"$T\", \"before\": $(pg_brief "$T"), \"A\": $A, \"B\": $B, \"C\": $C}"
   ceph osd pool set "$P" min_size 1 >/dev/null
   debug_osds 20
@@ -331,9 +336,12 @@ seq_ii() {
     \"c_remove\": $(log_since "$C" "pg\\[$T\\(.*(handle_recovery_delete|on_local_recover|remove_missing_object|recover_delete|LOST_DELETE|_delete|remove).*$name" 4),
     \"a_recovery_delete_msgs\": $(count_since "$A" "MOSDPGRecoveryDelete\\(.*$T"),
     \"c_recovery_delete_msgs\": $(count_since "$C" "MOSDPGRecoveryDelete\\(.*$T")}"
+  # A's place when it applied the recovery deletes: neither primary nor retainer in iip
+  note a_final_rank "$(pg_field "$T" '{"acting": p["acting"], "acting_primary": p["acting_primary"], "a_index": p["acting"].index('"$A"') if '"$A"' in p["acting"] else None}')"
   debug_osds 1/5
   g06_end_run "$(g06_check "$T" "$WORK/v2.jsonl")"
 }
+seq_iip() { seq_ii; }
 
 seq_x() {
   g06_setup_pool

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Switch every OSD of the vstart cluster to the vanilla, pilot (rv), phase 2 (p2) or
 # zero-copy (zc: RV_VAULT_MODE=rename; zccopy: same branch, RV_VAULT_MODE=copy) or
-# PG-destruction (pgd: branch replicavault-pgd, rename mode) ceph-osd.
+# PG-destruction (pgd: branch replicavault-pgd, rename mode) ceph-osd. pgd-<commit> is an
+# earlier pgd build kept for comparison (pgd-83219fc: before stray retention).
 #
-#   scripts/use-build.sh vanilla|rv|p2|zc|zccopy|pgd
+#   scripts/use-build.sh vanilla|rv|p2|zc|zccopy|pgd|pgd-<commit>
 #
 # Installs bin/ceph-osd.<build> as bin/ceph-osd (by rename, so running daemons are
 # unaffected until restarted), records the build in bin/ceph-osd.build, then restarts
@@ -18,9 +19,9 @@ case $build in
   rv)      commit=$(git -C "$CEPH_BUILD/.." rev-parse replicavault-pilot) ;;
   p2)      commit=$(git -C "$CEPH_BUILD/.." rev-parse replicavault-p2) ;;
   zc|zccopy) commit=$(git -C /data/ceph rev-parse "${RV_ZC_REF:-replicavault-zc}") ;;
-  # the commit bin/ceph-osd.pgd was built from (recorded when it was saved)
-  pgd)     commit=$(cat "$CEPH_BUILD/bin/ceph-osd.pgd.commit") ;;
-  *) die "usage: $0 vanilla|rv|p2|zc|zccopy|pgd" ;;
+  # the commit bin/ceph-osd.pgd[-*] was built from (recorded when it was saved)
+  pgd|pgd-*) commit=$(cat "$CEPH_BUILD/bin/ceph-osd.$build.commit") ;;
+  *) die "usage: $0 vanilla|rv|p2|zc|zccopy|pgd|pgd-<commit>" ;;
 esac
 src=$CEPH_BUILD/bin/ceph-osd.$build
 [[ -x $src ]] || die "$src not built"

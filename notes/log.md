@@ -400,3 +400,44 @@ Cluster recreated (fsid `649c7dbd-9a72-4230-b833-a0afdc807b65`, 6 GiB SSD DB per
 - Caveat (inferred, untested): A was the PG's primary in every run. The hook vaults only on the primary or the retainer, so a sole holder that is neither would not be covered.
 
 **STOP.** Retention design for strays / LOST_DELETE is Vlad's decision; nothing implemented.
+
+## 2026-10-30 — Vlad's g06 decisions: stray retention, recovery deletes on every holder
+
+Details and citations: `notes/pgd/stray-retention.md`.
+
+1. **Ceph `01d1398`** (`replicavault-pgd`, on top of `83219fc`).
+   - Loop A with the pool still present vaults every object (heads and clones) before removing
+     the PG: `path=pgremove`, `rv.reason=stray`. Renames are staged in the removal transaction,
+     with the sole-owner unshare. Copies go first, in their own transaction. Batches end at the
+     object count, 4,096 omap keys or 64 MiB copied.
+   - `remove_missing_object` vaults on every OSD that holds the object.
+   - Vault names unchanged (8 fields); their time is strictly increasing per OSD.
+   - Builds clean. No format or message change.
+2. **Item 3 (report only):** only the primary can tell that a stray is covered, at
+   `purge_strays` (`PeeringState.cc:241-291`): stray `peer_info` against its own log, with a
+   four-part rule (same `epoch_created`; stray `last_update` on the authoritative log; no
+   `LOST_*` entry since; else retain). `MOSDPGRemove` carries only epoch + pgids, so using the
+   verdict needs a message field (option (a)) or a purge-timing change. Not done.
+3. **Read-only scan:** ceph-objectstore-tool can't mount read-only; FuseStore's argv is fixed
+   (`os/FuseStore.cc:1186-1198`). Run as root, `vault-scan.py` now sets a per-mount read-only
+   flag (`mount -o remount,bind,ro`; tested: writes fail with EROFS, reads and `fusermount -u`
+   work). The scenarios run as `vlad777`, who can't remount, and node5 blocks unprivileged user
+   namespaces (`uid_map` EPERM). **There the mount stays read-write; documented in vault-scan.py.**
+4. **Tests** (runner `pgd-stray.sh`; all on fsid `649c7dbd…`):
+
+| scenario | vanilla | pgd `83219fc` | pgd `01d1398` |
+|---|---|---|---|
+| g06 (i) | 5/5 lose (10-29) | 5/5 lose (10-29) | **0/5 lose** |
+| g06 (ii) | 5/5 lose (10-29) | 0/5 (10-29) | **0/5** |
+| g06 (ii'), sole holder at acting rank 2 (new) | **5/5 lose** | **1/1 loses** (the gap) | **0/5** |
+| g06b, out + in rebalance (new) | 1/1 pass, 0 entries | — | **5/5 pass**: 6,684/6,684 stray entries intact (data, xattrs, omap); vault bytes = moved bytes (ratio 1.000, both steps); all rename; settle time unchanged |
+
+5. **Finding:** the mgr upmap balancer was active on the recreated cluster (it never loaded on
+   the old one) and its moves are retained as strays too (g06b run 2: 292 extra entries).
+   **I turned the balancer off** and removed its 2 upmap items, so the regression runs under the
+   same placement as every earlier phase. Recorded in `notes/environment.md`.
+6. **Next, without waiting** (decision 5): full regression on `01d1398`
+   (`scripts/scenarios/pgd-regression.sh`: gate list, then g01–g04 and g07 again, then g05 ×2
+   vanilla, ×2 pgd at 100k objects); then the report and the patch export. g05
+   (`g05-scale.sh`, new) was smoke-tested at 2,000 objects: pass, DB fits in 6 GiB (no need for
+   the spare SSD space so far).

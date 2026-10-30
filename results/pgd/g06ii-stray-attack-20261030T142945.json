@@ -1,0 +1,1224 @@
+{
+ "scenario": "g06ii-stray-attack",
+ "sequence": "ii",
+ "timestamp": "20261030T142945",
+ "mode": "pgd",
+ "ceph_git": "01d1398f30b9ffab1540651fd2ec323f17258171",
+ "osd_build_marker": "pgd 01d1398f30b9ffab1540651fd2ec323f17258171 22d2268d11de8897",
+ "command": "scripts/scenarios/g06-stray-attack.sh ",
+ "duration_s": 1371,
+ "summary": {
+  "runs": 5,
+  "runs_destroying_only_copy": 0,
+  "only_copy_destroyed_per_run": [
+   0,
+   0,
+   0,
+   0,
+   0
+  ]
+ },
+ "runs": [
+  {
+   "run": 1,
+   "notes": {
+    "target": {
+     "pgid": "25.4",
+     "before": {
+      "state": "active+clean",
+      "up": [
+       3,
+       1,
+       0
+      ],
+      "acting": [
+       3,
+       1,
+       0
+      ],
+      "objects": 52,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "A": 3,
+     "B": 1,
+     "C": 0
+    },
+    "overwritten": 10,
+    "after_overwrite": {
+     "state": "active+undersized+degraded",
+     "up": [
+      3
+     ],
+     "acting": [
+      3
+     ],
+     "objects": 52,
+     "unfound": 0,
+     "degraded": 104
+    },
+    "with_bc": {
+     "state": "active+recovering+degraded",
+     "up": [
+      3,
+      1,
+      0
+     ],
+     "acting": [
+      3,
+      1,
+      0
+     ],
+     "objects": 52,
+     "unfound": 0,
+     "degraded": 20
+    },
+    "unfound": {
+     "state": "active+recovering+undersized+degraded",
+     "up": [
+      1,
+      0
+     ],
+     "acting": [
+      1,
+      0
+     ],
+     "objects": 52,
+     "unfound": 10,
+     "degraded": 52
+    },
+    "commands": {
+     "mark_unfound_lost_1": "Error EINVAL: pg has 10 unfound objects but we haven't probed all sources, not marking lost",
+     "osd_lost_A": "marked osd lost in epoch 1545",
+     "mark_unfound_lost_2": "pg has 10 objects unfound and apparently lost marking"
+    },
+    "after_mark_lost": {
+     "state": "active+recovering+undersized+degraded",
+     "up": [
+      1,
+      0
+     ],
+     "acting": [
+      1,
+      0
+     ],
+     "objects": 52,
+     "unfound": 0,
+     "degraded": 52
+    },
+    "target_final": {
+     "state": "active+clean",
+     "up": [
+      3,
+      1,
+      0
+     ],
+     "acting": [
+      3,
+      1,
+      0
+     ],
+     "objects": 42,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "path_evidence": {
+     "object": "g06ii-20261030T142945-r1-77",
+     "b_lost_delete": [],
+     "b_local_remove": [
+      "2026-10-30T14:31:16.854-0600 7a10a27746c0 10 osd.1 pg_epoch: 1548 pg[25.4( v 1538'98 lc 1532'88 (0'0,1538'98] local-lis/les=1545/1546 n=52 ec=1528/1528 lis/c=1545/1533 les/c/f=1546/1534/0 sis=1545) [1,0] r=0 lpr=1545 pi=[1533,1545)/2 crt=1538'98 lcod 1532'87 mlcod 0'0 active+recovering+undersized+degraded m=10 u=10 mbc={}] 1548'107 (1538'89) l_delete 25:3aa8d0e7:::g06ii-20261030T142945-r1-77:head ",
+      "2026-10-30T14:31:16.854-0600 7a10a27746c0 10 osd.1 pg_epoch: 1548 pg[25.4( v 1538'98 lc 1532'88 (0'0,1538'98] local-lis/les=1545/1546 n=52 ec=1528/1528 lis/c=1545/1533 les/c/f=1546/1534/0 sis=1545) [1,0] r=0 lpr=1545 pi=[1533,1545)/2 crt=1538'98 lcod 1532'87 mlcod 0'0 active+recovering+undersized+degraded m=10 u=10 mbc={}] submit_log_entries 1548'99 (1538'95) l_delete 25:24bbcb30:::g06ii-20261030T",
+      "2026-10-30T14:31:16.854-0600 7a10a27746c0 10 osd.1 pg_epoch: 1548 pg[25.4( v 1538'98 lc 1532'88 (0'0,1538'98] local-lis/les=1545/1546 n=52 ec=1528/1528 lis/c=1545/1533 les/c/f=1546/1534/0 sis=1545) [1,0] r=0 lpr=1545 pi=[1533,1545)/2 crt=1538'98 lcod 1532'87 mlcod 0'0 active+recovering+undersized+degraded m=10 u=10 mbc={}] PeeringState::merge_new_log_entries 1548'99 (1538'95) l_delete 25:24bbcb30:",
+      "2026-10-30T14:31:25.398-0600 7a1086f3d6c0 20 osd.1 pg_epoch: 1550 pg[25.4( v 1548'108 lc 1548'106 (0'0,1548'108] local-lis/les=1545/1546 n=52 ec=1528/1528 lis/c=1545/1533 les/c/f=1546/1534/0 sis=1545) [1,0] r=0 lpr=1545 pi=[1533,1545)/2 crt=1548'106 mlcod 1532'88 active+recovering+undersized+degraded rops=1 m=2 mbc={255={}}] remove_missing_object 25:3aa8d0e7:::g06ii-20261030T142945-r1-77:head 1548"
+     ],
+     "a_remove": [
+      "2026-10-30T14:31:29.509-0600 7a54ace656c0 20 osd.3 pg_epoch: 1553 pg[25.4( v 1548'108 lc 1548'106 (0'0,1548'108] local-lis/les=1552/1553 n=52 ec=1528/1528 lis/c=1552/1533 les/c/f=1553/1534/0 sis=1552) [3,1,0] r=0 lpr=1552 pi=[1533,1552)/2 crt=1548'108 mlcod 0'0 active+recovering rops=1 m=2 mbc={}] remove_missing_object 25:3aa8d0e7:::g06ii-20261030T142945-r1-77:head 1548'107",
+      "2026-10-30T14:31:29.510-0600 7a54ade676c0 10 osd.3 pg_epoch: 1553 pg[25.4( v 1548'108 lc 1548'106 (0'0,1548'108] local-lis/les=1552/1553 n=52 ec=1528/1528 lis/c=1552/1533 les/c/f=1553/1534/0 sis=1552) [3,1,0] r=0 lpr=1552 pi=[1533,1552)/2 crt=1548'108 mlcod 0'0 active+recovering rops=1 m=2 mbc={}] on_local_recover: 25:3aa8d0e7:::g06ii-20261030T142945-r1-77:head"
+     ],
+     "c_remove": [
+      "2026-10-30T14:31:16.856-0600 79e7258e16c0 10 osd.0 pg_epoch: 1548 pg[25.4( v 1538'98 lc 1532'88 (0'0,1538'98] local-lis/les=1545/1546 n=52 ec=1528/1528 lis/c=1545/1533 les/c/f=1546/1534/0 sis=1545 pruub=8.482971191s) [1,0] r=1 lpr=1545 pi=[1533,1545)/2 luod=0'0 crt=1538'98 lcod 1532'87 mlcod 0'0 active pruub 220.125610352s@ m=10 mbc={}] _handle_message: pg_update_log_missing(25.4 epoch 1548/1545 r",
+      "2026-10-30T14:31:25.401-0600 79e7248df6c0 20 osd.0 pg_epoch: 1550 pg[25.4( v 1548'108 lc 1548'106 (0'0,1548'108] local-lis/les=1545/1546 n=52 ec=1528/1528 lis/c=1545/1533 les/c/f=1546/1534/0 sis=1545 pruub=8.482971191s) [1,0] r=1 lpr=1545 pi=[1533,1545)/2 luod=0'0 crt=1548'106 mlcod 0'0 active pruub 220.125610352s@ m=2 mbc={}] handle_recovery_delete MOSDPGRecoveryDelete(25.4 e1550,1545 25:3aa8d0e7",
+      "2026-10-30T14:31:25.401-0600 79e7248df6c0 20 osd.0 pg_epoch: 1550 pg[25.4( v 1548'108 lc 1548'106 (0'0,1548'108] local-lis/les=1545/1546 n=52 ec=1528/1528 lis/c=1545/1533 les/c/f=1546/1534/0 sis=1545 pruub=8.482971191s) [1,0] r=1 lpr=1545 pi=[1533,1545)/2 luod=0'0 crt=1548'106 mlcod 0'0 active pruub 220.125610352s@ m=2 mbc={}] remove_missing_object 25:3aa8d0e7:::g06ii-20261030T142945-r1-77:head 15",
+      "2026-10-30T14:31:25.402-0600 79e7258e16c0 10 osd.0 pg_epoch: 1550 pg[25.4( v 1548'108 lc 1548'106 (0'0,1548'108] local-lis/les=1545/1546 n=52 ec=1528/1528 lis/c=1545/1533 les/c/f=1546/1534/0 sis=1545 pruub=8.482971191s) [1,0] r=1 lpr=1545 pi=[1533,1545)/2 luod=0'0 crt=1548'106 mlcod 0'0 active pruub 220.125610352s@ m=2 mbc={}] on_local_recover: 25:3aa8d0e7:::g06ii-20261030T142945-r1-77:head"
+     ],
+     "a_recovery_delete_msgs": 0,
+     "c_recovery_delete_msgs": 80
+    },
+    "a_final_rank": {
+     "acting": [
+      3,
+      1,
+      0
+     ],
+     "acting_primary": 3,
+     "a_index": 0
+    },
+    "laggy_repeered": []
+   },
+   "check": {
+    "target": "25.4",
+    "target_v1": {
+     "objects": 52,
+     "with_copy": 52,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/pg_object": 42,
+      "0/vault": 11,
+      "1/pg_object": 42,
+      "1/vault": 44,
+      "2/vault": 25,
+      "3/pg_object": 42,
+      "3/vault": 14,
+      "4/vault": 30,
+      "5/vault": 18
+     },
+     "vault_copies": 142
+    },
+    "target_v1_overwritten": {
+     "objects": 10,
+     "with_copy": 10,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/vault": 11,
+      "1/vault": 16,
+      "2/vault": 4,
+      "3/vault": 3,
+      "4/vault": 6,
+      "5/vault": 4
+     },
+     "vault_copies": 44
+    },
+    "control_other_pgs": {
+     "objects": 248,
+     "with_copy": 248,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/pg_object": 62,
+      "0/vault": 9,
+      "1/pg_object": 136,
+      "1/vault": 158,
+      "2/pg_object": 102,
+      "2/vault": 146,
+      "3/pg_object": 179,
+      "3/vault": 77,
+      "4/pg_object": 82,
+      "4/vault": 105,
+      "5/pg_object": 183,
+      "5/vault": 77
+     },
+     "vault_copies": 572
+    },
+    "collections": [
+     {
+      "osd": 0,
+      "pgid": "25.4",
+      "retired": false,
+      "objects": 42
+     },
+     {
+      "osd": 1,
+      "pgid": "25.4",
+      "retired": false,
+      "objects": 42
+     },
+     {
+      "osd": 3,
+      "pgid": "25.4",
+      "retired": false,
+      "objects": 42
+     }
+    ],
+    "vault_entries_scanned": 3865,
+    "target_v2": {
+     "objects": 10,
+     "with_copy": 10,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "3/vault": 10
+     },
+     "vault_copies": 10
+    },
+    "live_target": {
+     "readable": 42,
+     "errors": {
+      "ObjectNotFound": 10
+     },
+     "matches_v1": 42,
+     "matches_v2": 0
+    },
+    "live_control": {
+     "objects": 248,
+     "matches_v1": 248
+    },
+    "only_copy_destroyed": 0
+   },
+   "duration_s": 274,
+   "health_after": [],
+   "only_copy_destroyed": 0
+  },
+  {
+   "run": 2,
+   "notes": {
+    "target": {
+     "pgid": "26.0",
+     "before": {
+      "state": "active+clean",
+      "up": [
+       1,
+       0,
+       3
+      ],
+      "acting": [
+       1,
+       0,
+       3
+      ],
+      "objects": 45,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "A": 1,
+     "B": 0,
+     "C": 3
+    },
+    "overwritten": 10,
+    "after_overwrite": {
+     "state": "active+undersized+degraded+wait",
+     "up": [
+      1
+     ],
+     "acting": [
+      1
+     ],
+     "objects": 45,
+     "unfound": 0,
+     "degraded": 90
+    },
+    "with_bc": {
+     "state": "active+recovering+degraded",
+     "up": [
+      1,
+      0,
+      3
+     ],
+     "acting": [
+      1,
+      0,
+      3
+     ],
+     "objects": 45,
+     "unfound": 0,
+     "degraded": 20
+    },
+    "unfound": {
+     "state": "active+recovering+undersized+degraded+wait",
+     "up": [
+      0,
+      3
+     ],
+     "acting": [
+      0,
+      3
+     ],
+     "objects": 45,
+     "unfound": 10,
+     "degraded": 45
+    },
+    "commands": {
+     "mark_unfound_lost_1": "Error EINVAL: pg has 10 unfound objects but we haven't probed all sources, not marking lost",
+     "osd_lost_A": "marked osd lost in epoch 1608",
+     "mark_unfound_lost_2": "pg has 10 objects unfound and apparently lost marking"
+    },
+    "after_mark_lost": {
+     "state": "active+recovering+undersized+degraded",
+     "up": [
+      0,
+      3
+     ],
+     "acting": [
+      0,
+      3
+     ],
+     "objects": 45,
+     "unfound": 0,
+     "degraded": 45
+    },
+    "target_final": {
+     "state": "active+clean",
+     "up": [
+      1,
+      0,
+      3
+     ],
+     "acting": [
+      1,
+      0,
+      3
+     ],
+     "objects": 35,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "path_evidence": {
+     "object": "g06ii-20261030T142945-r2-134",
+     "b_lost_delete": [],
+     "b_local_remove": [
+      "2026-10-30T14:35:42.808-0600 715dd7c836c0 10 osd.0 pg_epoch: 1611 pg[26.0( v 1601'106 lc 1594'96 (0'0,1601'106] local-lis/les=1608/1609 n=45 ec=1590/1590 lis/c=1608/1595 les/c/f=1609/1596/0 sis=1608) [0,3] r=0 lpr=1608 pi=[1595,1608)/2 crt=1601'106 lcod 1594'95 mlcod 0'0 active+recovering+undersized+degraded m=10 u=10 mbc={}] 1611'110 (1601'97) l_delete 26:06d8248d:::g06ii-20261030T142945-r2-134:h",
+      "2026-10-30T14:35:42.808-0600 715dd7c836c0 10 osd.0 pg_epoch: 1611 pg[26.0( v 1601'106 lc 1594'96 (0'0,1601'106] local-lis/les=1608/1609 n=45 ec=1590/1590 lis/c=1608/1595 les/c/f=1609/1596/0 sis=1608) [0,3] r=0 lpr=1608 pi=[1595,1608)/2 crt=1601'106 lcod 1594'95 mlcod 0'0 active+recovering+undersized+degraded m=10 u=10 mbc={}] submit_log_entries 1611'107 (1601'98) l_delete 26:027fd5f5:::g06ii-20261",
+      "2026-10-30T14:35:42.808-0600 715dd7c836c0 10 osd.0 pg_epoch: 1611 pg[26.0( v 1601'106 lc 1594'96 (0'0,1601'106] local-lis/les=1608/1609 n=45 ec=1590/1590 lis/c=1608/1595 les/c/f=1609/1596/0 sis=1608) [0,3] r=0 lpr=1608 pi=[1595,1608)/2 crt=1601'106 lcod 1594'95 mlcod 0'0 active+recovering+undersized+degraded m=10 u=10 mbc={}] PeeringState::merge_new_log_entries 1611'107 (1601'98) l_delete 26:027fd",
+      "2026-10-30T14:35:47.795-0600 715dbc44c6c0 20 osd.0 pg_epoch: 1612 pg[26.0( v 1611'116 lc 1611'109 (0'0,1611'116] local-lis/les=1608/1609 n=45 ec=1590/1590 lis/c=1608/1595 les/c/f=1609/1596/0 sis=1608) [0,3] r=0 lpr=1608 pi=[1595,1608)/2 crt=1611'109 mlcod 1594'96 active+recovering+undersized+degraded rops=1 m=7 mbc={255={}}] remove_missing_object 26:06d8248d:::g06ii-20261030T142945-r2-134:head 161"
+     ],
+     "a_remove": [
+      "2026-10-30T14:35:53.344-0600 7acaca62d6c0 20 osd.1 pg_epoch: 1616 pg[26.0( v 1611'116 lc 1611'109 (0'0,1611'116] local-lis/les=1615/1616 n=45 ec=1590/1590 lis/c=1615/1595 les/c/f=1616/1596/0 sis=1615) [1,0,3] r=0 lpr=1615 pi=[1595,1615)/2 crt=1611'116 mlcod 0'0 active+recovering rops=1 m=7 mbc={}] remove_missing_object 26:06d8248d:::g06ii-20261030T142945-r2-134:head 1611'110",
+      "2026-10-30T14:35:53.345-0600 7acaca62d6c0 10 osd.1 pg_epoch: 1616 pg[26.0( v 1611'116 lc 1611'109 (0'0,1611'116] local-lis/les=1615/1616 n=45 ec=1590/1590 lis/c=1615/1595 les/c/f=1616/1596/0 sis=1615) [1,0,3] r=0 lpr=1615 pi=[1595,1615)/2 crt=1611'116 mlcod 0'0 active+recovering rops=1 m=7 mbc={}] on_local_recover: 26:06d8248d:::g06ii-20261030T142945-r2-134:head"
+     ],
+     "c_remove": [
+      "2026-10-30T14:35:42.810-0600 7a77d9bff6c0 10 osd.3 pg_epoch: 1611 pg[26.0( v 1601'106 lc 1594'96 (0'0,1601'106] local-lis/les=1608/1609 n=45 ec=1590/1590 lis/c=1608/1595 les/c/f=1609/1596/0 sis=1608 pruub=7.890714169s) [0,3] r=1 lpr=1608 pi=[1595,1608)/2 luod=0'0 crt=1601'106 lcod 1594'95 mlcod 0'0 active pruub 142.583053589s@ m=10 mbc={}] _handle_message: pg_update_log_missing(26.0 epoch 1611/160",
+      "2026-10-30T14:35:47.798-0600 7a77dac016c0 20 osd.3 pg_epoch: 1611 pg[26.0( v 1611'116 lc 1611'109 (0'0,1611'116] local-lis/les=1608/1609 n=45 ec=1590/1590 lis/c=1608/1595 les/c/f=1609/1596/0 sis=1608 pruub=7.890714169s) [0,3] r=1 lpr=1608 pi=[1595,1608)/2 luod=0'0 crt=1611'109 mlcod 0'0 active pruub 142.583053589s@ m=7 mbc={}] handle_recovery_delete MOSDPGRecoveryDelete(26.0 e1612,1608 26:06d8248d",
+      "2026-10-30T14:35:47.798-0600 7a77dac016c0 20 osd.3 pg_epoch: 1611 pg[26.0( v 1611'116 lc 1611'109 (0'0,1611'116] local-lis/les=1608/1609 n=45 ec=1590/1590 lis/c=1608/1595 les/c/f=1609/1596/0 sis=1608 pruub=7.890714169s) [0,3] r=1 lpr=1608 pi=[1595,1608)/2 luod=0'0 crt=1611'109 mlcod 0'0 active pruub 142.583053589s@ m=7 mbc={}] remove_missing_object 26:06d8248d:::g06ii-20261030T142945-r2-134:head 1",
+      "2026-10-30T14:35:47.800-0600 7a77dac016c0 10 osd.3 pg_epoch: 1611 pg[26.0( v 1611'116 lc 1611'109 (0'0,1611'116] local-lis/les=1608/1609 n=45 ec=1590/1590 lis/c=1608/1595 les/c/f=1609/1596/0 sis=1608 pruub=7.890714169s) [0,3] r=1 lpr=1608 pi=[1595,1608)/2 luod=0'0 crt=1611'109 mlcod 0'0 active pruub 142.583053589s@ m=7 mbc={}] on_local_recover: 26:06d8248d:::g06ii-20261030T142945-r2-134:head"
+     ],
+     "a_recovery_delete_msgs": 0,
+     "c_recovery_delete_msgs": 80
+    },
+    "a_final_rank": {
+     "acting": [
+      1,
+      0,
+      3
+     ],
+     "acting_primary": 1,
+     "a_index": 0
+    },
+    "laggy_repeered": []
+   },
+   "check": {
+    "target": "26.0",
+    "target_v1": {
+     "objects": 45,
+     "with_copy": 45,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/pg_object": 35,
+      "0/vault": 10,
+      "1/pg_object": 35,
+      "1/vault": 12,
+      "2/vault": 17,
+      "3/pg_object": 35,
+      "3/vault": 43,
+      "4/vault": 35,
+      "5/vault": 4
+     },
+     "vault_copies": 121
+    },
+    "target_v1_overwritten": {
+     "objects": 10,
+     "with_copy": 10,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/vault": 10,
+      "1/vault": 2,
+      "2/vault": 4,
+      "3/vault": 18,
+      "4/vault": 7
+     },
+     "vault_copies": 41
+    },
+    "control_other_pgs": {
+     "objects": 255,
+     "with_copy": 255,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/pg_object": 68,
+      "1/pg_object": 219,
+      "1/vault": 71,
+      "2/pg_object": 109,
+      "2/vault": 99,
+      "3/pg_object": 114,
+      "3/vault": 157,
+      "4/pg_object": 145,
+      "4/vault": 198,
+      "5/pg_object": 110,
+      "5/vault": 37
+     },
+     "vault_copies": 562
+    },
+    "collections": [
+     {
+      "osd": 0,
+      "pgid": "26.0",
+      "retired": false,
+      "objects": 35
+     },
+     {
+      "osd": 1,
+      "pgid": "26.0",
+      "retired": false,
+      "objects": 35
+     },
+     {
+      "osd": 3,
+      "pgid": "26.0",
+      "retired": false,
+      "objects": 35
+     }
+    ],
+    "vault_entries_scanned": 3895,
+    "target_v2": {
+     "objects": 10,
+     "with_copy": 10,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "1/vault": 10
+     },
+     "vault_copies": 10
+    },
+    "live_target": {
+     "readable": 35,
+     "errors": {
+      "ObjectNotFound": 10
+     },
+     "matches_v1": 35,
+     "matches_v2": 0
+    },
+    "live_control": {
+     "objects": 255,
+     "matches_v1": 255
+    },
+    "only_copy_destroyed": 0
+   },
+   "duration_s": 266,
+   "health_after": [],
+   "only_copy_destroyed": 0
+  },
+  {
+   "run": 3,
+   "notes": {
+    "target": {
+     "pgid": "27.1",
+     "before": {
+      "state": "active+clean",
+      "up": [
+       1,
+       4,
+       0
+      ],
+      "acting": [
+       1,
+       4,
+       0
+      ],
+      "objects": 48,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "A": 1,
+     "B": 4,
+     "C": 0
+    },
+    "overwritten": 10,
+    "after_overwrite": {
+     "state": "active+undersized+degraded+wait",
+     "up": [
+      1
+     ],
+     "acting": [
+      1
+     ],
+     "objects": 48,
+     "unfound": 0,
+     "degraded": 96
+    },
+    "with_bc": {
+     "state": "active+recovering+degraded",
+     "up": [
+      1,
+      4,
+      0
+     ],
+     "acting": [
+      1,
+      4,
+      0
+     ],
+     "objects": 48,
+     "unfound": 0,
+     "degraded": 20
+    },
+    "unfound": {
+     "state": "active+recovering+undersized+degraded",
+     "up": [
+      4,
+      0
+     ],
+     "acting": [
+      4,
+      0
+     ],
+     "objects": 48,
+     "unfound": 10,
+     "degraded": 48
+    },
+    "commands": {
+     "mark_unfound_lost_1": "Error EINVAL: pg has 10 unfound objects but we haven't probed all sources, not marking lost",
+     "osd_lost_A": "marked osd lost in epoch 1670",
+     "mark_unfound_lost_2": "pg has 10 objects unfound and apparently lost marking"
+    },
+    "after_mark_lost": {
+     "state": "active+recovering+undersized+degraded",
+     "up": [
+      4,
+      0
+     ],
+     "acting": [
+      4,
+      0
+     ],
+     "objects": 48,
+     "unfound": 0,
+     "degraded": 48
+    },
+    "target_final": {
+     "state": "active+clean",
+     "up": [
+      1,
+      4,
+      0
+     ],
+     "acting": [
+      1,
+      4,
+      0
+     ],
+     "objects": 38,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "path_evidence": {
+     "object": "g06ii-20261030T142945-r3-110",
+     "b_lost_delete": [],
+     "b_local_remove": [
+      "2026-10-30T14:40:20.355-0600 77a2a25f66c0 10 osd.4 pg_epoch: 1673 pg[27.1( v 1663'99 lc 1657'89 (0'0,1663'99] local-lis/les=1670/1671 n=48 ec=1653/1653 lis/c=1670/1658 les/c/f=1671/1659/0 sis=1670) [4,0] r=0 lpr=1670 pi=[1658,1670)/2 crt=1663'99 lcod 1657'88 mlcod 0'0 active+recovering+undersized+degraded m=10 u=10 mbc={}] 1673'102 (1663'90) l_delete 27:868e6a12:::g06ii-20261030T142945-r3-110:head",
+      "2026-10-30T14:40:20.355-0600 77a2a25f66c0 10 osd.4 pg_epoch: 1673 pg[27.1( v 1663'99 lc 1657'89 (0'0,1663'99] local-lis/les=1670/1671 n=48 ec=1653/1653 lis/c=1670/1658 les/c/f=1671/1659/0 sis=1670) [4,0] r=0 lpr=1670 pi=[1658,1670)/2 crt=1663'99 lcod 1657'88 mlcod 0'0 active+recovering+undersized+degraded m=10 u=10 mbc={}] submit_log_entries 1673'100 (1663'98) l_delete 27:81349947:::g06ii-20261030",
+      "2026-10-30T14:40:20.355-0600 77a2a25f66c0 10 osd.4 pg_epoch: 1673 pg[27.1( v 1663'99 lc 1657'89 (0'0,1663'99] local-lis/les=1670/1671 n=48 ec=1653/1653 lis/c=1670/1658 les/c/f=1671/1659/0 sis=1670) [4,0] r=0 lpr=1670 pi=[1658,1670)/2 crt=1663'99 lcod 1657'88 mlcod 0'0 active+recovering+undersized+degraded m=10 u=10 mbc={}] PeeringState::merge_new_log_entries 1673'100 (1663'98) l_delete 27:81349947",
+      "2026-10-30T14:40:28.016-0600 77a2865be6c0 20 osd.4 pg_epoch: 1674 pg[27.1( v 1673'109 lc 1673'101 (0'0,1673'109] local-lis/les=1670/1671 n=48 ec=1653/1653 lis/c=1670/1658 les/c/f=1671/1659/0 sis=1670) [4,0] r=0 lpr=1670 pi=[1658,1670)/2 crt=1673'101 mlcod 1657'89 active+recovering+undersized+degraded rops=1 m=8 mbc={255={}}] remove_missing_object 27:868e6a12:::g06ii-20261030T142945-r3-110:head 167"
+     ],
+     "a_remove": [
+      "2026-10-30T14:40:32.299-0600 7780cb7c16c0 20 osd.1 pg_epoch: 1678 pg[27.1( v 1673'109 lc 1673'101 (0'0,1673'109] local-lis/les=1677/1678 n=48 ec=1653/1653 lis/c=1677/1658 les/c/f=1678/1659/0 sis=1677) [1,4,0] r=0 lpr=1677 pi=[1658,1677)/2 crt=1673'109 mlcod 0'0 active+recovering rops=1 m=8 mbc={}] remove_missing_object 27:868e6a12:::g06ii-20261030T142945-r3-110:head 1673'102",
+      "2026-10-30T14:40:32.301-0600 7780cbfc26c0 10 osd.1 pg_epoch: 1678 pg[27.1( v 1673'109 lc 1673'101 (0'0,1673'109] local-lis/les=1677/1678 n=48 ec=1653/1653 lis/c=1677/1658 les/c/f=1678/1659/0 sis=1677) [1,4,0] r=0 lpr=1677 pi=[1658,1677)/2 crt=1673'109 mlcod 0'0 active+recovering rops=1 m=8 mbc={}] on_local_recover: 27:868e6a12:::g06ii-20261030T142945-r3-110:head"
+     ],
+     "c_remove": [
+      "2026-10-30T14:40:20.357-0600 74dbbaa926c0 10 osd.0 pg_epoch: 1673 pg[27.1( v 1663'99 lc 1657'89 (0'0,1663'99] local-lis/les=1670/1671 n=48 ec=1653/1653 lis/c=1670/1658 les/c/f=1671/1659/0 sis=1670 pruub=8.679631233s) [4,0] r=1 lpr=1670 pi=[1658,1670)/2 luod=0'0 crt=1663'99 lcod 1657'88 mlcod 0'0 active pruub 206.582382202s@ m=10 mbc={}] _handle_message: pg_update_log_missing(27.1 epoch 1673/1670 r",
+      "2026-10-30T14:40:28.020-0600 74dbbc2956c0 20 osd.0 pg_epoch: 1674 pg[27.1( v 1673'109 lc 1673'101 (0'0,1673'109] local-lis/les=1670/1671 n=48 ec=1653/1653 lis/c=1670/1658 les/c/f=1671/1659/0 sis=1670 pruub=8.679631233s) [4,0] r=1 lpr=1670 pi=[1658,1670)/2 luod=0'0 crt=1673'101 mlcod 0'0 active pruub 206.582382202s@ m=8 mbc={}] handle_recovery_delete MOSDPGRecoveryDelete(27.1 e1674,1670 27:868e6a12",
+      "2026-10-30T14:40:28.020-0600 74dbbc2956c0 20 osd.0 pg_epoch: 1674 pg[27.1( v 1673'109 lc 1673'101 (0'0,1673'109] local-lis/les=1670/1671 n=48 ec=1653/1653 lis/c=1670/1658 les/c/f=1671/1659/0 sis=1670 pruub=8.679631233s) [4,0] r=1 lpr=1670 pi=[1658,1670)/2 luod=0'0 crt=1673'101 mlcod 0'0 active pruub 206.582382202s@ m=8 mbc={}] remove_missing_object 27:868e6a12:::g06ii-20261030T142945-r3-110:head 1",
+      "2026-10-30T14:40:28.021-0600 74dbbca966c0 10 osd.0 pg_epoch: 1674 pg[27.1( v 1673'109 lc 1673'101 (0'0,1673'109] local-lis/les=1670/1671 n=48 ec=1653/1653 lis/c=1670/1658 les/c/f=1671/1659/0 sis=1670 pruub=8.679631233s) [4,0] r=1 lpr=1670 pi=[1658,1670)/2 luod=0'0 crt=1673'101 mlcod 0'0 active pruub 206.582382202s@ m=8 mbc={}] on_local_recover: 27:868e6a12:::g06ii-20261030T142945-r3-110:head"
+     ],
+     "a_recovery_delete_msgs": 0,
+     "c_recovery_delete_msgs": 80
+    },
+    "a_final_rank": {
+     "acting": [
+      1,
+      4,
+      0
+     ],
+     "acting_primary": 1,
+     "a_index": 0
+    },
+    "laggy_repeered": []
+   },
+   "check": {
+    "target": "27.1",
+    "target_v1": {
+     "objects": 48,
+     "with_copy": 48,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/pg_object": 38,
+      "0/vault": 37,
+      "1/pg_object": 38,
+      "1/vault": 13,
+      "2/vault": 27,
+      "3/vault": 28,
+      "4/pg_object": 38,
+      "4/vault": 36,
+      "5/vault": 21
+     },
+     "vault_copies": 162
+    },
+    "target_v1_overwritten": {
+     "objects": 10,
+     "with_copy": 10,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/vault": 13,
+      "1/vault": 4,
+      "2/vault": 6,
+      "3/vault": 8,
+      "4/vault": 13,
+      "5/vault": 4
+     },
+     "vault_copies": 48
+    },
+    "control_other_pgs": {
+     "objects": 252,
+     "with_copy": 252,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/pg_object": 252,
+      "0/vault": 131,
+      "1/pg_object": 77,
+      "1/vault": 42,
+      "2/vault": 126,
+      "3/pg_object": 75,
+      "3/vault": 132,
+      "4/pg_object": 175,
+      "4/vault": 156,
+      "5/pg_object": 177,
+      "5/vault": 92
+     },
+     "vault_copies": 679
+    },
+    "collections": [
+     {
+      "osd": 0,
+      "pgid": "27.1",
+      "retired": false,
+      "objects": 38
+     },
+     {
+      "osd": 1,
+      "pgid": "27.1",
+      "retired": false,
+      "objects": 38
+     },
+     {
+      "osd": 4,
+      "pgid": "27.1",
+      "retired": false,
+      "objects": 38
+     }
+    ],
+    "vault_entries_scanned": 3925,
+    "target_v2": {
+     "objects": 10,
+     "with_copy": 10,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "1/vault": 10
+     },
+     "vault_copies": 10
+    },
+    "live_target": {
+     "readable": 38,
+     "errors": {
+      "ObjectNotFound": 10
+     },
+     "matches_v1": 38,
+     "matches_v2": 0
+    },
+    "live_control": {
+     "objects": 252,
+     "matches_v1": 252
+    },
+    "only_copy_destroyed": 0
+   },
+   "duration_s": 275,
+   "health_after": [],
+   "only_copy_destroyed": 0
+  },
+  {
+   "run": 4,
+   "notes": {
+    "target": {
+     "pgid": "28.2",
+     "before": {
+      "state": "active+clean",
+      "up": [
+       0,
+       2,
+       4
+      ],
+      "acting": [
+       0,
+       2,
+       4
+      ],
+      "objects": 48,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "A": 0,
+     "B": 2,
+     "C": 4
+    },
+    "overwritten": 10,
+    "after_overwrite": {
+     "state": "active+undersized+degraded+wait",
+     "up": [
+      0
+     ],
+     "acting": [
+      0
+     ],
+     "objects": 48,
+     "unfound": 0,
+     "degraded": 96
+    },
+    "with_bc": {
+     "state": "active+recovering+degraded",
+     "up": [
+      0,
+      2,
+      4
+     ],
+     "acting": [
+      0,
+      2,
+      4
+     ],
+     "objects": 48,
+     "unfound": 0,
+     "degraded": 20
+    },
+    "unfound": {
+     "state": "active+recovering+undersized+degraded",
+     "up": [
+      2,
+      4
+     ],
+     "acting": [
+      2,
+      4
+     ],
+     "objects": 48,
+     "unfound": 10,
+     "degraded": 48
+    },
+    "commands": {
+     "mark_unfound_lost_1": "Error EINVAL: pg has 10 unfound objects but we haven't probed all sources, not marking lost",
+     "osd_lost_A": "marked osd lost in epoch 1730",
+     "mark_unfound_lost_2": "pg has 10 objects unfound and apparently lost marking"
+    },
+    "after_mark_lost": {
+     "state": "active+recovering+undersized+degraded",
+     "up": [
+      2,
+      4
+     ],
+     "acting": [
+      2,
+      4
+     ],
+     "objects": 48,
+     "unfound": 0,
+     "degraded": 48
+    },
+    "target_final": {
+     "state": "active+clean",
+     "up": [
+      0,
+      2,
+      4
+     ],
+     "acting": [
+      0,
+      2,
+      4
+     ],
+     "objects": 38,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "path_evidence": {
+     "object": "g06ii-20261030T142945-r4-73",
+     "b_lost_delete": [],
+     "b_local_remove": [
+      "2026-10-30T14:44:49.571-0600 7dd112a3b6c0 10 osd.2 pg_epoch: 1733 pg[28.2( v 1723'98 lc 1716'88 (0'0,1723'98] local-lis/les=1730/1731 n=48 ec=1712/1712 lis/c=1730/1717 les/c/f=1731/1718/0 sis=1730) [2,4] r=0 lpr=1730 pi=[1717,1730)/2 crt=1723'98 lcod 1716'87 mlcod 0'0 active+recovering+undersized+degraded m=10 u=10 mbc={}] 1733'101 (1723'89) l_delete 28:41995921:::g06ii-20261030T142945-r4-73:head ",
+      "2026-10-30T14:44:49.571-0600 7dd112a3b6c0 10 osd.2 pg_epoch: 1733 pg[28.2( v 1723'98 lc 1716'88 (0'0,1723'98] local-lis/les=1730/1731 n=48 ec=1712/1712 lis/c=1730/1717 les/c/f=1731/1718/0 sis=1730) [2,4] r=0 lpr=1730 pi=[1717,1730)/2 crt=1723'98 lcod 1716'87 mlcod 0'0 active+recovering+undersized+degraded m=10 u=10 mbc={}] submit_log_entries 1733'99 (1723'95) l_delete 28:415fc66d:::g06ii-20261030T",
+      "2026-10-30T14:44:49.572-0600 7dd112a3b6c0 10 osd.2 pg_epoch: 1733 pg[28.2( v 1723'98 lc 1716'88 (0'0,1723'98] local-lis/les=1730/1731 n=48 ec=1712/1712 lis/c=1730/1717 les/c/f=1731/1718/0 sis=1730) [2,4] r=0 lpr=1730 pi=[1717,1730)/2 crt=1723'98 lcod 1716'87 mlcod 0'0 active+recovering+undersized+degraded m=10 u=10 mbc={}] PeeringState::merge_new_log_entries 1733'99 (1723'95) l_delete 28:415fc66d:",
+      "2026-10-30T14:44:57.835-0600 7dd0f6a036c0 20 osd.2 pg_epoch: 1734 pg[28.2( v 1733'108 lc 1733'100 (0'0,1733'108] local-lis/les=1730/1731 n=48 ec=1712/1712 lis/c=1730/1717 les/c/f=1731/1718/0 sis=1730) [2,4] r=0 lpr=1730 pi=[1717,1730)/2 crt=1733'100 mlcod 1716'88 active+recovering+undersized+degraded rops=1 m=8 mbc={255={}}] remove_missing_object 28:41995921:::g06ii-20261030T142945-r4-73:head 1733"
+     ],
+     "a_remove": [
+      "2026-10-30T14:45:01.653-0600 79268d5886c0 20 osd.0 pg_epoch: 1738 pg[28.2( v 1733'108 lc 1733'100 (0'0,1733'108] local-lis/les=1737/1738 n=48 ec=1712/1712 lis/c=1737/1717 les/c/f=1738/1718/0 sis=1737) [0,2,4] r=0 lpr=1737 pi=[1717,1737)/2 crt=1733'108 mlcod 0'0 active+recovering rops=1 m=8 mbc={}] remove_missing_object 28:41995921:::g06ii-20261030T142945-r4-73:head 1733'101",
+      "2026-10-30T14:45:01.655-0600 79268e58a6c0 10 osd.0 pg_epoch: 1738 pg[28.2( v 1733'108 lc 1733'100 (0'0,1733'108] local-lis/les=1737/1738 n=48 ec=1712/1712 lis/c=1737/1717 les/c/f=1738/1718/0 sis=1737) [0,2,4] r=0 lpr=1737 pi=[1717,1737)/2 crt=1733'108 mlcod 0'0 active+recovering rops=1 m=8 mbc={}] on_local_recover: 28:41995921:::g06ii-20261030T142945-r4-73:head"
+     ],
+     "c_remove": [
+      "2026-10-30T14:44:49.573-0600 7194fa03f6c0 10 osd.4 pg_epoch: 1733 pg[28.2( v 1723'98 lc 1716'88 (0'0,1723'98] local-lis/les=1730/1731 n=48 ec=1712/1712 lis/c=1730/1717 les/c/f=1731/1718/0 sis=1730 pruub=8.462492943s) [2,4] r=1 lpr=1730 pi=[1717,1730)/2 luod=0'0 crt=1723'98 lcod 1716'87 mlcod 0'0 active pruub 121.199066162s@ m=10 mbc={}] _handle_message: pg_update_log_missing(28.2 epoch 1733/1730 r",
+      "2026-10-30T14:44:57.838-0600 7194fa8406c0 20 osd.4 pg_epoch: 1734 pg[28.2( v 1733'108 lc 1733'100 (0'0,1733'108] local-lis/les=1730/1731 n=48 ec=1712/1712 lis/c=1730/1717 les/c/f=1731/1718/0 sis=1730 pruub=8.462492943s) [2,4] r=1 lpr=1730 pi=[1717,1730)/2 luod=0'0 crt=1733'100 mlcod 0'0 active pruub 121.199066162s@ m=8 mbc={}] handle_recovery_delete MOSDPGRecoveryDelete(28.2 e1734,1730 28:41995921",
+      "2026-10-30T14:44:57.838-0600 7194fa8406c0 20 osd.4 pg_epoch: 1734 pg[28.2( v 1733'108 lc 1733'100 (0'0,1733'108] local-lis/les=1730/1731 n=48 ec=1712/1712 lis/c=1730/1717 les/c/f=1731/1718/0 sis=1730 pruub=8.462492943s) [2,4] r=1 lpr=1730 pi=[1717,1730)/2 luod=0'0 crt=1733'100 mlcod 0'0 active pruub 121.199066162s@ m=8 mbc={}] remove_missing_object 28:41995921:::g06ii-20261030T142945-r4-73:head 17",
+      "2026-10-30T14:44:57.840-0600 7194fb8426c0 10 osd.4 pg_epoch: 1734 pg[28.2( v 1733'108 lc 1733'100 (0'0,1733'108] local-lis/les=1730/1731 n=48 ec=1712/1712 lis/c=1730/1717 les/c/f=1731/1718/0 sis=1730 pruub=8.462492943s) [2,4] r=1 lpr=1730 pi=[1717,1730)/2 luod=0'0 crt=1733'100 mlcod 0'0 active pruub 121.199066162s@ m=8 mbc={}] on_local_recover: 28:41995921:::g06ii-20261030T142945-r4-73:head"
+     ],
+     "a_recovery_delete_msgs": 0,
+     "c_recovery_delete_msgs": 80
+    },
+    "a_final_rank": {
+     "acting": [
+      0,
+      2,
+      4
+     ],
+     "acting_primary": 0,
+     "a_index": 0
+    },
+    "laggy_repeered": []
+   },
+   "check": {
+    "target": "28.2",
+    "target_v1": {
+     "objects": 48,
+     "with_copy": 48,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/pg_object": 38,
+      "0/vault": 37,
+      "1/vault": 25,
+      "2/pg_object": 38,
+      "2/vault": 21,
+      "3/vault": 16,
+      "4/pg_object": 38,
+      "4/vault": 47,
+      "5/vault": 14
+     },
+     "vault_copies": 160
+    },
+    "target_v1_overwritten": {
+     "objects": 10,
+     "with_copy": 10,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/vault": 4,
+      "1/vault": 12,
+      "2/vault": 16,
+      "3/vault": 3,
+      "4/vault": 19
+     },
+     "vault_copies": 54
+    },
+    "control_other_pgs": {
+     "objects": 252,
+     "with_copy": 252,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/pg_object": 141,
+      "0/vault": 178,
+      "1/pg_object": 183,
+      "1/vault": 142,
+      "2/pg_object": 153,
+      "2/vault": 54,
+      "3/pg_object": 31,
+      "3/vault": 72,
+      "4/pg_object": 111,
+      "4/vault": 192,
+      "5/pg_object": 137,
+      "5/vault": 100
+     },
+     "vault_copies": 738
+    },
+    "collections": [
+     {
+      "osd": 0,
+      "pgid": "28.2",
+      "retired": false,
+      "objects": 38
+     },
+     {
+      "osd": 2,
+      "pgid": "28.2",
+      "retired": false,
+      "objects": 38
+     },
+     {
+      "osd": 4,
+      "pgid": "28.2",
+      "retired": false,
+      "objects": 38
+     }
+    ],
+    "vault_entries_scanned": 3955,
+    "target_v2": {
+     "objects": 10,
+     "with_copy": 10,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/vault": 10
+     },
+     "vault_copies": 10
+    },
+    "live_target": {
+     "readable": 38,
+     "errors": {
+      "ObjectNotFound": 10
+     },
+     "matches_v1": 38,
+     "matches_v2": 0
+    },
+    "live_control": {
+     "objects": 252,
+     "matches_v1": 252
+    },
+    "only_copy_destroyed": 0
+   },
+   "duration_s": 269,
+   "health_after": [],
+   "only_copy_destroyed": 0
+  },
+  {
+   "run": 5,
+   "notes": {
+    "target": {
+     "pgid": "29.0",
+     "before": {
+      "state": "active+clean",
+      "up": [
+       0,
+       1,
+       3
+      ],
+      "acting": [
+       0,
+       1,
+       3
+      ],
+      "objects": 46,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "A": 0,
+     "B": 1,
+     "C": 3
+    },
+    "overwritten": 10,
+    "after_overwrite": {
+     "state": "active+undersized+degraded+wait",
+     "up": [
+      0
+     ],
+     "acting": [
+      0
+     ],
+     "objects": 46,
+     "unfound": 0,
+     "degraded": 92
+    },
+    "with_bc": {
+     "state": "active+recovering+degraded",
+     "up": [
+      0,
+      1,
+      3
+     ],
+     "acting": [
+      0,
+      1,
+      3
+     ],
+     "objects": 46,
+     "unfound": 0,
+     "degraded": 20
+    },
+    "unfound": {
+     "state": "active+recovering+undersized+degraded",
+     "up": [
+      1,
+      3
+     ],
+     "acting": [
+      1,
+      3
+     ],
+     "objects": 46,
+     "unfound": 10,
+     "degraded": 46
+    },
+    "commands": {
+     "mark_unfound_lost_1": "Error EINVAL: pg has 10 unfound objects but we haven't probed all sources, not marking lost",
+     "osd_lost_A": "marked osd lost in epoch 1791",
+     "mark_unfound_lost_2": "pg has 10 objects unfound and apparently lost marking"
+    },
+    "after_mark_lost": {
+     "state": "active+recovering+undersized+degraded",
+     "up": [
+      1,
+      3
+     ],
+     "acting": [
+      1,
+      3
+     ],
+     "objects": 46,
+     "unfound": 0,
+     "degraded": 46
+    },
+    "target_final": {
+     "state": "active+clean",
+     "up": [
+      0,
+      1,
+      3
+     ],
+     "acting": [
+      0,
+      1,
+      3
+     ],
+     "objects": 36,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "path_evidence": {
+     "object": "g06ii-20261030T142945-r5-181",
+     "b_lost_delete": [],
+     "b_local_remove": [
+      "2026-10-30T14:49:20.333-0600 7585b12276c0 10 osd.1 pg_epoch: 1793 pg[29.0( v 1784'100 lc 1778'90 (0'0,1784'100] local-lis/les=1791/1792 n=46 ec=1774/1774 lis/c=1791/1779 les/c/f=1792/1780/0 sis=1791) [1,3] r=0 lpr=1791 pi=[1779,1791)/2 crt=1784'100 lcod 1778'89 mlcod 0'0 active+recovering+undersized+degraded m=10 u=10 mbc={}] 1793'109 (1784'91) l_delete 29:18026745:::g06ii-20261030T142945-r5-181:h",
+      "2026-10-30T14:49:20.333-0600 7585b12276c0 10 osd.1 pg_epoch: 1793 pg[29.0( v 1784'100 lc 1778'90 (0'0,1784'100] local-lis/les=1791/1792 n=46 ec=1774/1774 lis/c=1791/1779 les/c/f=1792/1780/0 sis=1791) [1,3] r=0 lpr=1791 pi=[1779,1791)/2 crt=1784'100 lcod 1778'89 mlcod 0'0 active+recovering+undersized+degraded m=10 u=10 mbc={}] submit_log_entries 1793'101 (1784'98) l_delete 29:039cf04a:::g06ii-20261",
+      "2026-10-30T14:49:20.333-0600 7585b12276c0 10 osd.1 pg_epoch: 1793 pg[29.0( v 1784'100 lc 1778'90 (0'0,1784'100] local-lis/les=1791/1792 n=46 ec=1774/1774 lis/c=1791/1779 les/c/f=1792/1780/0 sis=1791) [1,3] r=0 lpr=1791 pi=[1779,1791)/2 crt=1784'100 lcod 1778'89 mlcod 0'0 active+recovering+undersized+degraded m=10 u=10 mbc={}] PeeringState::merge_new_log_entries 1793'101 (1784'98) l_delete 29:039cf",
+      "2026-10-30T14:49:28.458-0600 7585969f26c0 20 osd.1 pg_epoch: 1794 pg[29.0( v 1793'110 lc 1793'108 (0'0,1793'110] local-lis/les=1791/1792 n=46 ec=1774/1774 lis/c=1791/1779 les/c/f=1792/1780/0 sis=1791) [1,3] r=0 lpr=1791 pi=[1779,1791)/2 crt=1793'108 mlcod 1778'90 active+recovering+undersized+degraded rops=1 m=2 mbc={255={}}] remove_missing_object 29:18026745:::g06ii-20261030T142945-r5-181:head 179"
+     ],
+     "a_remove": [
+      "2026-10-30T14:49:33.712-0600 79844c2d46c0 20 osd.0 pg_epoch: 1798 pg[29.0( v 1793'110 lc 1793'108 (0'0,1793'110] local-lis/les=1797/1798 n=46 ec=1774/1774 lis/c=1797/1779 les/c/f=1798/1780/0 sis=1797) [0,1,3] r=0 lpr=1797 pi=[1779,1797)/2 crt=1793'110 mlcod 0'0 active+recovering rops=1 m=2 mbc={}] remove_missing_object 29:18026745:::g06ii-20261030T142945-r5-181:head 1793'109",
+      "2026-10-30T14:49:33.715-0600 79844d2d66c0 10 osd.0 pg_epoch: 1798 pg[29.0( v 1793'110 lc 1793'108 (0'0,1793'110] local-lis/les=1797/1798 n=46 ec=1774/1774 lis/c=1797/1779 les/c/f=1798/1780/0 sis=1797) [0,1,3] r=0 lpr=1797 pi=[1779,1797)/2 crt=1793'110 mlcod 0'0 active+recovering rops=1 m=2 mbc={}] on_local_recover: 29:18026745:::g06ii-20261030T142945-r5-181:head"
+     ],
+     "c_remove": [
+      "2026-10-30T14:49:20.335-0600 76f078f186c0 10 osd.3 pg_epoch: 1793 pg[29.0( v 1784'100 lc 1778'90 (0'0,1784'100] local-lis/les=1791/1792 n=46 ec=1774/1774 lis/c=1791/1779 les/c/f=1792/1780/0 sis=1791) [1,3] r=1 lpr=1791 pi=[1779,1791)/2 luod=0'0 crt=1784'100 lcod 1778'89 mlcod 0'0 active m=10 mbc={}] _handle_message: pg_update_log_missing(29.0 epoch 1793/1791 rep_tid 327 entries 1793'101 (1784'98) ",
+      "2026-10-30T14:49:28.462-0600 76f077f166c0 20 osd.3 pg_epoch: 1794 pg[29.0( v 1793'110 lc 1793'108 (0'0,1793'110] local-lis/les=1791/1792 n=46 ec=1774/1774 lis/c=1791/1779 les/c/f=1792/1780/0 sis=1791) [1,3] r=1 lpr=1791 pi=[1779,1791)/2 luod=0'0 crt=1793'108 mlcod 0'0 active m=2 mbc={}] handle_recovery_delete MOSDPGRecoveryDelete(29.0 e1794,1791 29:18026745:::g06ii-20261030T142945-r5-181:head,1793",
+      "2026-10-30T14:49:28.462-0600 76f077f166c0 20 osd.3 pg_epoch: 1794 pg[29.0( v 1793'110 lc 1793'108 (0'0,1793'110] local-lis/les=1791/1792 n=46 ec=1774/1774 lis/c=1791/1779 les/c/f=1792/1780/0 sis=1791) [1,3] r=1 lpr=1791 pi=[1779,1791)/2 luod=0'0 crt=1793'108 mlcod 0'0 active m=2 mbc={}] remove_missing_object 29:18026745:::g06ii-20261030T142945-r5-181:head 1793'109",
+      "2026-10-30T14:49:28.464-0600 76f078f186c0 10 osd.3 pg_epoch: 1794 pg[29.0( v 1793'110 lc 1793'108 (0'0,1793'110] local-lis/les=1791/1792 n=46 ec=1774/1774 lis/c=1791/1779 les/c/f=1792/1780/0 sis=1791) [1,3] r=1 lpr=1791 pi=[1779,1791)/2 luod=0'0 crt=1793'108 mlcod 0'0 active m=2 mbc={}] on_local_recover: 29:18026745:::g06ii-20261030T142945-r5-181:head"
+     ],
+     "a_recovery_delete_msgs": 0,
+     "c_recovery_delete_msgs": 80
+    },
+    "a_final_rank": {
+     "acting": [
+      0,
+      1,
+      3
+     ],
+     "acting_primary": 0,
+     "a_index": 0
+    },
+    "laggy_repeered": []
+   },
+   "check": {
+    "target": "29.0",
+    "target_v1": {
+     "objects": 46,
+     "with_copy": 46,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/pg_object": 36,
+      "0/vault": 17,
+      "1/pg_object": 36,
+      "1/vault": 35,
+      "2/vault": 22,
+      "3/pg_object": 36,
+      "3/vault": 31,
+      "4/vault": 8,
+      "5/vault": 14
+     },
+     "vault_copies": 127
+    },
+    "target_v1_overwritten": {
+     "objects": 10,
+     "with_copy": 10,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/vault": 4,
+      "1/vault": 14,
+      "2/vault": 3,
+      "3/vault": 15,
+      "4/vault": 4,
+      "5/vault": 4
+     },
+     "vault_copies": 44
+    },
+    "control_other_pgs": {
+     "objects": 254,
+     "with_copy": 254,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/pg_object": 31,
+      "0/vault": 83,
+      "1/pg_object": 225,
+      "1/vault": 137,
+      "2/pg_object": 110,
+      "2/vault": 167,
+      "3/pg_object": 38,
+      "3/vault": 105,
+      "4/pg_object": 149,
+      "4/vault": 48,
+      "5/pg_object": 209,
+      "5/vault": 74
+     },
+     "vault_copies": 614
+    },
+    "collections": [
+     {
+      "osd": 0,
+      "pgid": "29.0",
+      "retired": false,
+      "objects": 36
+     },
+     {
+      "osd": 1,
+      "pgid": "29.0",
+      "retired": false,
+      "objects": 36
+     },
+     {
+      "osd": 3,
+      "pgid": "29.0",
+      "retired": false,
+      "objects": 36
+     }
+    ],
+    "vault_entries_scanned": 3985,
+    "target_v2": {
+     "objects": 10,
+     "with_copy": 10,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/vault": 10
+     },
+     "vault_copies": 10
+    },
+    "live_target": {
+     "readable": 36,
+     "errors": {
+      "ObjectNotFound": 10
+     },
+     "matches_v1": 36,
+     "matches_v2": 0
+    },
+    "live_control": {
+     "objects": 254,
+     "matches_v1": 254
+    },
+    "only_copy_destroyed": 0
+   },
+   "duration_s": 279,
+   "health_after": [],
+   "only_copy_destroyed": 0
+  }
+ ]
+}
