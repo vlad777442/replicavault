@@ -150,11 +150,19 @@ sys.exit(0 if ok else 1)' && ! ceph health detail | grep -qE "$unclean"; then
   return 1
 }
 
-_pg_deep_stamps() {  # pgid<TAB>last_deep_scrub_stamp for every PG in pool
+_pg_deep_stamps() {  # pgid<TAB>last_deep_scrub_stamp (epoch microseconds) for every PG in pool
+  # The stamp is local time with its UTC offset ("...T01:23:50.123456-0700"); compare it
+  # as an absolute time, not as text: text order breaks across a DST change.
   ceph pg ls-by-pool "$1" -f json | python3 -c '
-import json,sys
+import datetime,json,sys
+def us(t):
+    try:
+        d = datetime.datetime.strptime(t, "%Y-%m-%dT%H:%M:%S.%f%z")
+    except ValueError:
+        return 0
+    return int(d.timestamp() * 1000000)
 for s in json.load(sys.stdin)["pg_stats"]:
-    print(s["pgid"], s["last_deep_scrub_stamp"], sep="\t")'
+    print(s["pgid"], us(s["last_deep_scrub_stamp"]), sep="\t")'
 }
 
 # deep_scrub_all <pool> [timeout_s]: request a deep scrub of every PG and wait until
@@ -169,7 +177,7 @@ deep_scrub_all() {
   while (( SECONDS - start < timeout )); do
     pending=0
     while IFS=$'\t' read -r pg stamp; do
-      [[ -z ${before[$pg]+x} || $stamp > ${before[$pg]} ]] || (( ++pending ))
+      [[ -z ${before[$pg]+x} ]] || (( stamp > ${before[$pg]} )) || (( ++pending ))
     done < <(_pg_deep_stamps "$pool")
     (( pending == 0 )) && { log "deep-scrubbed ${#before[@]} PGs in $((SECONDS - start)) s"; return 0; }
     sleep 3

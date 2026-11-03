@@ -1,0 +1,438 @@
+From 7cc2f2211fe8fe4edbfde00cb79c6e32dac3abea Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Tue, 27 Oct 2026 17:13:06 -0600
+Subject: [PATCH 08/10] replicavault: retire PG collections of deleted pools
+ (pgd Phase 3)
+
+Pool deletion no longer removes a PG collection. Both removal loops
+(PG::do_delete_work and OSD::recursive_remove_collection) still drop each
+object's SnapMapper keys in batches, but keep the objects, and mark the
+collection retired with the pgmeta omap key _rv_retired (plain text: pool,
+pool name, pgid, epoch, reason, loop, osd, time, object count) instead of
+removing pgmeta and the collection. The final-pool-info tombstone is kept.
+OSD::init, clear_temp_objects and load_pgs skip retired collections; load_pgs
+retires (Loop B) instead of removing when the collection's pool is gone.
+Strays and size reduction remove as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/osd/OSD.cc          | 68 +++++++++++++++++++++++++++++++++++++----
+ src/osd/OSD.h           | 11 ++++++-
+ src/osd/PG.cc           | 41 ++++++++++++++++++++++---
+ src/osd/PG.h            |  3 ++
+ src/osd/ReplicaVault.cc | 64 ++++++++++++++++++++++++++++++++++++++
+ src/osd/ReplicaVault.h  | 30 ++++++++++++++++++
+ 6 files changed, 206 insertions(+), 11 deletions(-)
+
+diff --git a/src/osd/OSD.cc b/src/osd/OSD.cc
+index 504b660..3a4111a 100644
+--- a/src/osd/OSD.cc
++++ b/src/osd/OSD.cc
+@@ -155,6 +155,7 @@
+ #endif
+ 
+ #include "osd_tracer.h"
++#include "osd/ReplicaVault.h"
+ 
+ 
+ #define dout_context cct
+@@ -3858,6 +3859,11 @@ int OSD::init()
+       spg_t pgid;
+       if (c.is_pg(&pgid) &&
+ 	  !osdmap->have_pg_pool(pgid.pool())) {
++	// a retired collection (ReplicaVault) is not a PG; one retired at
++	// boot (Loop B) may have no tombstone
++	if (replicavault::is_retired(store.get(), pgid)) {
++	  continue;
++	}
+ 	ghobject_t oid = make_final_pool_info_oid(pgid.pool());
+ 	if (!store->exists(service.meta_ch, oid)) {
+ 	  derr << __func__ << " missing pg_pool_t for deleted pool "
+@@ -5017,6 +5023,10 @@ void OSD::clear_temp_objects()
+     spg_t pgid;
+     if (!p->is_pg(&pgid))
+       continue;
++    if (replicavault::is_retired(store.get(), pgid)) {
++      dout(20) << " skipping retired " << *p << dendl;
++      continue;
++    }
+ 
+     // list temp objects
+     dout(20) << " clearing temps in " << *p << " pgid " << pgid << dendl;
+@@ -5067,7 +5077,8 @@ void OSD::clear_temp_objects()
+ 
+ void OSD::recursive_remove_collection(CephContext* cct,
+ 				      ObjectStore *store, spg_t pgid,
+-				      coll_t tmp)
++				      coll_t tmp,
++				      const replicavault::RetireInfo *retire)
+ {
+   OSDriver driver(
+     store,
+@@ -5082,6 +5093,8 @@ void OSD::recursive_remove_collection(CephContext* cct,
+   int max = cct->_conf->osd_target_transaction_size;
+   vector<ghobject_t> objects;
+   objects.reserve(max);
++  const ghobject_t pgmeta_oid(pgid.make_pgmeta_oid());
++  uint64_t num = 0;
+   while (true) {
+     objects.clear();
+     store->collection_list(ch, next, ghobject_t::get_max(),
+@@ -5090,17 +5103,27 @@ void OSD::recursive_remove_collection(CephContext* cct,
+     if (objects.empty())
+       break;
+     for (auto& p: objects) {
++      if (retire && p == pgmeta_oid) {
++	continue;
++      }
+       OSDriver::OSTransaction _t(driver.get_transaction(&t));
+       int r = mapper.remove_oid(p.hobj, &_t);
+       if (r != 0 && r != -ENOENT)
+         ceph_abort();
+-      t.remove(tmp, p);
++      if (!retire) {
++	t.remove(tmp, p);
++      }
++      ++num;
+     }
+     int r = store->queue_transaction(ch, std::move(t));
+     ceph_assert(r == 0);
+     t = ObjectStore::Transaction();
+   }
+-  t.remove_collection(tmp);
++  if (retire) {
++    replicavault::stage_retire(cct, t, pgid, *retire, num);
++  } else {
++    t.remove_collection(tmp);
++  }
+   int r = store->queue_transaction(ch, std::move(t));
+   ceph_assert(r == 0);
+ 
+@@ -5298,11 +5321,15 @@ void OSD::load_pgs()
+        it != ls.end();
+        ++it) {
+     spg_t pgid;
++    if (it->is_pg(&pgid) && replicavault::is_retired(store.get(), pgid)) {
++      dout(10) << "load_pgs " << *it << " skipping retired collection" << dendl;
++      continue;
++    }
+     if (it->is_temp(&pgid) ||
+        (it->is_pg(&pgid) && PG::_has_removal_flag(store.get(), pgid))) {
+       dout(10) << "load_pgs " << *it
+ 	       << " removing, legacy or flagged for removal pg" << dendl;
+-      recursive_remove_collection(cct, store.get(), pgid, *it);
++      rv_remove_or_retire(pgid, *it, "remove_flag");
+       continue;
+     }
+ 
+@@ -5343,7 +5370,7 @@ void OSD::load_pgs()
+       pg = _make_pg(get_osdmap(), pgid);
+     }
+     if (!pg) {
+-      recursive_remove_collection(cct, store.get(), pgid, *it);
++      rv_remove_or_retire(pgid, *it, "no_tombstone");
+       continue;
+     }
+ 
+@@ -5359,7 +5386,7 @@ void OSD::load_pgs()
+       dout(10) << "load_pgs " << *it << " deleting dne" << dendl;
+       pg->ch = nullptr;
+       pg->unlock();
+-      recursive_remove_collection(cct, store.get(), pgid, *it);
++      rv_remove_or_retire(pgid, *it, "dne");
+       continue;
+     }
+     {
+@@ -5377,6 +5404,35 @@ void OSD::load_pgs()
+   dout(0) << __func__ << " opened " << num << " pgs" << dendl;
+ }
+ 
++void OSD::rv_remove_or_retire(spg_t pgid, coll_t c, const char *trigger)
++{
++  if (!c.is_pg() || get_osdmap()->have_pg_pool(pgid.pool())) {
++    recursive_remove_collection(cct, store.get(), pgid, c);
++    return;
++  }
++  replicavault::RetireInfo ri;
++  ri.pool = pgid.pool();
++  ri.epoch = get_osdmap()->get_epoch();
++  ri.whoami = whoami;
++  ri.loop = "B";
++  ri.trigger = trigger;
++  // the pool name is in the tombstone, if there is one
++  bufferlist bl;
++  if (store->read(service.meta_ch, make_final_pool_info_oid(pgid.pool()),
++		  0, 0, bl) >= 0) {
++    try {
++      auto p = bl.cbegin();
++      pg_pool_t pi;
++      decode(pi, p);
++      decode(ri.pool_name, p);
++    } catch (ceph::buffer::error&) {
++      ri.pool_name.clear();
++    }
++  }
++  dout(0) << __func__ << " retiring " << c << " (pool " << pgid.pool()
++	  << " deleted, " << trigger << ")" << dendl;
++  recursive_remove_collection(cct, store.get(), pgid, c, &ri);
++}
+ 
+ PGRef OSD::handle_pg_create_info(const OSDMapRef& osdmap,
+ 				 const PGCreateInfo *info)
+diff --git a/src/osd/OSD.h b/src/osd/OSD.h
+index 2d95bdd..f82d789 100644
+--- a/src/osd/OSD.h
++++ b/src/osd/OSD.h
+@@ -95,6 +95,8 @@ class MMonGetPurgedSnapsReply;
+ 
+ class OSD;
+ 
++namespace replicavault { struct RetireInfo; }
++
+ class OSDService : public Scrub::ScrubSchedListener {
+   using OpSchedulerItem = ceph::osd::scheduler::OpSchedulerItem;
+ public:
+@@ -1181,10 +1183,14 @@ public:
+     return ghobject_t(hobject_t(sobject_t("pg_num_history", CEPH_NOSNAP)));
+   }
+ 
++  /// With `retire` (ReplicaVault, a PG collection of a deleted pool): drop
++  /// each object's SnapMapper keys but keep the objects, and mark the
++  /// collection retired instead of removing it.
+   static void recursive_remove_collection(CephContext* cct,
+ 					  ObjectStore *store,
+ 					  spg_t pgid,
+-					  coll_t tmp);
++					  coll_t tmp,
++					  const replicavault::RetireInfo *retire = nullptr);
+ 
+   /**
+    * get_osd_initial_compat_set()
+@@ -1781,6 +1787,9 @@ protected:
+   void resume_creating_pg();
+ 
+   void load_pgs();
++  /// load_pgs' boot-time removal (Loop B): retire a PG collection whose pool
++  /// is gone from the current map, remove anything else as vanilla does.
++  void rv_remove_or_retire(spg_t pgid, coll_t c, const char *trigger);
+ 
+   epoch_t last_pg_create_epoch;
+ 
+diff --git a/src/osd/PG.cc b/src/osd/PG.cc
+index 7a6b7b0..d2ad571 100644
+--- a/src/osd/PG.cc
++++ b/src/osd/PG.cc
+@@ -19,6 +19,7 @@
+ #include "common/ceph_releases.h"
+ #include "common/config.h"
+ #include "OSD.h"
++#include "osd/ReplicaVault.h"
+ #include "OpRequest.h"
+ #include "osd/scrubber/ScrubStore.h"
+ #include "osd/scrubber/pg_scrubber.h"
+@@ -2708,6 +2709,16 @@ std::pair<ghobject_t, bool> PG::do_delete_work(
+ 
+   delete_needs_sleep = true;
+ 
++  // ReplicaVault: a PG whose pool is gone (pool deletion; pool ids are never
++  // reused) is retired, not removed. The batches below still drop each
++  // object's SnapMapper keys, as vanilla does, but leave the objects, and
++  // the last transaction marks the collection retired instead of removing
++  // it (notes/pgd/design.md). Strays and size reduction remove as before.
++  const bool retire = !get_osdmap()->have_pg_pool(info.pgid.pool());
++  if (_next == ghobject_t()) {
++    rv_retire_objects = 0;
++  }
++
+   ghobject_t next;
+ 
+   vector<ghobject_t> olist;
+@@ -2725,7 +2736,8 @@ std::pair<ghobject_t, bool> PG::do_delete_work(
+ 
+   // make sure we've removed everything
+   // by one more listing from the beginning
+-  if (_next != ghobject_t() && olist.empty()) {
++  // (not when retiring: every object is still there)
++  if (!retire && _next != ghobject_t() && olist.empty()) {
+     next = ghobject_t();
+     osd->store->collection_list(
+       ch,
+@@ -2759,9 +2771,12 @@ std::pair<ghobject_t, bool> PG::do_delete_work(
+     if (r != 0 && r != -ENOENT) {
+       ceph_abort();
+     }
+-    t.remove(coll, oid);
++    if (!retire) {
++      t.remove(coll, oid);
++    }
+     ++num;
+   }
++  rv_retire_objects += num;
+   bool running = true;
+   if (num) {
+     dout(20) << __func__ << " deleting " << num << " objects" << dendl;
+@@ -2776,8 +2791,17 @@ std::pair<ghobject_t, bool> PG::do_delete_work(
+     // are the SnapMapper ContainerContexts.
+     {
+       PGRef pgref(this);
+-      PGLog::clear_info_log(info.pgid, &t);
+-      t.remove_collection(coll);
++      if (retire) {
++	replicavault::RetireInfo ri;
++	ri.pool = info.pgid.pool();
++	ri.pool_name = pool.name;
++	ri.epoch = get_osdmap_epoch();
++	ri.whoami = pg_whoami.osd;
++	replicavault::stage_retire(cct, t, info.pgid, ri, rv_retire_objects);
++      } else {
++	PGLog::clear_info_log(info.pgid, &t);
++	t.remove_collection(coll);
++      }
+       t.register_on_commit(new ContainerContext<PGRef>(pgref));
+       t.register_on_applied(new ContainerContext<PGRef>(pgref));
+       osd->store->queue_transaction(ch, std::move(t));
+@@ -2785,6 +2809,15 @@ std::pair<ghobject_t, bool> PG::do_delete_work(
+     ch->flush();
+ 
+     if (!osd->try_finish_pg_delete(this, pool.info.get_pg_num())) {
++      if (retire) {
++	// Not expected for a deleted pool. The collection was never removed,
++	// so there is nothing to re-create: withdraw the marker and stay in
++	// Deleting, as vanilla does.
++	dout(0) << __func__ << " raced with merge, withdrawing retire marker"
++		<< dendl;
++	t.omap_rmkey(coll, pgmeta_oid, replicavault::RETIRED_KEY);
++	return {next, running};
++      }
+       dout(1) << __func__ << " raced with merge, reinstantiating" << dendl;
+       ch = osd->store->create_new_collection(coll);
+       create_pg_collection(t,
+diff --git a/src/osd/PG.h b/src/osd/PG.h
+index 4706dae..b48729f 100644
+--- a/src/osd/PG.h
++++ b/src/osd/PG.h
+@@ -1294,6 +1294,9 @@ public:
+   bool is_degraded() const { return recovery_state.is_degraded(); }
+ protected:
+   bool delete_needs_sleep = false;
++  /// ReplicaVault: objects counted so far by a do_delete_work that retires
++  /// this PG's collection (pool deletion) instead of removing it.
++  uint64_t rv_retire_objects = 0;
+ 
+ protected:
+   bool state_test(uint64_t m) const { return recovery_state.state_test(m); }
+diff --git a/src/osd/ReplicaVault.cc b/src/osd/ReplicaVault.cc
+index e2275ff..f86abb6 100644
+--- a/src/osd/ReplicaVault.cc
++++ b/src/osd/ReplicaVault.cc
+@@ -411,4 +411,68 @@ int vault_deleted_heads(CephContext *cct, ObjectStore *store,
+   return staged;
+ }
+ 
++const string RETIRED_KEY = "_rv_retired";
++
++string retire_marker(const RetireInfo &ri, spg_t pgid, uint64_t objects,
++		     utime_t now)
++{
++  std::ostringstream m;
++  m << "pool=" << ri.pool << "\n"
++    << "pool_name=" << hex(ri.pool_name) << "\n"
++    << "pgid=" << pgid << "\n"
++    << "epoch=" << ri.epoch << "\n"
++    << "reason=pool_delete\n"
++    << "path=pgremove\n"
++    << "loop=" << ri.loop << "\n"
++    << "trigger=" << ri.trigger << "\n"
++    << "osd=" << ri.whoami << "\n"
++    << "retired_at=" << now << "\n"
++    << "objects=" << objects << "\n";
++  return m.str();
++}
++
++bool is_retired(ObjectStore *store, spg_t pgid, string *value)
++{
++  auto ch = store->open_collection(coll_t(pgid));
++  if (!ch) {
++    return false;
++  }
++  set<string> keys{RETIRED_KEY};
++  map<string, bufferlist> values;
++  if (store->omap_get_values(ch, pgid.make_pgmeta_oid(), keys, &values) != 0 ||
++      values.size() != 1) {
++    return false;
++  }
++  if (value) {
++    *value = values.begin()->second.to_str();
++  }
++  return true;
++}
++
++void stage_retire(CephContext *cct, ObjectStore::Transaction &t, spg_t pgid,
++		  const RetireInfo &ri, uint64_t objects)
++{
++  const utime_t now = ceph_clock_now();
++  map<string, bufferlist> km;
++  km[RETIRED_KEY].append(retire_marker(ri, pgid, objects, now));
++  // pgmeta always exists for a PG collection; touch is a no-op then
++  t.touch(coll_t(pgid), pgid.make_pgmeta_oid());
++  t.omap_setkeys(coll_t(pgid), pgid.make_pgmeta_oid(), km);
++
++  // Like "vaulted", logged at commit: the line means the marker is durable.
++  std::ostringstream line;
++  line << "retired pool=" << ri.pool << " pg=" << pgid
++       << " osd=" << ri.whoami
++       << " path=pgremove reason=pool_delete loop=" << ri.loop;
++  if (!ri.trigger.empty()) {
++    line << " trigger=" << ri.trigger;
++  }
++  line << " epoch=" << ri.epoch << " objects=" << objects
++       << " pool_name=" << hex(ri.pool_name);
++  t.register_on_commit(new LambdaContext(
++    [cct, msg = line.str()](int r) {
++      ldout(cct, VAULT_LOG_LEVEL) << msg << " r=" << r << dendl;
++    }));
++}
++
+ } // namespace replicavault
+diff --git a/src/osd/ReplicaVault.h b/src/osd/ReplicaVault.h
+index f767098..e8d16c9 100644
+--- a/src/osd/ReplicaVault.h
++++ b/src/osd/ReplicaVault.h
+@@ -112,4 +112,34 @@ int vault_deleted_heads(CephContext *cct, ObjectStore *store,
+ 			const std::vector<int> &acting, Path path,
+ 			const Staging &st);
+ 
++/// Pool deletion retires a PG collection instead of removing it: its objects
++/// stay where they are, and its pgmeta object carries this omap key. The
++/// value is plain text, "key=value" per line (retire_marker). The PG log
++/// reader skips '_'-prefixed pgmeta keys, as it does the "_remove" flag.
++/// Every OSD enumeration of collections (init, clear_temp_objects,
++/// load_pgs) skips a retired collection. See notes/pgd/design.md.
++extern const std::string RETIRED_KEY;
++
++/// What a retirement records besides the pgid and the object count.
++struct RetireInfo {
++  int64_t pool = -1;
++  std::string pool_name;	///< from the PG's PGPool or the tombstone; "" if unknown
++  epoch_t epoch = 0;		///< map epoch the OSD retired the collection at
++  int whoami = -1;
++  const char *loop = "A";	///< "A": PG::do_delete_work, "B": OSD::recursive_remove_collection
++  std::string trigger;		///< Loop B: why load_pgs was removing the collection
++};
++
++/// The RETIRED_KEY value for `pgid`.
++std::string retire_marker(const RetireInfo &ri, spg_t pgid, uint64_t objects,
++			  utime_t now);
++
++/// True iff PG collection `pgid` carries RETIRED_KEY. `value` gets the marker.
++bool is_retired(ObjectStore *store, spg_t pgid, std::string *value = nullptr);
++
++/// Stage the marker for `pgid` into `t` (omap key on its pgmeta object) and
++/// log "retired pool=... path=pgremove ..." once `t` commits.
++void stage_retire(CephContext *cct, ObjectStore::Transaction &t, spg_t pgid,
++		  const RetireInfo &ri, uint64_t objects);
++
+ } // namespace replicavault
+-- 
+2.43.0
+

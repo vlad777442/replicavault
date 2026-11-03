@@ -21,6 +21,9 @@
 #     physical extent in the persisted free list (offline fsck does not compare
 #     used blocks with the free list in this mode, BlueStore.cc:11487-11488);
 #     restart X, remove the fill pool, wait for X to reclaim the space;
+#     on pgd a deleted pool is retired, not freed (no reclaimer), so there each X
+#     keeps one fill pool for the whole scenario instead (as g07 does) and the pools
+#     are left at the end, to be deleted under the vanilla build;
 #  5. run_end: wait clean, deep-scrub rvtest, invariants 1-4 with the disk scan.
 # A run fails on any missing or corrupt entry, fsck/qfsck error, overlap with the
 # free list, or a missing rebuild. Vlad's rule: any such failure is a STOP.
@@ -38,9 +41,9 @@ FULL_RUNS=" ${Z01_FULL_RUNS:-6 12 15 18 24 30} "
 SIZES=(4096 12345 65536 1048577 4194304 16777216)
 OBJ=$((4 * 1024 * 1024))
 case $MODE in
-  zc) EXPECT=rename ;;
+  zc|pgd*) EXPECT=rename ;;
   zccopy) EXPECT=copy ;;
-  *) die "z01 needs the zc or zccopy build (installed: $MODE)" ;;
+  *) die "z01 needs the zc, zccopy or pgd build (installed: $MODE)" ;;
 esac
 mapfile -t OSDS < <(osd_ids)
 POOL_ID=$(ceph osd pool ls detail -f json | python3 -c 'import json,sys
@@ -49,8 +52,9 @@ PG_NUM=$(ceph osd pool get "$POOL" pg_num -f json | python3 -c 'import json,sys;
 ART=$RESULTS/z01-artifacts/$TS
 mkdir -p "$ART"
 FILL_POOL=""
+KEEP_FILL=false; [[ $MODE == pgd* ]] && KEEP_FILL=true
 cleanup_fill() {
-  if [[ -n $FILL_POOL ]]; then
+  if [[ -n $FILL_POOL ]] && ! $KEEP_FILL; then
     ceph osd pool rm "$FILL_POOL" "$FILL_POOL" --yes-i-really-really-mean-it >/dev/null || true
     FILL_POOL=""
   fi
@@ -145,15 +149,17 @@ print(json.dumps({"full_recovery_from_onodes": "Run Full Recovery from ONodes" i
   wait_clean 600 || true
 
   # 3. fill X through a size-1 pool upmapped to it
-  FILL_POOL=zcfill-$TS-r$run
-  ceph osd pool create "$FILL_POOL" 32 32 replicated --size 1 --yes-i-really-mean-it >/dev/null
-  ceph osd pool set "$FILL_POOL" pg_autoscale_mode off >/dev/null
-  ceph osd pool set "$FILL_POOL" min_size 1 >/dev/null
-  ceph osd pool application enable "$FILL_POOL" rados >/dev/null
-  fid=$(ceph osd pool ls detail -f json | python3 -c 'import json,sys
+  if $KEEP_FILL; then FILL_POOL=zcfill-$TS-osd$X; else FILL_POOL=zcfill-$TS-r$run; fi
+  if ! ceph osd pool ls | grep -qx "$FILL_POOL"; then
+    ceph osd pool create "$FILL_POOL" 32 32 replicated --size 1 --yes-i-really-mean-it >/dev/null
+    ceph osd pool set "$FILL_POOL" pg_autoscale_mode off >/dev/null
+    ceph osd pool set "$FILL_POOL" min_size 1 >/dev/null
+    ceph osd pool application enable "$FILL_POOL" rados >/dev/null
+    fid=$(ceph osd pool ls detail -f json | python3 -c 'import json,sys
 print([p["pool_id"] for p in json.load(sys.stdin) if p["pool_name"]==sys.argv[1]][0])' "$FILL_POOL")
-  for s in $(seq 0 31); do ceph osd pg-upmap "$(printf '%d.%x' "$fid" "$s")" "$X" >/dev/null; done
-  wait_clean 600 || die "fill pool not clean"
+    for s in $(seq 0 31); do ceph osd pg-upmap "$(printf '%d.%x' "$fid" "$s")" "$X" >/dev/null; done
+    wait_clean 600 || die "fill pool not clean"
+  fi
   read -r used total < <(osd_used "$X")
   if $full; then
     want=$(( total * FULL_PCT / 100 - used ))
@@ -185,7 +191,7 @@ print([p["pool_id"] for p in json.load(sys.stdin) if p["pool_name"]==sys.argv[1]
   cleanup_fill
   ceph osd unset noout >/dev/null
   # X deletes the fill pool's PGs in the background; wait for the space
-  for k in $(seq 1 360); do
+  $KEEP_FILL || for k in $(seq 1 360); do
     read -r used3 total < <(osd_used "$X")
     (( used3 < used + 2 * 1024 * 1024 * 1024 )) && break
     sleep 5
@@ -233,4 +239,5 @@ print("z01 run %d osd.%s: %s  fsck=%s qfsck=%s rebuild=%s entries=%s/%s free_ove
   [[ $(tail -1 "$RUNS_FILE" | python3 -c 'import json,sys; print(json.load(sys.stdin)["z01"]["pass"])') == True ]] \
     || { log "z01: STOP condition in run $run"; break; }
 done
+$KEEP_FILL && log "fill pools left: $(ceph osd pool ls | grep "^zcfill-$TS-" | paste -sd' '); delete them under the vanilla build"
 scenario_finish

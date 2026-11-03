@@ -441,3 +441,22 @@ Details and citations: `notes/pgd/stray-retention.md`.
    vanilla, ×2 pgd at 100k objects); then the report and the patch export. g05
    (`g05-scale.sh`, new) was smoke-tested at 2,000 objects: pass, DB fits in 6 GiB (no need for
    the spare SSD space so far).
+
+## 2026-11-02 — Full regression on `01d1398`, report, patch export (Phase 4)
+
+Report: `results/pgd/PGD_REPORT.md`. Results: `results/pgd/regression/` (logs in its `logs/`). All on fsid `649c7dbd…`, build `01d1398`.
+
+1. **Regression** (`pgd-regression.sh`, 2026-10-30 16:16 MDT to 2026-11-02 00:42 MST, about 57 h). 41 of 43 steps passed. Every per-run fsck and every batch deep fsck was clean. g03 landed mid-deletion in 10/10 runs. k02's copy share was 0 % (25 % and 2 % overwrite). g05 is report-only:
+
+   | | deletion | after delete + compact |
+   |---|---|---|
+   | vanilla | 432 / 477 s | DB −147 / +28 MiB (noise) |
+   | pgd | 408 / 444 s | 192/192 PGs retired, 300,096 objects |
+
+2. **k01 run 2 failed on a harness bug.** `deep_scrub_all` compared `last_deep_scrub_stamp` as text, which breaks across the DST change (−0600 → −0700). Fixed in `scripts/lib.sh` (the stamps are parsed to epoch µs), with Vlad's OK. Rerun 3/3, scrubs 24–30 s (`k01-backdated-delete-20261102T004821`).
+3. **z01** never ran in the batch: its guard accepted only zc/zccopy. It also could not run on pgd as written: the fill pool it deletes each run is retired, not freed. The first attempt was stopped in run 1, with SIGTERM to the scenario and nothing mounted. Run 1's 8 GiB fill is retired on osd.0. z01 now accepts `pgd*` and keeps one fill pool per OSD there, as g07 does. **Rerun: 10/10, batch deep fsck clean** (`z01-alloc-rebuild-20261102T065457`).
+4. **Patch series** `ceph-patch/pgd/`, 10 patches. A fresh v19.2.3 clone plus `git am` gives HEAD `01d1398` with tree `320c1fce…`, identical. Rebuild rc 0 (ninja 499 s); RVMoveTest 10/10 on the rebuilt binary. `ceph-patch/README.md` updated.
+5. **Left on the cluster.** 6 `g07fill-20261101T152002-osd*` and 6 `zcfill-20261102T065457-osd*` pools: osd.3 and osd.4 are about 78 % used, and the HEALTH_WARN for size-1 pools comes from them. Freeing them needs the vanilla build, which also deletes every retired collection on disk (downgrade caveat). Not done; Vlad's call. The cluster is on pgd `01d1398`, active+clean, no flags.
+6. **For Vlad:** the recommendation is in the report's summary. Open decisions: the stray "covered" check, which needs a message field; and the window for stray entries.
+
+Nothing pushed.

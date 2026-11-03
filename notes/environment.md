@@ -175,7 +175,7 @@ Disks (`lsblk -o NAME,SIZE,ROTA,MODEL,MOUNTPOINT`):
     ImportErrors, `crash` on, **HEALTH_OK** (no BLUEFS_SPILLOVER, no MGR_MODULE_DEPENDENCY).
   - **Side effect, found 2026-10-30:** the mgr **balancer** now loads too and was active (upmap),
     which it never was on the old cluster (it failed to load there). It executed 18 plans from
-    2026-10-29 15:43 to 2026-10-30 16:10. **Turned off 2026-10-30 16:2x** (`ceph balancer off`, its
+    2026-10-29 15:43 to 2026-10-30 16:10. **Turned off 2026-10-30 16:14** (`ceph balancer off`, its
     `pg_upmap_items` for 2.5 and 2.11 removed), so placement is plain CRUSH, as in every earlier
     phase. Keep it off for scenario runs (`notes/pgd/stray-retention.md`, balancer note).
 - vstart's mkfs race again hit osd.3 and osd.4; fixed as below (rerun the logged mkfs, start, then

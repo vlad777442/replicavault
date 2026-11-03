@@ -1,0 +1,613 @@
+{
+ "scenario": "z05-omap-heavy",
+ "timestamp": "20261031T224351",
+ "mode": "pgd",
+ "ceph_git": "01d1398f30b9ffab1540651fd2ec323f17258171",
+ "osd_build_marker": "pgd 01d1398f30b9ffab1540651fd2ec323f17258171 22d2268d11de8897",
+ "command": "scripts/scenarios/z05-omap-heavy.sh ",
+ "pool": "rvtest",
+ "duration_s": 2297,
+ "summary": {
+  "runs": 2,
+  "runs_passed": 2,
+  "1_no_resurrection": {
+   "pass": 2,
+   "fail": 0,
+   "skipped": 0
+  },
+  "2_no_inconsistency": {
+   "pass": 2,
+   "fail": 0,
+   "skipped": 0
+  },
+  "3_vault_intact": {
+   "pass": 2,
+   "fail": 0,
+   "skipped": 0
+  },
+  "4_live_intact": {
+   "pass": 2,
+   "fail": 0,
+   "skipped": 0
+  }
+ },
+ "batch_deep_fsck": {
+  "pass": true,
+  "deep": true,
+  "osds": {
+   "0": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 198
+   },
+   "1": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 210
+   },
+   "2": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 185
+   },
+   "3": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 186
+   },
+   "4": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 170
+   },
+   "5": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 174
+   }
+  }
+ },
+ "result": "pass",
+ "runs": [
+  {
+   "run": 1,
+   "params": {
+    "keys": [
+     100,
+     2000,
+     20000
+    ]
+   },
+   "notes": {},
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 3,
+     "failures": [],
+     "entries": [
+      {
+       "object": "rvtest:z05-omap-heavy-20261031T224351-r1-k100",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "25490'322",
+         "acting": "0,1,3",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "25490'322",
+         "acting": "0,1,3",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvtest:z05-omap-heavy-20261031T224351-r1-k2000",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "25490'121",
+         "acting": "3,4,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "25490'121",
+         "acting": "3,4,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvtest:z05-omap-heavy-20261031T224351-r1-k20000",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "repop",
+         "v": "25490'334",
+         "acting": "3,2,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "25490'334",
+         "acting": "3,2,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      }
+     ],
+     "vault_lines_in_run": 6,
+     "disk_scan": "all",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 3,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 569,
+   "z05": {
+    "pass": true,
+    "deletes": [
+     {
+      "nkeys": 100,
+      "omap_bytes": 16750,
+      "rm_s": 0.00845
+     },
+     {
+      "nkeys": 2000,
+      "omap_bytes": 525000,
+      "rm_s": 0.10893
+     },
+     {
+      "nkeys": 20000,
+      "omap_bytes": 5340000,
+      "rm_s": 0.66383
+     }
+    ],
+    "checks": [
+     {
+      "name": "z05-omap-heavy-20261031T224351-r1-k100",
+      "nkeys": 100,
+      "osd": 0,
+      "mode": "rename",
+      "found": true,
+      "vault_nkeys": 100,
+      "data_match": true,
+      "omap_match": true,
+      "restore": {
+       "data_match": true,
+       "omap_match": true,
+       "nkeys_after": 100,
+       "new_version": 323,
+       "overwrote_existing": false
+      },
+      "pass": true
+     },
+     {
+      "name": "z05-omap-heavy-20261031T224351-r1-k100",
+      "nkeys": 100,
+      "osd": 1,
+      "mode": "rename",
+      "found": true,
+      "vault_nkeys": 100,
+      "data_match": true,
+      "omap_match": true,
+      "pass": true
+     },
+     {
+      "name": "z05-omap-heavy-20261031T224351-r1-k2000",
+      "nkeys": 2000,
+      "osd": 3,
+      "mode": "rename",
+      "found": true,
+      "vault_nkeys": 2000,
+      "data_match": true,
+      "omap_match": true,
+      "restore": {
+       "data_match": true,
+       "omap_match": true,
+       "nkeys_after": 2000,
+       "new_version": 122,
+       "overwrote_existing": false
+      },
+      "pass": true
+     },
+     {
+      "name": "z05-omap-heavy-20261031T224351-r1-k2000",
+      "nkeys": 2000,
+      "osd": 4,
+      "mode": "rename",
+      "found": true,
+      "vault_nkeys": 2000,
+      "data_match": true,
+      "omap_match": true,
+      "pass": true
+     },
+     {
+      "name": "z05-omap-heavy-20261031T224351-r1-k20000",
+      "nkeys": 20000,
+      "osd": 2,
+      "mode": "rename",
+      "found": true,
+      "vault_nkeys": 20000,
+      "data_match": true,
+      "omap_match": true,
+      "restore": {
+       "data_match": true,
+       "omap_match": true,
+       "nkeys_after": 20000,
+       "new_version": 335,
+       "overwrote_existing": false
+      },
+      "pass": true
+     },
+     {
+      "name": "z05-omap-heavy-20261031T224351-r1-k20000",
+      "nkeys": 20000,
+      "osd": 3,
+      "mode": "rename",
+      "found": true,
+      "vault_nkeys": 20000,
+      "data_match": true,
+      "omap_match": true,
+      "pass": true
+     }
+    ]
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 10
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 2,
+   "params": {
+    "keys": [
+     100,
+     2000,
+     20000
+    ]
+   },
+   "notes": {},
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 3,
+     "failures": [],
+     "entries": [
+      {
+       "object": "rvtest:z05-omap-heavy-20261031T224351-r2-k100",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "25641'212",
+         "acting": "0,2,1",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "repop",
+         "v": "25641'212",
+         "acting": "0,2,1",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvtest:z05-omap-heavy-20261031T224351-r2-k2000",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "25641'202",
+         "acting": "2,0,5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "25641'202",
+         "acting": "2,0,5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvtest:z05-omap-heavy-20261031T224351-r2-k20000",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "25641'139",
+         "acting": "5,3,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "25641'139",
+         "acting": "5,3,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      }
+     ],
+     "vault_lines_in_run": 6,
+     "disk_scan": "all",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 3,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 565,
+   "z05": {
+    "pass": true,
+    "deletes": [
+     {
+      "nkeys": 100,
+      "omap_bytes": 16750,
+      "rm_s": 0.00721
+     },
+     {
+      "nkeys": 2000,
+      "omap_bytes": 525000,
+      "rm_s": 0.10633
+     },
+     {
+      "nkeys": 20000,
+      "omap_bytes": 5340000,
+      "rm_s": 0.83627
+     }
+    ],
+    "checks": [
+     {
+      "name": "z05-omap-heavy-20261031T224351-r2-k100",
+      "nkeys": 100,
+      "osd": 0,
+      "mode": "rename",
+      "found": true,
+      "vault_nkeys": 100,
+      "data_match": true,
+      "omap_match": true,
+      "restore": {
+       "data_match": true,
+       "omap_match": true,
+       "nkeys_after": 100,
+       "new_version": 213,
+       "overwrote_existing": false
+      },
+      "pass": true
+     },
+     {
+      "name": "z05-omap-heavy-20261031T224351-r2-k100",
+      "nkeys": 100,
+      "osd": 2,
+      "mode": "rename",
+      "found": true,
+      "vault_nkeys": 100,
+      "data_match": true,
+      "omap_match": true,
+      "pass": true
+     },
+     {
+      "name": "z05-omap-heavy-20261031T224351-r2-k2000",
+      "nkeys": 2000,
+      "osd": 0,
+      "mode": "rename",
+      "found": true,
+      "vault_nkeys": 2000,
+      "data_match": true,
+      "omap_match": true,
+      "restore": {
+       "data_match": true,
+       "omap_match": true,
+       "nkeys_after": 2000,
+       "new_version": 203,
+       "overwrote_existing": false
+      },
+      "pass": true
+     },
+     {
+      "name": "z05-omap-heavy-20261031T224351-r2-k2000",
+      "nkeys": 2000,
+      "osd": 2,
+      "mode": "rename",
+      "found": true,
+      "vault_nkeys": 2000,
+      "data_match": true,
+      "omap_match": true,
+      "pass": true
+     },
+     {
+      "name": "z05-omap-heavy-20261031T224351-r2-k20000",
+      "nkeys": 20000,
+      "osd": 3,
+      "mode": "rename",
+      "found": true,
+      "vault_nkeys": 20000,
+      "data_match": true,
+      "omap_match": true,
+      "restore": {
+       "data_match": true,
+       "omap_match": true,
+       "nkeys_after": 20000,
+       "new_version": 140,
+       "overwrote_existing": false
+      },
+      "pass": true
+     },
+     {
+      "name": "z05-omap-heavy-20261031T224351-r2-k20000",
+      "nkeys": 20000,
+      "osd": 5,
+      "mode": "rename",
+      "found": true,
+      "vault_nkeys": 20000,
+      "data_match": true,
+      "omap_match": true,
+      "pass": true
+     }
+    ]
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 14
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 13
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     }
+    }
+   },
+   "pass": true
+  }
+ ]
+}

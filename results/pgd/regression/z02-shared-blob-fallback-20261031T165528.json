@@ -1,0 +1,976 @@
+{
+ "scenario": "z02-shared-blob-fallback",
+ "timestamp": "20261031T165528",
+ "mode": "pgd",
+ "ceph_git": "01d1398f30b9ffab1540651fd2ec323f17258171",
+ "osd_build_marker": "pgd 01d1398f30b9ffab1540651fd2ec323f17258171 22d2268d11de8897",
+ "command": "scripts/scenarios/z02-shared-blob-fallback.sh ",
+ "pool": "rvsnap",
+ "duration_s": 2101,
+ "summary": {
+  "runs": 3,
+  "runs_passed": 3,
+  "1_no_resurrection": {
+   "pass": 3,
+   "fail": 0,
+   "skipped": 0
+  },
+  "2_no_inconsistency": {
+   "pass": 3,
+   "fail": 0,
+   "skipped": 0
+  },
+  "3_vault_intact": {
+   "pass": 3,
+   "fail": 0,
+   "skipped": 0
+  },
+  "4_live_intact": {
+   "pass": 3,
+   "fail": 0,
+   "skipped": 0
+  }
+ },
+ "batch_deep_fsck": {
+  "pass": true,
+  "deep": true,
+  "osds": {
+   "0": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 189
+   },
+   "1": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 197
+   },
+   "2": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 181
+   },
+   "3": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 177
+   },
+   "4": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 172
+   },
+   "5": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 163
+   }
+  }
+ },
+ "result": "pass",
+ "runs": [
+  {
+   "run": 1,
+   "params": {},
+   "notes": {
+    "staged_reasons": {
+     "A": [
+      {
+       "mode": "copy",
+       "renamable": false,
+       "can_move": -95
+      },
+      {
+       "mode": "copy",
+       "renamable": false,
+       "can_move": -95
+      }
+     ],
+     "C": [
+      {
+       "mode": "rename",
+       "renamable": true,
+       "can_move": 0
+      },
+      {
+       "mode": "rename",
+       "renamable": true,
+       "can_move": 0
+      }
+     ],
+     "D": [
+      {
+       "mode": "rename",
+       "renamable": true,
+       "can_move": 0
+      },
+      {
+       "mode": "rename",
+       "renamable": true,
+       "can_move": 0
+      }
+     ],
+     "B": [
+      {
+       "mode": "copy",
+       "renamable": true,
+       "can_move": -18
+      },
+      {
+       "mode": "copy",
+       "renamable": true,
+       "can_move": -18
+      }
+     ]
+    },
+    "clone_reads": {
+     "A": true,
+     "B": true,
+     "C": true
+    }
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 4,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 4,
+     "failures": [],
+     "entries": [
+      {
+       "object": "rvsnap:z02-shared-blob-fallback-20261031T165528-r1-A",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "21688'9",
+         "acting": "2,1,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "21688'9",
+         "acting": "2,1,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsnap:z02-shared-blob-fallback-20261031T165528-r1-B",
+       "vault": [
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "21688'15",
+         "acting": "4,5,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "21688'15",
+         "acting": "4,5,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsnap:z02-shared-blob-fallback-20261031T165528-r1-C",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "21688'5",
+         "acting": "3,4,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "21688'5",
+         "acting": "3,4,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsnap:z02-shared-blob-fallback-20261031T165528-r1-D",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "21688'6",
+         "acting": "3,4,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "21688'6",
+         "acting": "3,4,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      }
+     ],
+     "vault_lines_in_run": 8,
+     "disk_scan": "all",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 331,
+   "clones_intact": {
+    "pass": true
+   },
+   "vault_modes": {
+    "pass": true,
+    "expected": {
+     "A": "copy",
+     "B": "copy",
+     "C": "rename",
+     "D": "rename"
+    },
+    "seen": {
+     "A": [
+      {
+       "osd": 1,
+       "path": "repop",
+       "mode": "copy"
+      },
+      {
+       "osd": 2,
+       "path": "primary",
+       "mode": "copy"
+      }
+     ],
+     "B": [
+      {
+       "osd": 4,
+       "path": "primary",
+       "mode": "copy"
+      },
+      {
+       "osd": 5,
+       "path": "repop",
+       "mode": "copy"
+      }
+     ],
+     "C": [
+      {
+       "osd": 3,
+       "path": "primary",
+       "mode": "rename"
+      },
+      {
+       "osd": 4,
+       "path": "repop",
+       "mode": "rename"
+      }
+     ],
+     "D": [
+      {
+       "osd": 3,
+       "path": "primary",
+       "mode": "rename"
+      },
+      {
+       "osd": 4,
+       "path": "repop",
+       "mode": "rename"
+      }
+     ]
+    }
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 2,
+   "params": {},
+   "notes": {
+    "staged_reasons": {
+     "B": [
+      {
+       "mode": "copy",
+       "renamable": true,
+       "can_move": -18
+      },
+      {
+       "mode": "copy",
+       "renamable": true,
+       "can_move": -18
+      }
+     ],
+     "C": [
+      {
+       "mode": "rename",
+       "renamable": true,
+       "can_move": 0
+      },
+      {
+       "mode": "rename",
+       "renamable": true,
+       "can_move": 0
+      }
+     ],
+     "D": [
+      {
+       "mode": "rename",
+       "renamable": true,
+       "can_move": 0
+      },
+      {
+       "mode": "rename",
+       "renamable": true,
+       "can_move": 0
+      }
+     ],
+     "A": [
+      {
+       "mode": "copy",
+       "renamable": false,
+       "can_move": -95
+      },
+      {
+       "mode": "copy",
+       "renamable": false,
+       "can_move": -95
+      }
+     ]
+    },
+    "clone_reads": {
+     "A": true,
+     "B": true,
+     "C": true
+    }
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 4,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 4,
+     "failures": [],
+     "entries": [
+      {
+       "object": "rvsnap:z02-shared-blob-fallback-20261031T165528-r2-A",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "repop",
+         "v": "21800'3",
+         "acting": "4,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "21800'3",
+         "acting": "4,2,5",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsnap:z02-shared-blob-fallback-20261031T165528-r2-B",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "21800'9",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "21800'9",
+         "acting": "0,3,1",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsnap:z02-shared-blob-fallback-20261031T165528-r2-C",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "21800'16",
+         "acting": "2,1,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "21800'16",
+         "acting": "2,1,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsnap:z02-shared-blob-fallback-20261031T165528-r2-D",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "21800'17",
+         "acting": "2,1,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "21800'17",
+         "acting": "2,1,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      }
+     ],
+     "vault_lines_in_run": 8,
+     "disk_scan": "all",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 329,
+   "clones_intact": {
+    "pass": true
+   },
+   "vault_modes": {
+    "pass": true,
+    "expected": {
+     "A": "copy",
+     "B": "copy",
+     "C": "rename",
+     "D": "rename"
+    },
+    "seen": {
+     "A": [
+      {
+       "osd": 2,
+       "path": "repop",
+       "mode": "copy"
+      },
+      {
+       "osd": 4,
+       "path": "primary",
+       "mode": "copy"
+      }
+     ],
+     "B": [
+      {
+       "osd": 0,
+       "path": "primary",
+       "mode": "copy"
+      },
+      {
+       "osd": 3,
+       "path": "repop",
+       "mode": "copy"
+      }
+     ],
+     "C": [
+      {
+       "osd": 1,
+       "path": "repop",
+       "mode": "rename"
+      },
+      {
+       "osd": 2,
+       "path": "primary",
+       "mode": "rename"
+      }
+     ],
+     "D": [
+      {
+       "osd": 1,
+       "path": "repop",
+       "mode": "rename"
+      },
+      {
+       "osd": 2,
+       "path": "primary",
+       "mode": "rename"
+      }
+     ]
+    }
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 3,
+   "params": {},
+   "notes": {
+    "staged_reasons": {
+     "D": [
+      {
+       "mode": "rename",
+       "renamable": true,
+       "can_move": 0
+      },
+      {
+       "mode": "rename",
+       "renamable": true,
+       "can_move": 0
+      }
+     ],
+     "C": [
+      {
+       "mode": "rename",
+       "renamable": true,
+       "can_move": 0
+      },
+      {
+       "mode": "rename",
+       "renamable": true,
+       "can_move": 0
+      }
+     ],
+     "A": [
+      {
+       "mode": "copy",
+       "renamable": false,
+       "can_move": -95
+      },
+      {
+       "mode": "copy",
+       "renamable": false,
+       "can_move": -95
+      }
+     ],
+     "B": [
+      {
+       "mode": "copy",
+       "renamable": true,
+       "can_move": -18
+      },
+      {
+       "mode": "copy",
+       "renamable": true,
+       "can_move": -18
+      }
+     ]
+    },
+    "clone_reads": {
+     "A": true,
+     "B": true,
+     "C": true
+    }
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 4,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 4,
+     "failures": [],
+     "entries": [
+      {
+       "object": "rvsnap:z02-shared-blob-fallback-20261031T165528-r3-A",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "21912'11",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "21912'11",
+         "acting": "3,4,0",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsnap:z02-shared-blob-fallback-20261031T165528-r3-B",
+       "vault": [
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "21912'10",
+         "acting": "3,4,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "21912'10",
+         "acting": "3,4,2",
+         "mode": "copy",
+         "log_sha_match": true,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsnap:z02-shared-blob-fallback-20261031T165528-r3-C",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "21912'23",
+         "acting": "2,1,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "primary",
+         "v": "21912'23",
+         "acting": "2,1,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsnap:z02-shared-blob-fallback-20261031T165528-r3-D",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "21912'13",
+         "acting": "0,3,1",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "repop",
+         "v": "21912'13",
+         "acting": "0,3,1",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      }
+     ],
+     "vault_lines_in_run": 8,
+     "disk_scan": "all",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 0,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 323,
+   "clones_intact": {
+    "pass": true
+   },
+   "vault_modes": {
+    "pass": true,
+    "expected": {
+     "A": "copy",
+     "B": "copy",
+     "C": "rename",
+     "D": "rename"
+    },
+    "seen": {
+     "A": [
+      {
+       "osd": 3,
+       "path": "primary",
+       "mode": "copy"
+      },
+      {
+       "osd": 4,
+       "path": "repop",
+       "mode": "copy"
+      }
+     ],
+     "B": [
+      {
+       "osd": 3,
+       "path": "primary",
+       "mode": "copy"
+      },
+      {
+       "osd": 4,
+       "path": "repop",
+       "mode": "copy"
+      }
+     ],
+     "C": [
+      {
+       "osd": 1,
+       "path": "repop",
+       "mode": "rename"
+      },
+      {
+       "osd": 2,
+       "path": "primary",
+       "mode": "rename"
+      }
+     ],
+     "D": [
+      {
+       "osd": 0,
+       "path": "primary",
+       "mode": "rename"
+      },
+      {
+       "osd": 3,
+       "path": "repop",
+       "mode": "rename"
+      }
+     ]
+    }
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 10
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     }
+    }
+   },
+   "pass": true
+  }
+ ]
+}

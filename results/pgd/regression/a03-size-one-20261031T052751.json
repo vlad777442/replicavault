@@ -1,0 +1,1276 @@
+{
+ "scenario": "a03-size-one",
+ "timestamp": "20261031T052751",
+ "mode": "pgd",
+ "ceph_git": "01d1398f30b9ffab1540651fd2ec323f17258171",
+ "osd_build_marker": "pgd 01d1398f30b9ffab1540651fd2ec323f17258171 22d2268d11de8897",
+ "command": "scripts/scenarios/a03-size-one.sh ",
+ "pool": "rvsz1",
+ "duration_s": 2204,
+ "summary": {
+  "runs": 3,
+  "runs_passed": 3,
+  "1_no_resurrection": {
+   "pass": 3,
+   "fail": 0,
+   "skipped": 0
+  },
+  "2_no_inconsistency": {
+   "pass": 3,
+   "fail": 0,
+   "skipped": 0
+  },
+  "3_vault_intact": {
+   "pass": 3,
+   "fail": 0,
+   "skipped": 0
+  },
+  "4_live_intact": {
+   "pass": 3,
+   "fail": 0,
+   "skipped": 0
+  }
+ },
+ "batch_deep_fsck": {
+  "pass": true,
+  "deep": true,
+  "osds": {
+   "0": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 158
+   },
+   "1": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 151
+   },
+   "2": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 143
+   },
+   "3": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 140
+   },
+   "4": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 149
+   },
+   "5": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 132
+   }
+  }
+ },
+ "result": "pass",
+ "runs": [
+  {
+   "run": 1,
+   "params": {
+    "mon_allow_pool_size_one": "true"
+   },
+   "notes": {
+    "size_at_delete": 1,
+    "example_acting": "pg=42.4 up=[4] acting=[4] primary=4"
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 8,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 8,
+     "failures": [],
+     "entries": [
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r1-0",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "pgremove",
+         "v": "12867'1",
+         "acting": "4",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "pgremove",
+         "v": "12867'1",
+         "acting": "4",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "fallback",
+         "v": "12870'2",
+         "acting": "4",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r1-2",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "fallback",
+         "v": "12870'3",
+         "acting": "0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "pgremove",
+         "v": "12867'1",
+         "acting": "0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "pgremove",
+         "v": "12867'1",
+         "acting": "0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r1-4",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "pgremove",
+         "v": "12867'1",
+         "acting": "4",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "pgremove",
+         "v": "12867'1",
+         "acting": "4",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "fallback",
+         "v": "12870'3",
+         "acting": "4",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r1-6",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "pgremove",
+         "v": "12867'1",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "pgremove",
+         "v": "12867'1",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "fallback",
+         "v": "12870'5",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r1-8",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "pgremove",
+         "v": "12867'2",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "pgremove",
+         "v": "12867'2",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "fallback",
+         "v": "12870'6",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r1-10",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "pgremove",
+         "v": "12867'2",
+         "acting": "2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "fallback",
+         "v": "12870'4",
+         "acting": "2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "pgremove",
+         "v": "12867'2",
+         "acting": "2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r1-12",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "pgremove",
+         "v": "12867'4",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "pgremove",
+         "v": "12867'4",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "fallback",
+         "v": "12870'7",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r1-14",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "pgremove",
+         "v": "12867'3",
+         "acting": "2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "fallback",
+         "v": "12870'5",
+         "acting": "2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "pgremove",
+         "v": "12867'3",
+         "acting": "2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      }
+     ],
+     "vault_lines_in_run": 40,
+     "disk_scan": "all",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 8,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 420,
+   "vault_copies": {
+    "copies": {
+     "a03-size-one-20261031T052751-r1-10": 3,
+     "a03-size-one-20261031T052751-r1-4": 3,
+     "a03-size-one-20261031T052751-r1-12": 3,
+     "a03-size-one-20261031T052751-r1-6": 3,
+     "a03-size-one-20261031T052751-r1-0": 3,
+     "a03-size-one-20261031T052751-r1-2": 3,
+     "a03-size-one-20261031T052751-r1-8": 3,
+     "a03-size-one-20261031T052751-r1-14": 3
+    },
+    "bytes": 1127496
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 10
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 2,
+   "params": {
+    "mon_allow_pool_size_one": "true"
+   },
+   "notes": {
+    "size_at_delete": 1,
+    "example_acting": "pg=42.3 up=[0] acting=[0] primary=0"
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 8,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 8,
+     "failures": [],
+     "entries": [
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r2-0",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "fallback",
+         "v": "12989'7",
+         "acting": "0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "pgremove",
+         "v": "12986'4",
+         "acting": "0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "pgremove",
+         "v": "12986'4",
+         "acting": "0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r2-2",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "pgremove",
+         "v": "12986'3",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "pgremove",
+         "v": "12986'3",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "fallback",
+         "v": "12989'6",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r2-4",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "pgremove",
+         "v": "12986'3",
+         "acting": "4",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "pgremove",
+         "v": "12986'3",
+         "acting": "4",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "fallback",
+         "v": "12989'4",
+         "acting": "4",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r2-6",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "pgremove",
+         "v": "12986'6",
+         "acting": "2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "fallback",
+         "v": "12989'8",
+         "acting": "2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "pgremove",
+         "v": "12986'6",
+         "acting": "2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r2-8",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "fallback",
+         "v": "12989'3",
+         "acting": "0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "pgremove",
+         "v": "12986'2",
+         "acting": "0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "pgremove",
+         "v": "12986'2",
+         "acting": "0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r2-10",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "pgremove",
+         "v": "12986'8",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "pgremove",
+         "v": "12986'8",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "fallback",
+         "v": "12989'10",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r2-12",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "pgremove",
+         "v": "12986'3",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "pgremove",
+         "v": "12986'3",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "fallback",
+         "v": "12989'4",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r2-14",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "pgremove",
+         "v": "12986'9",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "pgremove",
+         "v": "12986'9",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "fallback",
+         "v": "12989'11",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      }
+     ],
+     "vault_lines_in_run": 56,
+     "disk_scan": "all",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 8,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 433,
+   "vault_copies": {
+    "copies": {
+     "a03-size-one-20261031T052751-r2-2": 3,
+     "a03-size-one-20261031T052751-r2-6": 3,
+     "a03-size-one-20261031T052751-r2-14": 3,
+     "a03-size-one-20261031T052751-r2-4": 3,
+     "a03-size-one-20261031T052751-r2-0": 3,
+     "a03-size-one-20261031T052751-r2-8": 3,
+     "a03-size-one-20261031T052751-r2-12": 3,
+     "a03-size-one-20261031T052751-r2-10": 3
+    },
+    "bytes": 1127496
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 3,
+   "params": {
+    "mon_allow_pool_size_one": "true"
+   },
+   "notes": {
+    "size_at_delete": 1,
+    "example_acting": "pg=42.2 up=[2] acting=[2] primary=2"
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 8,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 8,
+     "failures": [],
+     "entries": [
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r3-0",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "pgremove",
+         "v": "13107'9",
+         "acting": "2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "fallback",
+         "v": "13110'10",
+         "acting": "2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "pgremove",
+         "v": "13107'9",
+         "acting": "2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r3-2",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "fallback",
+         "v": "13110'6",
+         "acting": "0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "pgremove",
+         "v": "13107'4",
+         "acting": "0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "pgremove",
+         "v": "13107'4",
+         "acting": "0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r3-4",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "fallback",
+         "v": "13110'7",
+         "acting": "0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "pgremove",
+         "v": "13107'5",
+         "acting": "0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "pgremove",
+         "v": "13107'5",
+         "acting": "0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r3-6",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "pgremove",
+         "v": "13107'8",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "pgremove",
+         "v": "13107'8",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "fallback",
+         "v": "13110'10",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r3-8",
+       "vault": [
+        {
+         "osd": 2,
+         "path": "pgremove",
+         "v": "13107'5",
+         "acting": "4",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "pgremove",
+         "v": "13107'5",
+         "acting": "4",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "fallback",
+         "v": "13110'6",
+         "acting": "4",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r3-10",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "pgremove",
+         "v": "13107'7",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "pgremove",
+         "v": "13107'7",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "fallback",
+         "v": "13110'11",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r3-12",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "pgremove",
+         "v": "13107'12",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "pgremove",
+         "v": "13107'12",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "fallback",
+         "v": "13110'13",
+         "acting": "5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      },
+      {
+       "object": "rvsz1:a03-size-one-20261031T052751-r3-14",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "pgremove",
+         "v": "13107'7",
+         "acting": "4",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "pgremove",
+         "v": "13107'7",
+         "acting": "4",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "fallback",
+         "v": "13110'8",
+         "acting": "4",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      }
+     ],
+     "vault_lines_in_run": 72,
+     "disk_scan": "all",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 8,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 421,
+   "vault_copies": {
+    "copies": {
+     "a03-size-one-20261031T052751-r3-14": 3,
+     "a03-size-one-20261031T052751-r3-4": 3,
+     "a03-size-one-20261031T052751-r3-0": 3,
+     "a03-size-one-20261031T052751-r3-10": 3,
+     "a03-size-one-20261031T052751-r3-6": 3,
+     "a03-size-one-20261031T052751-r3-12": 3,
+     "a03-size-one-20261031T052751-r3-8": 3,
+     "a03-size-one-20261031T052751-r3-2": 3
+    },
+    "bytes": 1127496
+   },
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 10
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 11
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 12
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 10
+     }
+    }
+   },
+   "pass": true
+  }
+ ]
+}
