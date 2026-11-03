@@ -460,3 +460,12 @@ Report: `results/pgd/PGD_REPORT.md`. Results: `results/pgd/regression/` (logs in
 6. **For Vlad:** the recommendation is in the report's summary. Open decisions: the stray "covered" check, which needs a message field; and the window for stray entries.
 
 Nothing pushed.
+
+## 2026-11-02 — Vlad: gate accepted
+
+Vlad accepted the PG-level destruction gate (`PGD_CRITERIA.md`), as reported in `results/pgd/PGD_REPORT.md` (commit `b996e99`), including its disclosed deviations (report §8). The phase is closed on Ceph `replicavault-pgd` `01d1398`, patch series `ceph-patch/pgd/`.
+
+Still open, not decided:
+- the 12 fill pools (g07, z01) left on the cluster;
+- the stray "covered" check (needs a `MOSDPGRemove` field);
+- the window for stray entries.
