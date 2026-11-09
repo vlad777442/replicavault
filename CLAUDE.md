@@ -1,205 +1,208 @@
-# ReplicaVault — PG-level destruction phase (instructions for Claude Code)
+# ReplicaVault — overwrite-retention spike (instructions for Claude Code)
 
-You are helping Vlad (PhD student, GSU) with **ReplicaVault**, a Ceph prototype that keeps hidden, bounded-lifetime copies of deleted data so that an attacker with Ceph admin credentials cannot destroy it irreversibly.
+You are helping Vlad (PhD student, GSU) with **ReplicaVault**, a Ceph prototype that keeps hidden, bounded-lifetime copies of destroyed data so that an attacker with Ceph admin credentials cannot destroy it irreversibly.
 
-**Where the project stands.** Three studies are done and their results are in this repository:
+**Where the project stands.**
 
-1. **Pilot** (`results/GATE_REPORT.md`): a replica can hold hidden pre-delete data without disturbing peering, backfill, recovery or scrub.
-2. **Correctness study** (`results/phase2/PHASE2_REPORT.md`): the primary and one retaining replica both vault every object delete (fix F1).
-3. **Zero-copy study** (`results/zc/ZC_REPORT.md`): an object delete moves the object's onode into a vault namespace of the OSD's meta collection, metadata only, with copying as the fallback for objects with shared blobs. Ceph branch `replicavault-zc`, commit `33b89ae`; patch series `ceph-patch/zc/`.
+1. **Pilot, correctness and zero-copy studies** (`results/GATE_REPORT.md`, `results/phase2/PHASE2_REPORT.md`, `results/zc/ZC_REPORT.md`): object deletes are vaulted on the primary and one retaining replica, by moving the onode into a vault namespace of the meta collection.
+2. **PG-level destruction** (`results/pgd/PGD_REPORT.md`, gate accepted Nov 2): pool deletion retires PG collections, and stray removal, size reduction and recovery deletes are vaulted. The sole-owner unshare brought the copy share to 0 %. Ceph branch `replicavault-pgd`, commit `01d1398`; patch series `ceph-patch/pgd/`.
 
-So far **only object deletes** are retained.
+**What is not covered: overwrites.** In-place and intermittent (partial) encryption is mainstream ransomware behavior, and on RBD it reaches RADOS only as overwrites. So do truncate, zero and `writefull` from an attacker with credentials. Snapshot trimming is also not retained.
 
-**This phase:**
-- three small checks left over from the zero-copy study (Phase 1);
-- extending retention to **PG-level destruction**: pool deletion first, then pool size reduction and stray-PG removal (Phases 2–4).
+**The idea under test.** BlueStore frees overwritten, truncated, zeroed and snapshot-trimmed blocks through one point: `txc->released.insert(...)` in `_wctx_finish` (`src/os/bluestore/BlueStore.cc:17132` at tag v19.2.3, verified by Vlad's reviewer). If ReplicaVault keeps those blocks instead of freeing them, it retains every destroyed byte with one mechanism, zero-copy. Overwrites that BlueStore performs **in place** need a copy of the old bytes first:
+- the chunk-aligned deferred overwrite in `_do_write_small` (`:16216`);
+- big writes under `prefer_deferred_size`, via `BigDeferredWriteContext::can_defer` (`:16446`) in `_do_write_big` (`:16564`).
+
+Defaults at v19.2.3: `min_alloc_size` 4 KiB on HDD and SSD, `prefer_deferred_size` 64 KiB on HDD and 0 on SSD (`src/common/options/global.yaml.in:4497–4560`).
+
+Capacity is bounded by **epochs**. Each block is retained at most once per epoch, so the vault holds each block's state as of the epoch start, and versions written and overwritten within an epoch are not kept.
+
+**This phase is a timeboxed spike: 7 working days, ending by November 20.** Its purpose is a go/no-go decision, not a finished feature. It answers four questions, which are the gate:
+
+1. Can the epoch be tracked **without an on-disk format change**, in a way that can never under-retain?
+2. Is the **capacity** bounded as designed, and what does it come to on realistic workloads?
+3. Can every overwritten object be **restored** exactly to its state at the epoch start?
+4. What share of retained bytes takes the **zero-copy path** rather than the copy path, on SSD-class and HDD-class settings? Does the copy path still retain everything when an attacker forces in-place writes through config?
+
+If the answer is no-go, the fallback is snapshot-trim retention, and the paper states overwrites as a non-goal. Vlad makes that call.
 
 Read first:
-- `docs/ReplicaVault-proposal-v4.md`: §§3, 4.1, 4.2, 4.5, 4.8.
-- `results/zc/ZC_REPORT.md`.
-- `notes/destructive-paths.md`: the pool-deletion, size-reduction, stray-removal and boot-time rows.
-- `notes/zc/phase2.md` and `notes/zc/phase3.md`: how the move works.
+- `results/pgd/PGD_REPORT.md`, `notes/pgd/design.md`;
+- `notes/zc/phase2.md` and `notes/zc/phase3.md`, for how the move and the vault namespace work;
+- the sole-owner unshare in `ceph-patch/pgd/`, which reuses `_do_remove`'s ref_map test;
+- `notes/ow/threat-research-2026-11-08.md`, the threat-model research report (Vlad adds it). Its Q2 table and Q4 section motivate this phase.
 
 ---
 
 ## Ground rules
 
-1. **Dev cluster only.** Use only the vstart cluster recorded in `notes/environment.md`. Never run commands against a cluster configured in `/etc/ceph` or managed by cephadm. Check the `fsid` before every destructive command.
+1. **Dev cluster only.** Use only the vstart cluster in `notes/environment.md` (node5, fsid `649c7dbd-9a72-4230-b833-a0afdc807b65`, unless Vlad has recreated it; then record the new one). Never touch a cluster configured in `/etc/ceph` or managed by cephadm. Check the `fsid` before every destructive command.
 2. **Frozen files stay frozen:**
-   - `PILOT_CRITERIA.md`, `PHASE2_CRITERIA.md`, `ZC_CRITERIA.md`;
+   - all `*_CRITERIA.md`;
    - every `docs/revision-*.md`;
    - every existing file under `results/`.
 
-   New results go under `results/pgd/`, new notes under `notes/pgd/`. `PGD_CRITERIA.md` is frozen once committed. If you think a frozen criterion is wrong, say so in your report.
-3. **No on-disk format change.** No new RocksDB prefix, no change to onode or blob encodings, no format version bump. If something needs one, stop and report.
+   New results go under `results/ow/`, new notes under `notes/ow/`. `OW_CRITERIA.md` is frozen once committed. If you think a frozen criterion is wrong, say so in the report.
+3. **No on-disk format change.** No new RocksDB prefix, no change to onode, blob, shared-blob or extent encodings, no format version bump. New keys under existing prefixes, such as omap in the meta collection's vault namespace, are allowed as before. If a design needs a format change, **stop and report**: that answers question 1 by itself.
 4. **Limits.**
-   - Do not change how peering decides authority, PG log contents, scrub, backfill, or replication messages.
-   - Changes to the PG *removal* path (`do_delete_work` and the boot-time removal paths) are expected in this phase.
+   - Changes are expected in: `_wctx_finish`, the deferred-overwrite paths of `_do_write_small` and `_do_write_big`, `_do_truncate`, `_do_zero`, and the vault code (`ReplicaVault.cc`).
+   - Do not change peering, PG log contents, scrub, backfill or replication messages. In particular, **do not add an encoded op or field to `ObjectStore::Transaction`**, because transactions travel in repop messages. Telling BlueStore "this OSD retains" must be a local, unencoded decision, made the way F1 makes it for deletes.
+   - Do not add any attribute to user objects. Scrub compares attributes across replicas, and clients can list some of them.
    - Anything beyond that: stop and ask.
 5. **Stop at every STOP.** Write your findings to `notes/log.md` and wait for Vlad.
 6. **Cite code.** Every claim about Ceph behavior carries a `path:line` into the pinned tree and is marked **verified** (you read it) or **inferred**.
-7. **Git.** Ceph changes go on branch `replicavault-pgd`, created from `replicavault-zc` (`33b89ae`). Workspace changes go to `main`. Small commits, no force-push. Commit locally; push only if Vlad has set up credentials on this node and says to.
-8. **Vanilla first.** Every new scenario runs on unmodified Ceph first, to validate the script. Where vault checks don't apply, they are skipped.
-9. **Check against the disk, never the log.** Count vault entries with the disk scan (`rvcheck.py --disk-scan`, `scripts/vault-scan.py`), and compare content to checksums the client recorded at write time.
-10. **Crash timing scales with the operation.** Kill delays must land inside the operation under test. Every crash run records whether its kill actually landed mid-operation (the lesson from ZC_REPORT finding 1).
+7. **Git.** Ceph changes go on branch `replicavault-ow`, created from `replicavault-pgd` (`01d1398`). Workspace changes go to `main`. Small commits, no force-push. Commit locally; push only when Vlad says to.
+8. **Vanilla first.** Every new scenario runs on the `pgd` build first, to validate the script and record the baseline losses. Where vault checks don't apply, they are skipped.
+9. **Check against the disk, never the log.** Count and verify retained extents with a disk scan, and compare content to checksums the client recorded.
+10. **Crash timing scales with the operation.** Every crash run records whether its kill landed mid-workload.
+11. **Never SIGKILL `ceph-objectstore-tool` or a mounted FuseStore.** Mount read-only where possible, unmount with `fusermount -u` before any cleanup, and never `rm -rf` through a mount (PGD_REPORT §4.2).
+12. **Timebox.** If day 4 ends without a design that passes question 1, stop and report. A clear "no-go, and here is why" is a successful spike.
 
 ---
 
-## Phase 0 — the new environment (half a day)
+## Phase 0 — environment check (2 hours)
 
-Vlad has set up a new node and cloned this repository. Find out what is there before building anything.
-
-1. **Record the node.** Add a new section to `notes/environment.md`, keeping the old sections: host, OS, cores, RAM, and every disk with its size and rotational flag (`lsblk -o NAME,SIZE,ROTA,MOUNTPOINT`).
-2. **The pilot requires a source build run with `vstart.sh`.** If what Vlad set up is a package or cephadm install, stop and tell him before going further.
-3. **Rebuild the prototype.** Following `ceph-patch/README.md`:
-   - Apply `ceph-patch/zc/` to a clean v19.2.3 checkout, and check that the result matches `33b89ae`.
-   - Configure with `-DWITH_TESTS=ON`. Also consider `-DWITH_RADOSGW=ON`: the full evaluation's Object Lock baseline will need RGW, so building it now saves a reconfigure later. Tell Vlad the build-time cost and do it unless it is large.
-   - Build `ceph-osd` three ways and save the binaries where `scripts/use-build.sh` expects them: vanilla, `zc` (rename), and `zccopy` (copy).
-   - Run `ceph_test_objectstore --gtest_filter='ObjectStore/RVMoveTest.*'` and confirm 7/7.
-4. **Start a fresh vstart cluster with 6 OSDs**, so size-reduction and stray scenarios have room to remap. **BlueStore's DB and WAL must be on a non-rotational device.** Check that `ceph osd metadata` reports `bluefs_db_rotational: 0` for every OSD. On a rotational DB, a crash never runs the allocator rebuild and the crash tests check nothing (`notes/zc/step1.md` Q6; how the earlier cluster was set up: commit `404a823`). Record the new `fsid`.
-5. **Reproduce a baseline** on the `zc` build, to confirm the new environment behaves like the old one:
-   - `smoke.sh`;
-   - s01, s05 and s06;
-   - c01 ×5, using `--max-delay 0.04`;
-   - z01 ×3.
-
-   Every run passes, or you stop and report.
-
-Report: the environment, and anything that differs from the earlier node.
+1. Confirm the cluster, the `fsid`, `bluefs_db_rotational: 0` on every OSD, and that the `pgd` binaries match `PGD_REPORT.md`. Record any change in `notes/environment.md`.
+2. **SSD-class path.** The block devices on node5 are HDDs. Choose one of these and record which:
+   - (a) If the spare SSD space allows, add one or two OSDs with SSD block devices, in a separate CRUSH root, for a size-2 test pool. That gives real SSD latency.
+   - (b) Otherwise, emulate the SSD path on HDD OSDs by setting `bluestore_prefer_deferred_size_hdd=0`. This exercises the same code path, so the **path shares** are valid, but latency numbers are not. Label every such number "path share only".
+3. **Guest filesystem.** Check whether `krbd` or `rbd-nbd` works on this host, so a real ext4 filesystem can sit on an RBD image. If neither works, emulate guest I/O with fio's `rbd` engine and 4 KiB-aligned writes, and say so.
 
 ---
 
-## Phase 1 — three checks from the zero-copy study (1–2 days)
+## Phase 1 — design note (2 days, reading plus small experiments) — **STOP after this phase**
 
-Each check gets a short section in `notes/pgd/checks.md`.
+Write `notes/ow/design.md`, answering each question with citations.
 
-**C1 — where a vault entry's deletion time comes from.**
-- Find the source of the `<sec>.<nsec>` in vault names and of `rv.vaulted_at`, on every path: repop, primary, recovery, and copy fallback. Is it the OSD's local clock at apply time, or the client op's `mtime` / the PG log entry's time? Cite the code.
-- **Why it matters:** an attacker controls the client timestamp. Backdated deletes would make vault entries look old, and they would expire at the reclaimer's first pass.
-- **If any path uses a client-supplied time**, switch it to the OSD's local clock (`ceph_clock_now()` or equivalent). Keep the client's time as a separate attribute, for information only.
-- **New scenario k01.** Delete objects through librados with the op `mtime` set 30 days in the past (Python `WriteOp` with `remove()`, passing `mtime` to `operate_write_op`). Check that every vault entry's deletion time is within a few seconds of the OSD's clock.
+1. **Release taxonomy.** List every path by which extents reach `txc->released`, and classify each one:
+   - **destroys user data:** overwrite through the big path, truncate, zero, punch-hole, object remove, clone removal at snap trim (shared-blob `put_ref` reaching zero);
+   - **internal relocation, content preserved:** compressed-blob garbage collection, any rewrite or defragmentation, the deferred-replay path, fsck or repair;
+   - **ReplicaVault's own releases** (future reclaimer).
 
-**C2 — how often snapshots force the copy path.**
-- In code: once a snapshot clone is trimmed, does BlueStore ever clear the shared state of blobs it shared with the head? In other words, can an object stay "shared" after every snapshot is gone? Cite the code.
-- Also find out whether a shared blob's reference information lets BlueStore tell that one onode is now the *only* remaining owner of its shared extents. The planned snap-trim and sole-owner design (proposal §4.8) depends on this. Report only; do not implement it.
-- **New scenario k02, an RBD workload.** If the `rbd` CLI or librbd bindings are missing, build them.
-  1. Create an image and write it full.
-  2. Take snapshots every few minutes while overwriting part of the image.
-  3. Purge all snapshots and wait until snap trimming completes.
-  4. Remove the image.
+   Only the first class may be retained. For the second class, note the trap in question 3.
+2. **In-place paths.** List every path that overwrites allocated, live data in place: deferred small writes, deferred big writes, and any other. For each one, say where the old bytes can be read inside the same transaction, before the deferred op is queued, for a copy on first touch. The head and tail pre-reads at `:16216` are a starting point. Check how `bluestore_prefer_deferred_size_*` and `bluestore_min_alloc_size` change which path a write takes. Note that these options can be set with `ceph config set` by the attacker; existing OSDs keep the `min_alloc_size` they were created with.
+3. **Epoch tracking (question 1).** The candidate design, to evaluate rather than assume:
+   - Each OSD keeps an **in-memory set W_E of physical blocks written during the current epoch E**, at `min_alloc_size` granularity (a bitmap or an exact sparse structure).
+   - When a block is **freed**: if it is in W_E, free it normally, since it's an intermediate version. Otherwise **retain it zero-copy**.
+   - When a block is **overwritten in place**: if it is in W_E, write normally. Otherwise **copy the old bytes into the vault first**, then add the block to W_E.
+   - When a block is **newly allocated for new user data**, add it to W_E.
+   - At each epoch boundary, W_E is cleared.
+   - **After a crash or restart, W_E starts empty.** That can only over-retain, never under-retain, so W_E needs no persistence.
 
-  Report the share of vault entries with `mode=copy` against `mode=rename`, from the disk scan. Also report a control run with no snapshots at all.
+   Points to settle:
+   - **The relocation trap.** Blocks allocated by an internal relocation, such as compressed-blob GC, carry old content and must **not** enter W_E. Otherwise a later overwrite in the same epoch would skip retention of pre-epoch data. Find every such path.
+   - **Granularity.** W_E must be exact, or err toward "not written". A coarser granularity is unsafe: it would skip retention of untouched neighbours.
+   - **Memory** of W_E per OSD, measured or estimated for a 4 KiB unit on 1 TB and 10 TB devices. Compare a plain bitmap with a sparse structure.
+   - **Shared and compressed blobs.** What happens when the freed extent belongs to a shared blob (snapshot clones) or a compressed blob? Copy fallback is acceptable in the spike; report how often it happens.
+   - **Alternatives.** If the candidate fails, propose an alternative and say whether it needs a format change.
+4. **Where retained extents live, and restore (question 3).**
+   - A retained extent must be addressable as "object X, logical offset O, length L, epoch E". The candidate is one vault onode per (object, epoch) in the meta collection's vault namespace. Its extent map references the retained physical extents through a new, non-shared blob, carrying the checksum slice of the old blob.
+   - Check that this uses only existing encodings, and that fsck and the allocator rebuild count these extents as allocated (the z01/g07 question again).
+   - Define restore: the object at the start of epoch E is its current content (or its deleted-object vault entry), overlaid with the retained extents of E. Truncations need the old size recorded.
+5. **Which OSDs retain.** Keep the F1 rule: the primary and the acting-rank-1 replica. Find how the OSD layer can tell BlueStore, locally and without an encoded field, that this transaction's frees and in-place overwrites are to be retained. Reuse the mechanism F1 uses for deletes if possible. **If the plumbing costs more than a day, retain on every holder for the spike and say so.**
+6. **Epoch clock.** The reclaimer phase will provide the monotonic per-OSD vault clock. For the spike, use `floor(ceph_clock_now() / rv_epoch_seconds)`, with a short epoch (for example 10 minutes), and note that it is a placeholder.
+7. **Interaction with existing hooks:**
+   - object deletes still go through the onode move;
+   - pool deletion still retires collections;
+   - a delete after overwrites in the same epoch must leave both the deleted object and its retained extents restorable.
 
-**C3 — vault omap keys under pool id 0** (ZC_REPORT finding 2).
-- First check: can a pool with id 0 exist in v19.2.3 at all? Check how `OSDMap` assigns pool ids, and whether any pool or upgrade path can hold id 0.
-- **If id 0 cannot exist:** document that, with the citation, and change nothing.
-- **If it can:** propose a fix that fsck accepts with no format change, for example rekeying vault omap under the meta pool's id. Do not implement it; include it in the Phase 2 STOP report.
+End the note with the design you intend to build, its expected cost, and your own go/no-go estimate for each of the four questions.
 
-At the end of Phase 1, append a summary to `notes/log.md` and **continue to Phase 2 without waiting**. Phase 2 is reading only.
-
----
-
-## Phase 2 — design for PG-level destruction (1–2 days, reading only) — **STOP after this phase**
-
-`notes/destructive-paths.md` already traces three paths: pool deletion, size reduction and stray removal all reach `PG::do_delete_work` (`osd/PG.cc`), which removes objects in batches and then the collection. There are also boot-time paths: `OSD::load_pgs` for PGs of deleted pools, and `recursive_remove_collection` for collections flagged for removal.
-
-Write `notes/pgd/design.md`, answering each question below with citations.
-
-1. **Hook points.** Confirm that every way an OSD destroys a PG's objects goes through one of these paths, and list every path. In particular, what happens when an OSD was down while its pool was deleted, and starts afterwards? Does its removal go through `do_delete_work`, or through a different loop?
-2. **Which removals destroy data that exists nowhere else?**
-   - **Pool deletion:** all copies are destroyed.
-   - **Size reduction:** the data stays live on the remaining replicas, so only redundancy is lost.
-   - **Stray removal after a remap:** the data has already been recovered elsewhere.
-
-   For each path, analyse what an attacker with Ceph credentials can achieve by combining it with other commands, for example reducing a pool to size 1 and then marking its OSDs out or destroyed. Then recommend which paths need retention in version 1, and why. Retaining what is already live elsewhere costs capacity and buys nothing, so be explicit about any case where it does buy something.
-3. **Which OSDs retain on pool deletion.**
-   - The object-delete rule is the primary plus one retainer. When a pool is deleted, every OSD holding a PG deletes it independently, and the pool may already be gone from the OSDMap.
-   - Can each OSD work out, from its own PG info or past intervals, whether it was the primary or the retainer of that PG's last interval?
-   - Compare that rule with simply retaining on every OSD that holds the PG. Zero-copy keeps the I/O small, but capacity is 3× at size 3.
-   - Recommend one.
-4. **Shared blobs inside a deleted PG.** Heads and their clones share blobs within the same collection, and the per-object move refuses them. Compare three options:
-   - **(a)** the per-object copy fallback;
-   - **(b)** moving a whole clone family, meaning every onode that references the shared blob, together. `Collection::split_cache` already re-homes onodes, and possibly shared blobs, between collections during a PG split. Check whether that logic covers moving a family into meta;
-   - **(c)** retiring the whole collection instead of moving its objects (proposal §4.5 fallback).
-
-   Recommend one. Include the risk to the allocator rebuild and fsck for each.
-5. **Cost.** Vanilla `do_delete_work` already removes objects one by one, and a move is a key rewrite. Estimate the extra metadata work per object and per omap key. Estimate how deleting a pool with 1M objects compares with vanilla, and what it adds to RocksDB size.
-6. **Naming and restore.**
-   - Are pool ids ever reused after a pool is deleted? Verify in `OSDMap`.
-   - Should vault entries also record the pool *name* at deletion time?
-   - How will a restore address objects whose pool no longer exists? (Restore into a new pool, as new objects.)
-7. **Operational consequence.** After a protected pool deletion, the space is not freed until the window expires. Check how vault bytes show up in OSD fullness and in `ceph df`. Write two or three sentences the paper can use.
-8. **Interaction with the existing object-delete hooks:** PG removal of a PG that still has in-flight deletes, recovery deletes, and the c03 situation.
-
-End with a recommended design for version 1: which paths, which OSDs, shared-blob handling, and expected cost. Include the C3 fix proposal, if Phase 1 produced one.
-
-**STOP.** Wait for Vlad's decision before writing any code.
+**STOP.** Wait for Vlad's approval of the design before writing code.
 
 ---
 
-## Phase 3 — pre-register and implement (about 1.5–2 weeks) — after Vlad approves the design
+## Phase 2 — pre-register and build (3 days) — after Vlad approves
 
-1. **Pre-register.** Write `PGD_CRITERIA.md` from the template below, fill in the bracketed parts from the approved design, show it to Vlad, and commit it **before any Phase 3 code**. Never edit it afterwards.
+1. **Pre-register.** Write `OW_CRITERIA.md` from the template below, fill in the bracketed parts from the approved design, show it to Vlad, and commit it **before any Phase 2 code**. Never edit it afterwards.
 
 ```
-PG-level destruction gate
+Overwrite-retention spike gate
 
-Pass if all of the following hold on the pgd build:
-- Pool deletion (g01-g04): every object present in the pool when it was
-  deleted has an intact vault entry, matching the client-side checksum
-  (data, xattrs, omap), on [the OSDs the approved design specifies], in every run,
-  including an OSD down during the deletion and OSD kills that land
-  mid-deletion.
-- Restore: every retained object of a deleted pool can be restored into a new
-  pool with matching data, xattrs and omap (g01, a sample of at least 200 objects).
-- [Size reduction / stray removal: as the approved design specifies.]
-- Allocator: after pool deletion, a crash and a disk fill, no vault extent is on
-  the persisted free list, and deep fsck is clean (g07, at least 10 runs).
-- Full regression (smoke, s01-s12, a01-a05, c01s, c03s, c04 A/B s, z01 x10,
-  z02-z06, k01, k02) passes on the pgd build.
-- No on-disk format change.
+GO if all of the following hold on the ow build:
+- Q1 (epoch tracking): no on-disk format change; the under-retention argument
+  in notes/ow/design.md holds, and every unit test in RVOverwriteTest.* passes,
+  including the relocation case, epoch roll and remount.
+- Q2 (capacity): in every o-scenario, retained bytes per epoch are at most the
+  unique bytes first-overwritten in that epoch, plus [slack] for alignment;
+  absolute numbers are reported for each workload.
+- Q3 (restore): every object touched in o01-o04 is restored to its exact
+  epoch-start content (data, size), matching client checksums recorded at the
+  epoch start, on [the OSDs the approved design specifies], in every run,
+  including runs with an OSD killed mid-workload.
+- Q4 (path share): with the attacker's config (prefer_deferred_size set to
+  1 MiB), retention is still complete; zero-copy and copy shares are reported
+  for the SSD-class and HDD-class settings.
+- Allocator: after a crash and a disk fill, no retained extent is on the
+  persisted free list, and deep fsck is clean (o06, at least 5 runs).
+- Regression: smoke, s01, s05, s06, z01 x3, g01, g07 x3 pass on the ow build.
 
-Fail if any object present at deletion lacks an intact entry, if any fsck error
-cannot be explained and fixed, or if the change requires an on-disk format change.
+NO-GO if any destroyed byte of an epoch-start state cannot be restored, if any
+fsck error cannot be explained and fixed, or if the design needs an on-disk
+format change.
 
-Report only (no threshold): pool-deletion wall time and RocksDB growth against
-vanilla at scale (g05).
+Report only (no threshold): write latency p50/p99 against the pgd build, W_E
+memory per OSD, the share of copy fallbacks (shared or compressed blobs), and
+retained bytes against image size for each workload.
 ```
 
-2. **Implement the approved design** on `replicavault-pgd`. Keep the log-line format and add the new path name (for example `path=pgremove`). Keep the copy fallback.
-3. **Scenarios**, each in `scripts/scenarios/`, vanilla first:
-   - **g01 — pool deletion.** A pool of a few thousand objects, mixed sizes from 4 KiB to 16 MiB, some with xattrs and omap. Delete the pool, then check every object's vault entries on disk. Restore a sample into a new pool.
-   - **g02 — an OSD down during the deletion** that starts afterwards (the boot path).
-   - **g03 — OSD kills mid-deletion.** Scale the delay to the measured deletion time and record whether each kill landed mid-deletion. At least 10 runs.
-   - **g04 — pool deletion with snapshots**, so clone families and shared blobs are present.
-   - **g05 — scale.** At least 100,000 small objects plus some large ones. Measure deletion wall time and RocksDB size, vanilla against pgd. If the numbers are going into the paper, use a release-build pair, as in ZC Phase 6. Label single-host numbers as indicative.
-   - **g06 — size reduction and stray removal**, as the approved design specifies.
-   - **g07 — allocator rebuild after pool deletion**, built like z01: delete a pool, SIGKILL an OSD, restart (rebuild confirmed in its log), fill, check the free list, deep fsck, verify every entry.
-4. **Full regression** on the pgd build, as listed in the gate.
+2. **Build** the approved design on `replicavault-ow`, behind an option that is off by default (for example `rv_overwrite_retention`). Keep the log-line format, with the new path names (for example `path=release` and `path=inplace`).
+3. **Unit tests**, `ceph_test_objectstore --gtest_filter='ObjectStore/RVOverwriteTest.*'`, each followed by a deep fsck:
+   - big overwrite (zero-copy);
+   - small deferred overwrite (copy);
+   - big deferred overwrite under `prefer_deferred_size`;
+   - truncate, zero, punch-hole;
+   - second overwrite of the same block in the same epoch (not retained again);
+   - overwrite after an epoch roll (retained again);
+   - remount mid-epoch (over-retention only);
+   - relocation by compressed-blob GC (no under-retention);
+   - clone removal at snap trim;
+   - delete after overwrite;
+   - a shared or compressed blob (copy fallback).
 
-If any scenario loses data, stop and report with logs before changing anything.
-
----
-
-## Phase 4 — report
-
-Write `results/pgd/PGD_REPORT.md`:
-
-- each gate condition, with its evidence: result files and run counts;
-- the design as built, and how it differs from `notes/pgd/design.md`;
-- C1–C3 findings, and the k02 copy-fallback share;
-- g05 cost numbers, with their limits stated plainly;
-- what changes in the proposal (§§3.3, 4.5, 4.6, 4.8, H1–H3), drafted as text but not applied to `docs/`;
-- a recommendation, stated plainly. Vlad makes the call.
-
-Export the Ceph changes as a patch series to `ceph-patch/pgd/`, and verify that it rebuilds from a clean v19.2.3 checkout.
+   The existing 10 RVMoveTest cases must still pass.
 
 ---
 
-## Out of scope for this phase
+## Phase 3 — scenarios (2 days)
 
-- Snap-trim retention and sole-owner moves (C2 only investigates them).
-- The vault namespace guard and the command-surface audit.
-- The reclaimer, the policy file, asymmetric windows, and the fail-closed capacity policy.
-- An online restore tool. Manual restore with `scripts/vault-inspect.sh` is enough here.
-- Multi-host deployment and the full evaluation.
+Each scenario goes in `scripts/scenarios/` and runs on the `pgd` build first. Record client checksums at the epoch start: per object, plus per 4 KiB block for RBD images. Use one epoch per run unless stated otherwise.
+
+- **o01 — encryptor on a guest filesystem**, on an RBD image with ext4, or emulated (Phase 0.3). Fill a few thousand files of mixed sizes. Then run three variants:
+  - full in-place encryption (read, encrypt, write back);
+  - intermittent encryption: every other 1 MiB chunk, and a 10 % variant, as reported for PLAY and Akira;
+  - write a new file and delete the original, with `discard` on and off.
+
+  Restore every file's blocks to the epoch-start state.
+- **o02 — database-like.** fio `rbd` engine, 4 KiB random writes with a zipf distribution over a 10 GiB image, for two epochs. Report retained bytes per epoch against unique bytes overwritten, and against image size.
+- **o03 — sequential rewrite.** fio 1 MiB sequential overwrite of a whole image, twice per epoch. The second pass must retain nothing new.
+- **o04 — RADOS-level attacker.** Through librados: `writefull`, `write` at offsets, `truncate`, `zero`, on a pool of mixed-size objects. Also `omap_clear` and `rmxattr`: these are expected **not** to be retained. Record them as the known gap; they do not fail the gate.
+- **o05 — attacker config.** Rerun o02 and o04 after `ceph config set osd bluestore_prefer_deferred_size_hdd 1048576` (and the `_ssd` option). Retention must stay complete through the copy path. Report the copy share and the latency.
+- **o06 — allocator**, built like z01 and g07: overwrite workload, SIGKILL an OSD mid-workload, restart (rebuild confirmed in its log), fill, check the free list, deep fsck, restore and verify. At least 5 runs; record where each kill landed.
+- **o07 — snapshot purge.** An RBD image with three snapshots and partial overwrites. Purge the snapshots and wait until trimming completes. Every trimmed clone's unique blocks must be restorable through retained extents.
+
+Then run the short regression listed in the gate.
+
+---
+
+## Phase 4 — report (half a day)
+
+Write `results/ow/OW_REPORT.md`:
+
+- the four questions, each with **GO** or **NO-GO** and its evidence (result files, run counts);
+- the design as built, and how it differs from `notes/ow/design.md`;
+- capacity per workload, path shares, copy-fallback share, W_E memory, and latency, with each number's limits stated plainly (Debug build, one host, emulated SSD path if 0.2(b));
+- what is still uncovered (omap and xattr overwrites, anything else found);
+- **a recommendation, stated plainly:** go (overwrite retention becomes v1 and replaces snap-trim retention) or no-go (fall back to snap-trim retention), with the reasons. Vlad makes the call.
+
+Export the Ceph changes as a patch series to `ceph-patch/ow/`, and verify that it rebuilds from a clean v19.2.3 checkout.
+
+---
+
+## Out of scope for this spike
+
+- The reclaimer: expiry, release of retained extents, the policy file, the vault clock, freeze, fail-closed. Retained extents simply accumulate; size the workloads so the disks don't fill, except in o06.
+- Omap and xattr overwrite retention.
+- Erasure-coded pools, and RGW-specific workloads beyond o04.
+- Release-build performance numbers and multi-host runs.
+- Any online restore tool. A spike script that reads with the OSD stopped is enough.
