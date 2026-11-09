@@ -469,3 +469,44 @@ Still open, not decided:
 - the 12 fill pools (g07, z01) left on the cluster;
 - the stray "covered" check (needs a `MOSDPGRemove` field);
 - the window for stray entries.
+
+## 2026-11-08 — Overwrite-retention spike: Phase 0 and Phase 1 (STOP)
+
+CLAUDE.md is now the overwrite-retention brief. The threat report (`notes/ow/threat-research-2026-11-08.md`) is read; its Q2 table and Q4 match what the code says. Its unverified BlueStore claims are now checked with citations in `notes/ow/design.md` (§1–§2).
+
+**Phase 0** (`notes/environment.md`, "Overwrite-retention spike, Phase 0"):
+- The cluster, fsid `649c7dbd…`, `bluefs_db_rotational 0` on all 6 OSDs, and the pgd binary (`22d2268d…`, `01d1398`) all match PGD_REPORT. No change made.
+- **SSD path: option (b)**, emulation with `prefer_deferred_size_hdd=0`; numbers taken that way are labelled "path share only". Option (a) needs a new partition in sda's 114 GiB free space; Vlad's call.
+- **krbd works** (ext4, discard, fstrim on `/dev/rbd0`), so o01 can use a real guest filesystem. **fio is not installed.**
+- **Space is tight:** osd.3/osd.4 at 78 %, `/data` at 85 %. The 12 fill pools from the PGD regression are still there.
+
+**Phase 1** (`notes/ow/design.md`). Findings:
+1. **One release point**, as the brief says (`_wctx_finish`, `BlueStore.cc:17132`), with exactly four callers: write, zero, truncate, GC. GC is the only relocation path; every data allocation goes through `_do_alloc_write`.
+2. **In-place paths, corrected:**
+   - the small-write deferred overwrite runs in place on every device class: it has no `prefer_deferred_size` test (`:16216`), but it handles only writes shorter than `min_alloc_size` (`:16062`), so 4 KiB-aligned I/O never reaches it;
+   - the big deferred path never covers a whole pextent (`:16487–16497`);
+   - besides `prefer_deferred_size`, the attacker can also raise `bluestore_max_blob_size` at runtime;
+   - shared and compressed blobs are never overwritten in place.
+3. **The candidate W_E design, as written, cannot restore holes, size or creation exactly.** This holds even without a crash: a never-written range filled during the epoch, an append before a truncate, an object created during the epoch. After a restart it can restore *intermediate* bytes. Its granularity must be `block_size`, not `min_alloc_size`, or OSDs with 64 KiB AUs under-retain. It also misses partially referenced AUs and compressed blobs, which release late or never.
+4. **Recommended instead: a logical record per (object, nid, epoch)**, a vault onode in meta with size0/existed0 xattrs and a hole omap. It decides retention by itself, needs no in-memory state, and makes the relocation trap impossible. A restart causes no extra retention. No format change.
+5. **Recommended for in-place paths: redirect-on-first-touch.** Refuse the in-place path for a range not yet retained this epoch, so the old blocks are released and retained zero-copy. That removes the attacker's config lever over retention. The cost is fragmentation. Copy remains for compressed blobs, shared blobs and partial AUs.
+6. **Which OSDs:** F1 roles through a local `ObjectStore::set_rv_retain(ch, bool)`, set at F1's three decision sites, default `true`. Estimated ½ day.
+7. **Measured** (design.md §2.4; pgd build, 2 GiB RBD image, `rbd bench`, path shares only):
+   - HDD defaults: 100 % of 4 KiB random overwrites go in place;
+   - `prefer_deferred_size_hdd=0`: 0 %;
+   - attacker's 1 MiB: 94.6 %;
+   - 64 KiB and 1 MiB overwrites always allocate new blocks.
+
+   Config restored and image removed afterwards.
+8. **Estimates:** Q1 GO, Q2 GO, Q3 GO only with the record, Q4 GO with redirect (≈ 0 % zero-copy on HDD with copy-on-first-touch). About 3½ days of code against the 3 allotted.
+
+Rejected alternative (the threat report's): a cross-collection clone into the vault. The vault oid is in `POOL_META`, and fsck asserts that every user of a shared blob is in the same pool (`BlueStore.cc:9879–9880`).
+
+**Decisions for Vlad** (design.md §8):
+1. the logical-record design instead of W_E;
+2. redirect as the default for in-place paths, with copy as a measured option;
+3. copy for shared blobs in the spike;
+4. the Q2 `[slack]`;
+5. SSD option (a) or (b), installing fio, and whether to free the fill pools (needs the vanilla build, which deletes retired collections; PGD_REPORT §3.2).
+
+**STOP.** Waiting for Vlad's approval before `OW_CRITERIA.md` and any code. Nothing committed to Ceph; no branch created yet.

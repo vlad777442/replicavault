@@ -207,3 +207,23 @@ Disks (`lsblk -o NAME,SIZE,ROTA,MODEL,MOUNTPOINT`):
 3. Delete timing is like the earlier node's: c01's 16 deletes complete in ~15 ms (earlier node 17–26 ms,
    `results/zc/c01s-crash-under-deletes-20261005T212403.json`). With `--max-delay 0.04` none of the
    5 baseline kills landed mid-batch (earlier node: 2 of 10 did). See `notes/log.md` 2026-10-22.
+
+## Overwrite-retention spike, Phase 0 (checked 2026-11-08)
+
+No change to the cluster or the builds. Same node5 cluster, **fsid `649c7dbd-9a72-4230-b833-a0afdc807b65`**.
+- **Cluster.** 1 MON, 1 MGR, 6 OSDs up and in; 465/465 PGs active+clean. HEALTH_WARN only for the 12 size-1 fill pools (g07, z01) left by the PGD regression.
+- **OSD metadata (all 6):** `bluefs_db_rotational 0`, `bluefs_wal_rotational 0`, `bluestore_bdev_rotational 1`, `bluestore_allocation_from_file 1`.
+- **Binary.** Running `bin/ceph-osd` = `bin/ceph-osd.pgd`, sha256 `22d2268d11de8897`, commit `01d1398f30b9…` (`ceph-osd.pgd.commit`). This matches PGD_REPORT; all 6 OSD processes run `/data/zc/bin/ceph-osd`.
+- **Source.** `/data/ceph` is on `replicavault-pgd` at `01d1398`, with tag `v19.2.3` present. Only `src/qatzip` is untracked.
+- **Space** (matters: retained extents accumulate in this spike):
+  - `ceph osd df`: 395 GiB used of 636 GiB (62 %); osd.3 and osd.4 at 78 %, osd.5 at 70 %, osd.0–2 at 45–54 %;
+  - `/data` (sdb): 140 GiB free of 932 GiB (85 % used);
+  - `/` (sda3): 46 GiB free; `/ssd-zc` uses 5.6 GiB (42 GiB apparent, sparse).
+- **SSD-class path: option (b) chosen** (`bluestore_prefer_deferred_size_hdd=0` on the HDD OSDs). Every latency number taken this way is labelled "path share only".
+  - Option (a) is possible: sda has **114 GiB unpartitioned** (64.3–178 GiB).
+  - But it needs a new partition on the root SSD and one or two new OSDs in a separate CRUSH root. That is a host change I have not been authorised to make; Vlad's call.
+- **Guest filesystem: krbd works.** `rbd device map rvrbd/<img> -o ms_mode=prefer-crc` with `-c /data/zc/ceph.conf` gives `/dev/rbd0`; dmesg shows `client… fsid 649c7dbd…`.
+  - Tested: default image features (layering, exclusive-lock, object-map, fast-diff, deep-flatten), `mkfs.ext4`, `mount -o discard`, a 64 MiB write and `fstrim` (973 MiB trimmed); then unmapped and the image removed.
+  - krbd reports `discard_max_bytes` 4 MiB and `minimum_io_size` 65536: its default `alloc_size` is 64 KiB, so it rounds discards to 64 KiB (inferred).
+  - `rbd-nbd` is not built and is not needed.
+  - **fio is not installed** (apt candidate 3.36-1ubuntu0.1). The `rbd` engine needs it; installing it is Vlad's call. `rbd bench` (in `bin/`) works as a stand-in for simple patterns.
