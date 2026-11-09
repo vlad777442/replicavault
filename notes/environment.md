@@ -227,3 +227,17 @@ No change to the cluster or the builds. Same node5 cluster, **fsid `649c7dbd-9a7
   - krbd reports `discard_max_bytes` 4 MiB and `minimum_io_size` 65536: its default `alloc_size` is 64 KiB, so it rounds discards to 64 KiB (inferred).
   - `rbd-nbd` is not built and is not needed.
   - **fio is not installed** (apt candidate 3.36-1ubuntu0.1). The `rbd` engine needs it; installing it is Vlad's call. `rbd bench` (in `bin/`) works as a stand-in for simple patterns.
+
+### vstart cluster, recreated 2026-11-09 (OW spike) — the current one
+
+- **fsid `0fabc9ec-5fd4-4483-a1f3-6adeeba9278e`** (`RV_EXPECTED_FSID` default in `scripts/lib.sh`, updated).
+- Why: to free the space held by the PGD regression's 12 size-1 fill pools, which only the vanilla build could delete (it also deletes retired collections). Vlad's decision, 2026-11-09.
+- Made with `scripts/make-zc-cluster.sh`, the same layout as the 2026-10-29 cluster (`404a823`): 1 MON, 1 MGR, 6 OSDs, file-backed 100 GiB block on `/data` (HDD), DB (6 GiB) and WAL (1000 MiB) in `/ssd-zc/osdN` on the SSD, port 44000, pool `rvtest` (32 PGs, size 3, min_size 2). Logs: `/data/vstart-zc.log`, `/data/make-zc-ow{,2}.log`, `/data/mkfs-fix-ow.log`.
+- vstart's mkfs race hit osd.3, osd.4 and osd.5 ("handle_auth_bad_method … failed to fetch mon config"). Fixed as before: reran the logged mkfs with the same key and uuid, started them, then `make-zc-cluster.sh --after-vstart` (rc 0).
+- **OSD metadata (all 6):** `bluefs_db_rotational 0`, `bluefs_wal_rotational 0`, `bluestore_bdev_rotational 1`, `bluestore_allocation_from_file 1`, `bluefs_db_size 6442450944`.
+- **Build:** `use-build.sh pgd`; all 6 OSD processes run sha256 `22d2268d11de8897` = `ceph-osd.pgd`, commit `01d1398` (`bin/ceph-osd.build`). The 01d1398 binary existed only in the old cluster's `bin/` (the build tree's `ceph-osd.pgd` is the older 83219fc), so `ceph-osd.pgd{,.commit}` and `ceph-osd.pgd-83219fc{,.commit}` were copied over from it; the other `ceph-osd.*` hashes are unchanged.
+- Balancer off (`ceph balancer off`), as for every earlier phase. **HEALTH_OK.**
+- Space: `ceph osd df` 36 GiB raw used of 636 GiB (5.7 %, mostly the 6 GiB DBs); `/data` 498 GiB free (47 % used); `/` 51 GiB free.
+- **The old cluster (fsid `649c7dbd…`):** daemons stopped with SIGTERM; moved to `/data/zc.pgd-649c7dbd`. Its `dev/` (OSD data) and `/ssd-zc` (its DB/WAL) were deleted; its `bin/`, `out/` (OSD logs, 20 GiB), `ceph.conf` and `keyring` are kept (23 GiB). `/data/zc.old-0834e292` (366 GiB, the 2026-10-22 cluster with osd.1's damaged store) is untouched.
+- No `rvrbd` pool yet; scenarios create their own pools.
+- **fio 3.36 installed** (apt, Vlad's OK 2026-11-09), with the `rbd` engine. It links the distro librbd1 19.2.3-0ubuntu0.24.04.3, not the build tree's; pass `clustername`/`CEPH_CONF=/data/zc/ceph.conf`.

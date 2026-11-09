@@ -10,7 +10,7 @@
 # The pilot/phase 2 cluster (/data/ceph/build, fsid 224f2f2c-…) is kept for reference
 # only: nothing is to be run on it. To address the release cluster, set both variables.
 CEPH_BUILD=${CEPH_BUILD:-/data/zc}
-RV_EXPECTED_FSID=${RV_EXPECTED_FSID:-649c7dbd-9a72-4230-b833-a0afdc807b65}
+RV_EXPECTED_FSID=${RV_EXPECTED_FSID:-0fabc9ec-5fd4-4483-a1f3-6adeeba9278e}
 RV_ROOT=${RV_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 export CEPH_CONF=$CEPH_BUILD/ceph.conf
 export LD_LIBRARY_PATH=$CEPH_BUILD/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}

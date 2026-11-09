@@ -510,3 +510,11 @@ Rejected alternative (the threat report's): a cross-collection clone into the va
 5. SSD option (a) or (b), installing fio, and whether to free the fill pools (needs the vanilla build, which deletes retired collections; PGD_REPORT §3.2).
 
 **STOP.** Waiting for Vlad's approval before `OW_CRITERIA.md` and any code. Nothing committed to Ceph; no branch created yet.
+
+## 2026-11-09 — Phase 1 approved; OW_CRITERIA committed; cluster recreated
+
+- Vlad approved the design with decisions 1–6 and additions (logical record replaces W_E; redirect default, copy mode last; copy for shared blobs; Q2 slack one min_alloc_size per range end; SSD option (b); fio). The full text is in `OW_CRITERIA.md`'s header and gate.
+- `OW_CRITERIA.md` committed (`b4edcb7`) after Vlad's OK, before any Phase 2 code. Frozen from now on.
+- fio 3.36 installed on node5.
+- vstart cluster recreated: **new fsid `0fabc9ec-5fd4-4483-a1f3-6adeeba9278e`**, 6 OSDs, DB/WAL on SSD, `bluefs_db_rotational 0` on all 6, pgd build (01d1398) running, HEALTH_OK, `/data` 498 GiB free. Old cluster's OSD data deleted; its logs and binaries kept in `/data/zc.pgd-649c7dbd`. Details in `notes/environment.md`.
+- Next: branch `replicavault-ow` from `01d1398`, then the build (design §8).
