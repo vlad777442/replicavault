@@ -518,3 +518,16 @@ Rejected alternative (the threat report's): a cross-collection clone into the va
 - fio 3.36 installed on node5.
 - vstart cluster recreated: **new fsid `0fabc9ec-5fd4-4483-a1f3-6adeeba9278e`**, 6 OSDs, DB/WAL on SSD, `bluefs_db_rotational 0` on all 6, pgd build (01d1398) running, HEALTH_OK, `/data` 498 GiB free. Old cluster's OSD data deleted; its logs and binaries kept in `/data/zc.pgd-649c7dbd`. Details in `notes/environment.md`.
 - Next: branch `replicavault-ow` from `01d1398`, then the build (design §8).
+
+## 2026-11-10 — Phase 2: branch, build, unit tests
+
+- Ceph branch `replicavault-ow` from `01d1398`; commit **`3d2f1cc`** (+1435/−4: code +746, tests +693). Behind `rv_overwrite_retention` (startup-only, default off). Details, citations and the restore definition: `notes/ow/phase2.md`.
+- Built the approved design: logical record (vault onode per object/nid/epoch), pre-pass in `_do_write`/`_do_zero`/`_do_truncate`, zero-copy diversion in `_wctx_finish`, copy for shared/compressed/partial AUs, redirect-on-first-touch at both in-place sites, `rv_ow_inplace=copy` too (nothing cut), `ObjectStore::set_rv_retain` at the primary and repop sites (F1 roles). No on-disk format change.
+- **RVOverwriteTest 16/16 and RVMoveTest 10/10 pass**, every RVOverwriteTest case with a deep fsck, restore from the records after a mount and again after a remount, and `rv_planerr` 0 (`results/ow/unit/`).
+- Findings:
+  - (1) `ceph config set` of a startup option is refused on a running OSD, which is what o05 expects;
+  - (2) reading the vault while the OSD runs can be stale for a zero-copy AU whose last write is still deferred; offline restore is unaffected;
+  - (3) the meta lock serializes copies across PGs (report-only latency).
+- `ceph-osd.ow` installed in `/data/zc/bin` (`87dc281e5d8a35ab`); `use-build.sh ow` added. The cluster still runs pgd.
+- Root-owned entries under `/data/ceph/.git` (from an earlier root commit) were chowned back to vlad777 so the commit could be written.
+- Next: Phase 3 (restore script, then scenarios on pgd first).
