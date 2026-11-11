@@ -531,3 +531,31 @@ Rejected alternative (the threat report's): a cross-collection clone into the va
 - `ceph-osd.ow` installed in `/data/zc/bin` (`87dc281e5d8a35ab`); `use-build.sh ow` added. The cluster still runs pgd.
 - Root-owned entries under `/data/ceph/.git` (from an earlier root commit) were chowned back to vlad777 so the commit could be written.
 - Next: Phase 3 (restore script, then scenarios on pgd first).
+
+## 2026-11-10 — Phase 3: tools, pgd baselines, a record-encoding bug, fixed build
+
+- **Tools** (all new, `scripts/`):
+  - `owsparse.cc` is the client side: a sparse read gives the hole map;
+  - `owmanifest.py` records the epoch-start checksums, per object and per 4 KiB block;
+  - `owrestore.py` does the offline restore through FuseStore, with the OSD stopped;
+  - `owrun.py` computes the op log → unique bytes first-changed, the Q2 bound and the Q3 verdicts;
+  - `scenarios/ocommon.sh` and `o01`–`o07`; the runner is `scenarios/ow-phase3.sh`; `ow-switch.sh` makes the `ceph.conf` change.
+- **pgd baselines, all done** (`results/ow/`, Q3 is expected to fail there):
+  - o04, o03, o07, o02, o01, o05 (config check, o04 ×3 settings, o02 ×3 settings), o06 ×1.
+  - Every touched object is lost, except objects that were only removed (vaulted by F1) or only had omap/xattr changes.
+  - fsck and deep fsck are clean in every run; o06's kill landed mid-workload, the rebuild ran, and there is no free-list overlap.
+  - o01's first attempt did not fit in a 300 s epoch (3000 files, 1.5 GB at ~4.5 MB/s through krbd with fsync per file): stopped, and rerun with 1000 files (~0.5 GB, each variant ≤ 107 s).
+  - o05's first attempt aborted on pgd (`config get` of an unknown option under `set -e`): fixed, rerun.
+- **Switched to ow** (`ow-switch.sh on`: `rv_overwrite_retention = true`, `rv_epoch_seconds = 300` in `[osd]`; every OSD reports both).
+- **Bug found by the first ow run (o04): every record omap value was 32 bytes.**
+  - Each value held `"<len hex> d|h"`, a NUL, then uninitialized stack bytes.
+  - Cause: `v.append(val)` with `char val[32]` resolves to bufferlist's char-array overload, which appends N bytes (`src/include/buffer.h:1139–1141`, verified; call at `BlueStore.cc:18913` in `3d2f1cc`, verified).
+  - BlueStore's own reader (`strtoull`) and the unit tests stopped at the text, so restore was unaffected; `owrestore.py` crashed on the bytes.
+  - Not a format change, but stack bytes went to disk.
+  - **Fix: Ceph `157d7f7`** (`v.append(val, strlen(val))`), and the unit-test helper now requires the exact value format.
+  - **RVOverwriteTest 16/16 + RVMoveTest 10/10 pass** on `157d7f7` (`results/ow/unit/RVOverwriteTest-RVMoveTest-157d7f7-20261110.gtest.txt`).
+  - `owrestore.py` now parses up to the NUL and reports any padded value as `omap_anomalies`.
+- **Runs on the `3d2f1cc` build:**
+  - o04 run 1 is incomplete: the parser crashed on osd.0–2; result discarded, the chain stopped.
+  - o03 completed and passed: 256/256 restored from both primary and retainer, the second pass retained nothing, planerr 0, deep fsck clean (`results/ow/o03-20261110T182250.json`). It is kept as a `3d2f1cc` result and rerun on `157d7f7`.
+- `ceph-osd.ow` is now `157d7f7` (sha256 `03d5e5b078e179f3`); the old binary is kept as `ceph-osd.ow-3d2f1cc`. The ow chain restarted from o04 on the fixed build.
