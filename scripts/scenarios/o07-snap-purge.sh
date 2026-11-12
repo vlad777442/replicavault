@@ -11,14 +11,18 @@
 # restored offline from its PG's primary and from its retainer and compared with the
 # client's checksums; retained bytes per clone are bounded by the clone's data extents.
 #
-#   o07-snap-purge.sh [--image-gib 1] [--share 0.25] [--runs 1]
+#   o07-snap-purge.sh [--image-mib 1024] [--share 0.25] [--runs 1]
+#
+# The trim must finish within the epoch: on ow, clones share their blobs with the
+# head and are retained by copy (OW_CRITERIA.md decision 3), so it is slower than on
+# pgd (1 GiB: 388 s against 80 s, 2026-11-10).
 set -euo pipefail
-IMG_GIB=1
+IMG_MIB=1024
 SHARE=0.25
 args=()
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --image-gib) IMG_GIB=$2; shift 2 ;;
+    --image-mib) IMG_MIB=$2; shift 2 ;;
     --share) SHARE=$2; shift 2 ;;
     *) args+=("$1"); shift ;;
   esac
@@ -42,11 +46,11 @@ sys.exit(1 if [c for c in json.load(sys.stdin).get("clones", []) if c.get("id") 
 }
 
 for run in $(seq 1 "$RUNS"); do
-  ow_run_begin "$run" "{\"image_gib\": $IMG_GIB, \"share\": $SHARE}"
+  ow_run_begin "$run" "{\"image_mib\": $IMG_MIB, \"share\": $SHARE}"
   POOL=o07-$TS-r$run
   ow_pool "$POOL" 32 rbd
-  PREFIX=$(ow_rbd_image "$POOL" img "${IMG_GIB}G")
-  io_size=$(python3 -c "print(int($IMG_GIB * 2**30 * $SHARE) // 65536 * 65536)")
+  PREFIX=$(ow_rbd_image "$POOL" img "${IMG_MIB}M")
+  io_size=$(python3 -c "print(int($IMG_MIB * 2**20 * $SHARE) // 65536 * 65536)")
   ow_fio_job fill "$POOL" img "$RUN_DIR/fill.json" --rw=write --bs=4M --iodepth=8
   for s in 1 2 3; do
     rbd snap create "$POOL/img@s$s" || die "snap create s$s"
@@ -82,7 +86,7 @@ for e in map(json.loads, open(sys.argv[1])):
     print(json.dumps({"epoch": int(sys.argv[2]), "name": e["name"], "op": "remove", "off": 0, "len": 0}))
 EOF
   ow_evaluate "$POOL" "$E" "$RUN_DIR/m0.jsonl" "$RUN_DIR/ops.jsonl" e1
-  ow_run_end "{\"epoch_fit\": $fit, \"image_bytes\": $((IMG_GIB << 30)), \"clones\": $(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$RUN_DIR/clones.json")}"
+  ow_run_end "{\"epoch_fit\": $fit, \"image_bytes\": $((IMG_MIB << 20)), \"clones\": $(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$RUN_DIR/clones.json")}"
   ceph osd pool rm "$POOL" "$POOL" --yes-i-really-really-mean-it >/dev/null || log "pool rm $POOL failed"
 done
 POOL=o07

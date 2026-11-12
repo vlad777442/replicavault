@@ -76,7 +76,10 @@ for i, n in enumerate(l.strip() for l in open(names) if l.strip()):
 io.close(); c.shutdown()
 EOF
   wait_clean 600 || die "not clean after the objects"
-  ow_manifest "$POOL" "$RUN_DIR/m0.jsonl" --names "$RUN_DIR/objs.txt"
+  # the whole pool: ow_evaluate diffs this against a whole-pool manifest after the
+  # epoch, so earlier runs' objects must be in both (2026-11-11: with --names, runs
+  # 2-5 counted run 1's objects as created in the epoch)
+  ow_manifest "$POOL" "$RUN_DIR/m0.jsonl"
   ceph osd set noout >/dev/null
   E=$(ow_wait_boundary)
   note epoch "$E"

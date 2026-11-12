@@ -12,7 +12,7 @@ G_PGS=${G_PGS:-32}
 
 g_check_mode() {
   case $MODE in
-    pgd) echo retire ;;
+    pgd|ow) echo retire ;;   # ow: built on pgd, pool deletion unchanged
     vanilla) echo remove ;;
     *) die "pool-deletion scenarios need the pgd or vanilla build (installed: $MODE)" ;;
   esac

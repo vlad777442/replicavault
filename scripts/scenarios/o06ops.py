@@ -19,6 +19,14 @@ import rados
 KiB, MiB = 1024, 1 << 20
 
 
+def zero_op(op, off, ln):
+    """op.zero(off, ln), as intended. The v19.2.3 binding passes its arguments to
+    rados_write_op_zero(op, offset, len) the wrong way round
+    (src/pybind/rados/rados.pyx:1861-1873, src/include/rados/librados.h:3059), so
+    WriteOp.zero(a, b) zeroes a bytes at offset b."""
+    op.zero(ln, off)
+
+
 def main():
     conf, pool, names, seed, epoch, secs, oplog = sys.argv[1:8]
     names = [l.strip() for l in open(names) if l.strip()]
@@ -49,7 +57,7 @@ def main():
                 off = rng.randrange(0, size)
                 ln = min(rng.choice([4 * KiB, 64 * KiB, 256 * KiB]), size - off)
                 with rados.WriteOpCtx() as op:
-                    op.zero(off, ln)
+                    zero_op(op, off, ln)
                     io.operate_write_op(op, name)
                 rec = {"op": "zero", "off": off, "len": ln}
             else:

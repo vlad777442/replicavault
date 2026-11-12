@@ -29,6 +29,14 @@ import rados
 KiB, MiB = 1024, 1 << 20
 
 
+def zero_op(op, off, ln):
+    """op.zero(off, ln), as intended. The v19.2.3 binding passes its arguments to
+    rados_write_op_zero(op, offset, len) the wrong way round
+    (src/pybind/rados/rados.pyx:1861-1873, src/include/rados/librados.h:3059), so
+    WriteOp.zero(a, b) zeroes a bytes at offset b."""
+    op.zero(ln, off)
+
+
 def payload(rng, n, compressible):
     if compressible:
         s = os.urandom(32).hex().encode()
@@ -129,9 +137,9 @@ def attack(conf, pool, n, seed, epoch, oplog, compressible=False):
                 off = rng.randrange(0, max(1, size))
                 ln = rng.choice([1000, 4 * KiB, 64 * KiB, 512 * KiB])
                 with rados.WriteOpCtx() as op:
-                    op.zero(off, ln)
+                    zero_op(op, off, ln)
                     timed("zero", io.operate_write_op, op, name)
-                rec(name, "zero", off, min(ln, max(0, size - off)))
+                rec(name, "zero", off, ln)   # owrun.py clips it to the epoch-start data
             elif k < 0.92:
                 ln = rng.choice([4 * KiB, 100 * KiB])
                 timed("append", io.append, name, payload(rng, ln, compressible))
