@@ -567,3 +567,22 @@ Rejected alternative (the threat report's): a cross-collection clone into the va
   - **Fix: Ceph `7eb31e3`**: an extending truncate creates the record with the pre-extension size. New unit test `RVOverwriteTest.TruncateExtend`. **27/27 pass** (`results/ow/unit/RVOverwriteTest-RVMoveTest-7eb31e3-20261110.gtest.txt`).
 - **Client-side bug, not ours: the v19.2.3 Python binding swaps `WriteOp.zero`'s arguments.** It calls `rados_write_op_zero(op, length, offset)`; the C prototype is `(op, offset, len)` (`src/pybind/rados/rados.pyx:1861–1873`, `src/include/rados/librados.h:3059`, both verified). So `zero(93227, 1000)` zeroed 93227 bytes at offset 1000. The OSD retained exactly that (the restore was right), but o04's op log held the intended range, so Q2 reported 26 objects over their bound. `o04ops.py` and `o06ops.py` now call `zero_op()`, which passes the arguments the way the binding needs. The pgd baseline runs of o04/o05/o06 used the swapped call: their zero ops hit other ranges than logged (pgd retains nothing, so only their "touched" sets differ).
 - `ceph-osd.ow` = `7eb31e3` (sha256 `4f2ed872c808b93b`); `ceph-osd.ow-157d7f7` kept. The ow chain restarted again from o04. The results from `157d7f7` were discarded: o04 run 1 hit both bugs, and run 2 was stopped.
+
+## 2026-11-11/12 — Phase 3 on the ow build (7eb31e3), regression, follow-ups
+
+- **ow results** (`results/ow/`, tables in `OW_REPORT.md` draft):
+  - o04 ×3, o03, o02 (2 epochs), o01 (5 variants), o05 (config check, o04 and o02 under deferred1m, blob4m and compress) and o07 at 512 MiB: every touched object restored exactly from both primary and retainer; Q2 within bound; planerr 0; every fsck and deep fsck clean.
+  - o07 at 1 GiB did not fit a 300 s epoch: the trim took 388 s on ow against 80 s on pgd, with every clone byte on the copy path (decision 3). The restore was exact. Rerun at 512 MiB: 192 s, pass.
+- **o06 ×5:**
+  - The allocator gate holds in 5/5 runs: kill mid-workload, rebuild, deep fsck, qfsck, no free-list overlap.
+  - Each run's own 24 objects restored from both copies.
+  - **Q2 exceeded:** per object in every run (6–11 objects), per OSD in runs 2 and 5 (by 3–4 %). All of it is on replicas promoted to primary or retainer while the target was down; their first record of the epoch takes size0 and covered from the object at that moment. This is over-retention only, and for Vlad to judge against the frozen Q2.
+  - Harness artifact in runs 2–5: the epoch-start manifest was run-only (`--names`) and the manifest after the epoch was whole-pool, so earlier runs' objects were counted as created in the epoch. Fixed in `219689f`; the result file lists every failed name.
+- **o05 restart probe:** with `rv_overwrite_retention=false` stored in the MON (`--force`), a restarted OSD keeps retention on, because the local `ceph.conf` beats the MON (`src/common/config.h:31–37`, verified). Retention must be set in the local file.
+- **o05-o02 under compress was not compressed** (`o05-compress-check-20261111T192601.json`): BlueStore rejected fio's `buffer_compress_percentage=50` buffers (393,216 rejected, 6 accepted). librados data compressed (14,559 accepted). o05-o04 covers the compression clause.
+- **Regression on ow:** smoke pass; s01 10/10, s05 3/3, s06 5/5, z01 3/3, each with a clean batch deep fsck. Vlad's choice (2026-11-12): g01 and g07 without a per-scenario deep fsck, and one deep fsck of every OSD at the end (each per-scenario deep fsck had grown to about 1.5 h).
+- **Incident, 2026-11-12 ~07:03:**
+  - Killing the regression's parent runner (to hand the last steps to a new runner) made the queue above it write `regression rc=137`. The SSD-class waiter keyed on that line, so it started early.
+  - The SSD-class run set `bluestore_prefer_deferred_size_hdd=0` in the MON, then died verifying it on an OSD that z01's deep fsck had stopped. The setting stayed in the MON for about a minute.
+  - Removed with `ceph config rm`; all running OSDs report 65536 again. No workload ran under it, since z01 was in its deep fsck and the SSD-class run had created no pool.
+  - The SSD-class runs are re-queued on the runner's process exit.

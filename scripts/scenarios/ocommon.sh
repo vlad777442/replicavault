@@ -320,7 +320,9 @@ PY
 
 # --- attacker settings (o05; OW_CRITERIA.md Q4) -------------------------------------
 # deferred1m: bluestore_prefer_deferred_size_hdd and _ssd = 1 MiB; blob4m:
-# bluestore_max_blob_size = 4 MiB; compress: bluestore_compression_mode=force.
+# bluestore_max_blob_size = 4 MiB; compress: bluestore_compression_mode=force;
+# ssdclass: bluestore_prefer_deferred_size_hdd=0 (not an attacker setting: Q4's
+# SSD-class path share).
 # All are runtime options of the OSDs; `ceph config set` is what the attacker can do.
 ow_setting_opts() {
   case $1 in
@@ -328,6 +330,9 @@ ow_setting_opts() {
     deferred1m) echo "bluestore_prefer_deferred_size_hdd=1048576 bluestore_prefer_deferred_size_ssd=1048576" ;;
     blob4m) echo "bluestore_max_blob_size=4194304" ;;
     compress) echo "bluestore_compression_mode=force" ;;
+    # the SSD-class path on these HDD OSDs (Phase 0 option (b), OW_CRITERIA.md):
+    # no deferred big writes; path shares only, not latency
+    ssdclass) echo "bluestore_prefer_deferred_size_hdd=0" ;;
     *) die "unknown setting $1" ;;
   esac
 }

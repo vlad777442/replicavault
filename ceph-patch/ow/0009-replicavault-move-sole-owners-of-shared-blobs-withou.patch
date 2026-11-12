@@ -1,0 +1,299 @@
+From 83219fc6ef598f5e49a88a5e71218406f1076aa6 Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Tue, 27 Oct 2026 17:47:16 -0600
+Subject: [PATCH 09/13] replicavault: move sole owners of shared blobs without
+ copying (pgd Phase 3)
+
+Proposal 4.8, pulled into the pgd phase. A head whose snapshot clones have
+all been trimmed keeps FLAG_SHARED blobs, so can_move_to_collection refused it
+and ReplicaVault copied it (k02: ~100 % copy after a snapshot purge).
+can_move_to_collection now also accepts an onode that is the sole owner of
+every shared blob it references: _do_remove's test, the blob's persistent
+ref_map equals the onode's own use of it. _move_to_collection unshares those
+blobs in the same txc, as _do_remove unshares a head (drop the shared-blob
+record, clear FLAG_SHARED), then moves. A live clone still makes the move
+refuse. New RVMoveTest cases: SoleOwnerAfterCloneTrimmed,
+SoleOwnerOnlyAfterEveryCloneTrimmed, LiveSnapshotStillRefused.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/os/bluestore/BlueStore.cc      |  94 ++++++++++++++++++++--
+ src/os/bluestore/BlueStore.h       |  10 +++
+ src/test/objectstore/store_test.cc | 121 +++++++++++++++++++++++++++++
+ 3 files changed, 217 insertions(+), 8 deletions(-)
+
+diff --git a/src/os/bluestore/BlueStore.cc b/src/os/bluestore/BlueStore.cc
+index 30450d7..f7ee7f1 100644
+--- a/src/os/bluestore/BlueStore.cc
++++ b/src/os/bluestore/BlueStore.cc
+@@ -18373,6 +18373,70 @@ bool BlueStore::_onode_blobs_unshared(OnodeRef& o)
+   return true;
+ }
+ 
++bool BlueStore::_onode_sole_owner(Collection *c, OnodeRef& o,
++				  set<SharedBlob*> *sbs)
++{
++  o->extent_map.fault_range(db, 0, o->onode.size);
++  // o's references, per shared blob, built as _do_remove builds them for the
++  // head (BlueStore.cc _do_remove, "see if we can unshare blobs")
++  map<SharedBlob*, bluestore_extent_ref_map_t> expect;
++  for (auto& e : o->extent_map.extent_map) {
++    const bluestore_blob_t& b = e.blob->get_blob();
++    if (!b.is_shared()) {
++      if (e.blob->get_shared_blob()) {
++	return false;  // not a state _do_remove handles; leave it to the copy
++      }
++      continue;
++    }
++    c->load_shared_blob(e.blob->get_shared_blob());
++    SharedBlob *sb = e.blob->get_shared_blob().get();
++    if (b.is_compressed()) {
++      expect[sb].get(0, b.get_ondisk_length());
++    } else {
++      b.map(e.blob_offset, e.length, [&](uint64_t off, uint64_t len) {
++	  expect[sb].get(off, len);
++	  return 0;
++	});
++    }
++  }
++  for (auto& [sb, refs] : expect) {
++    if (!sb->is_loaded() || !(sb->persistent->ref_map == refs)) {
++      dout(20) << __func__ << " " << o->oid << " not sole owner of " << *sb
++	       << " (o uses " << refs << ")" << dendl;
++      return false;
++    }
++  }
++  if (sbs) {
++    for (auto& p : expect) {
++      sbs->insert(p.first);
++    }
++  }
++  return true;
++}
++
++void BlueStore::_unshare_sole_owner(TransContext *txc, CollectionRef& c,
++				    OnodeRef& o, const set<SharedBlob*>& sbs)
++{
++  for (auto sb : sbs) {
++    dout(20) << __func__ << " " << o->oid << " unsharing " << *sb << dendl;
++    txc->unshare_blob(sb);
++    uint64_t sbid = c->make_blob_unshared(sb);
++    string key;
++    get_shared_blob_key(sbid, &key);
++    txc->t->rmkey(PREFIX_SHARED_BLOB, key);
++  }
++  for (auto& e : o->extent_map.extent_map) {
++    const bluestore_blob_t& b = e.blob->get_blob();
++    if (b.is_shared() && sbs.count(e.blob->get_shared_blob().get())) {
++      bluestore_blob_t& blob = e.blob->dirty_blob();
++      blob.clear_flag(bluestore_blob_t::FLAG_SHARED);
++      e.blob->get_dirty_shared_blob() = nullptr;
++      o->extent_map.dirty_range(e.logical_offset, 1);
++    }
++  }
++  // the onode is written by the caller (the move writes it under its new key)
++}
++
+ void BlueStore::_onode_statfs(OnodeRef& o, volatile_statfs *vs)
+ {
+   // Mirrors fsck_check_objects_shallow / _fsck_check_extents, so fsck's
+@@ -18437,13 +18501,23 @@ int BlueStore::_move_to_collection(TransContext *txc,
+   // before its omap is read below (as _clone does).
+   oldo->flush();
+   if (!_onode_blobs_unshared(oldo)) {
+-    // Refused, not asserted: the caller must have checked
+-    // can_move_to_collection() and copied instead. Nothing is changed.
+-    derr << __func__ << " " << oldo->oid
+-         << " references a shared blob; refusing cross-collection move"
+-         << dendl;
+-    r = -EXDEV;
+-    goto out;
++    // ReplicaVault: an object that is the sole owner of every shared blob it
++    // references (its snapshots' clones are gone) is unshared first, in this
++    // txc, as _do_remove unshares a head; then it moves like any other.
++    set<SharedBlob*> sbs;
++    if (!_onode_sole_owner(c.get(), oldo, &sbs)) {
++      // Refused, not asserted: the caller must have checked
++      // can_move_to_collection() and copied instead. Nothing is changed.
++      derr << __func__ << " " << oldo->oid
++           << " references a shared blob; refusing cross-collection move"
++           << dendl;
++      r = -EXDEV;
++      goto out;
++    }
++    dout(10) << __func__ << " " << oldo->oid << " sole owner of "
++             << sbs.size() << " shared blob(s); unsharing" << dendl;
++    _unshare_sole_owner(txc, c, oldo, sbs);
++    ceph_assert(_onode_blobs_unshared(oldo));
+   }
+ 
+   {
+@@ -18536,7 +18610,11 @@ int BlueStore::can_move_to_collection(CollectionHandle& c_,
+   if (!o || !o->exists) {
+     return -ENOENT;
+   }
+-  return _onode_blobs_unshared(o) ? 0 : -EXDEV;
++  if (_onode_blobs_unshared(o)) {
++    return 0;
++  }
++  // sole owner of its shared blobs: _move_to_collection unshares, then moves
++  return _onode_sole_owner(c, o, nullptr) ? 0 : -EXDEV;
+ }
+ 
+ // collections
+diff --git a/src/os/bluestore/BlueStore.h b/src/os/bluestore/BlueStore.h
+index 77119ca..5746b5c 100644
+--- a/src/os/bluestore/BlueStore.h
++++ b/src/os/bluestore/BlueStore.h
+@@ -3807,6 +3807,16 @@ private:
+   /// true iff every blob o references (extent map and spanning blobs, after
+   /// faulting in the whole extent map) is unshared
+   bool _onode_blobs_unshared(OnodeRef& o);
++  /// ReplicaVault sole-owner test (_do_remove's, for gen objects): true iff
++  /// every shared blob o references is loaded and its persistent ref_map is
++  /// exactly o's own use of it, i.e. no other onode (a trimmed snapshot's
++  /// clone, say) still references it. `sbs` gets those shared blobs.
++  bool _onode_sole_owner(Collection *c, OnodeRef& o,
++			 std::set<SharedBlob*> *sbs);
++  /// Unshare the blobs _onode_sole_owner found, in txc, as _do_remove does:
++  /// drop each shared-blob record and clear FLAG_SHARED on o's blobs.
++  void _unshare_sole_owner(TransContext *txc, CollectionRef& c, OnodeRef& o,
++			   const std::set<SharedBlob*>& sbs);
+   /// o's contribution to per-pool statfs, computed as fsck does
+   void _onode_statfs(OnodeRef& o, volatile_statfs *vs);
+   /// metadata-only move of oldo from collection c into collection d (the
+diff --git a/src/test/objectstore/store_test.cc b/src/test/objectstore/store_test.cc
+index f2ce84d..2ca6217 100644
+--- a/src/test/objectstore/store_test.cc
++++ b/src/test/objectstore/store_test.cc
+@@ -7452,6 +7452,127 @@ TEST_P(RVMoveTest, SharedBlobRefused) {
+   ASSERT_EQ(0, store->mount());
+ }
+ 
++namespace {
++// snapshot o (clone to snap `snap`), then overwrite len bytes of the head at off
++// (the clone keeps the old bytes; head and clone share every untouched blob)
++ghobject_t rv_snap_and_overwrite(ObjectStore* store, ObjectStore::CollectionHandle& ch,
++                                 RVObj& o, snapid_t snap, uint64_t off, uint64_t len,
++                                 int seed, bufferlist* snap_data) {
++  ghobject_t clone = o.src;
++  clone.hobj.snap = snap;
++  *snap_data = o.data;
++  bufferlist patch = rv_bytes(len, seed);
++  {
++    ObjectStore::Transaction t;
++    t.clone(ch->cid, o.src, clone);
++    t.write(ch->cid, o.src, off, len, patch);
++    EXPECT_EQ(0, queue_transaction(store, ch, std::move(t)));
++  }
++  bufferlist nd;
++  nd.substr_of(o.data, 0, off);
++  nd.append(patch);
++  if (off + len < o.data.length()) {
++    bufferlist tail;
++    tail.substr_of(o.data, off + len, o.data.length() - off - len);
++    nd.append(tail);
++  }
++  o.data = nd;
++  return clone;
++}
++
++void rv_remove(ObjectStore* store, ObjectStore::CollectionHandle& ch, const ghobject_t& g) {
++  ObjectStore::Transaction t;
++  t.remove(ch->cid, g);
++  EXPECT_EQ(0, queue_transaction(store, ch, std::move(t)));
++}
++
++void rv_expect_content(ObjectStore* store, ObjectStore::CollectionHandle& ch,
++                       const ghobject_t& g, bufferlist want) {
++  bufferlist got;
++  ASSERT_EQ((int)want.length(), store->read(ch, g, 0, want.length(), got));
++  ASSERT_TRUE(bl_eq(want, got));
++}
++} // anonymous namespace
++
++// Sole-owner unshare (pgd phase): snapshot, overwrite, trim the snapshot's clone;
++// the head still has shared blobs, but is their only owner, so it moves (no copy)
++// and deep fsck is clean.
++TEST_P(RVMoveTest, SoleOwnerAfterCloneTrimmed) {
++  if (string(GetParam()) != "bluestore")
++    return;
++  rv_setup();
++  RVObj o = rv_obj("soleowner", 0xaaaa);
++  rv_write(store.get(), pch, o, 1 << 20, 11, 2, 4);
++  bufferlist snapd;
++  ghobject_t clone = rv_snap_and_overwrite(store.get(), pch, o, 1, 128 << 10, 64 << 10, 12, &snapd);
++  ASSERT_EQ(-EXDEV, store->can_move_to_collection(pch, o.src, meta));  // clone still there
++  rv_remove(store.get(), pch, clone);                                  // snap trim
++  RVStat s0 = rv_stat(store.get());
++  rv_move({&o}, true);   // asserts can_move_to_collection == 0
++  rv_expect_moved_stats(s0, rv_stat(store.get()));
++  rv_remount_fsck_check({&o});
++  rv_expect_moved_stats(s0, rv_stat(store.get()));
++}
++
++// Two snapshots: while one clone lives the head must still be refused (and a move
++// issued anyway changes nothing); once both are trimmed it moves.
++TEST_P(RVMoveTest, SoleOwnerOnlyAfterEveryCloneTrimmed) {
++  if (string(GetParam()) != "bluestore")
++    return;
++  rv_setup();
++  RVObj o = rv_obj("twosnaps", 0xbbbb);
++  rv_write(store.get(), pch, o, 2 << 20, 21, 1, 3);
++  bufferlist d1, d2;
++  ghobject_t c1 = rv_snap_and_overwrite(store.get(), pch, o, 1, 0, 64 << 10, 22, &d1);
++  ghobject_t c2 = rv_snap_and_overwrite(store.get(), pch, o, 2, 1 << 20, 4096, 23, &d2);
++  rv_remove(store.get(), pch, c1);
++  ASSERT_EQ(-EXDEV, store->can_move_to_collection(pch, o.src, meta));
++  {
++    ObjectStore::Transaction t;
++    t.collection_move_rename(pg, o.src, meta, o.dst);
++    ASSERT_EQ(0, queue_transaction(store, pch, std::move(t)));
++  }
++  ASSERT_TRUE(store->exists(pch, o.src));
++  ASSERT_FALSE(store->exists(mch, o.dst));
++  rv_expect_content(store.get(), pch, o.src, o.data);
++  rv_expect_content(store.get(), pch, c2, d2);
++  rv_remove(store.get(), pch, c2);
++  RVStat s0 = rv_stat(store.get());
++  rv_move({&o}, true);
++  rv_expect_moved_stats(s0, rv_stat(store.get()));
++  rv_remount_fsck_check({&o});
++}
++
++// A live snapshot: the head is refused, and the clone and the head stay intact
++// through a refused move, a remount and deep fsck.
++TEST_P(RVMoveTest, LiveSnapshotStillRefused) {
++  if (string(GetParam()) != "bluestore")
++    return;
++  rv_setup();
++  RVObj o = rv_obj("livesnap", 0xcccc);
++  rv_write(store.get(), pch, o, 1 << 20, 31, 1, 2);
++  bufferlist snapd;
++  ghobject_t clone = rv_snap_and_overwrite(store.get(), pch, o, 1, 256 << 10, 8192, 32, &snapd);
++  ASSERT_EQ(-EXDEV, store->can_move_to_collection(pch, o.src, meta));
++  {
++    ObjectStore::Transaction t;
++    t.collection_move_rename(pg, o.src, meta, o.dst);
++    ASSERT_EQ(0, queue_transaction(store, pch, std::move(t)));
++  }
++  ASSERT_FALSE(store->exists(mch, o.dst));
++  rv_expect_content(store.get(), pch, o.src, o.data);
++  rv_expect_content(store.get(), pch, clone, snapd);
++  pch.reset();
++  mch.reset();
++  ASSERT_EQ(0, store->umount());
++  ASSERT_EQ(0, store->fsck(true));
++  ASSERT_EQ(0, store->mount());
++  pch = store->open_collection(pg);
++  mch = store->open_collection(meta);
++  rv_expect_content(store.get(), pch, o.src, o.data);
++  rv_expect_content(store.get(), pch, clone, snapd);
++}
++
+ INSTANTIATE_TEST_SUITE_P(
+   ObjectStore,
+   RVMoveTest,
+-- 
+2.43.0
+

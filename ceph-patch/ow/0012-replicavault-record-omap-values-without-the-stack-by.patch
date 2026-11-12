@@ -1,0 +1,56 @@
+From 157d7f77e8d81618cf7219a82a4a331b7918daf2 Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Tue, 10 Nov 2026 18:57:14 -0700
+Subject: [PATCH 12/13] replicavault: record omap values without the stack
+ bytes after the NUL
+
+_rv_prepass built each record range value ("<len hex> d|h") in a
+char[32] and appended it with v.append(val). bufferlist has an overload
+for char arrays (buffer.h:1140) that appends all N bytes, so every value
+was 32 bytes: the text, a NUL, and uninitialized stack. The BlueStore
+reader (strtoull) and the unit tests stopped at the text, so restore was
+unaffected; the Phase 3 offline restore script (FuseStore) found it.
+
+Append strlen(val) bytes. The unit tests now require each value to be
+exactly "<len hex> d" or "<len hex> h".
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZKUFdo5TQ5k7y3DaZa
+---
+ src/os/bluestore/BlueStore.cc      | 4 +++-
+ src/test/objectstore/store_test.cc | 4 ++++
+ 2 files changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/src/os/bluestore/BlueStore.cc b/src/os/bluestore/BlueStore.cc
+index f2a833f..7267649 100644
+--- a/src/os/bluestore/BlueStore.cc
++++ b/src/os/bluestore/BlueStore.cc
+@@ -18910,7 +18910,9 @@ void BlueStore::_rv_prepass(TransContext *txc, CollectionRef& c, OnodeRef& o,
+     char val[32];
+     snprintf(val, sizeof(val), "%llx %s", (unsigned long long)l, kind);
+     bufferlist v;
+-    v.append(val);
++    // not v.append(val): the char-array overload appends all of val
++    // (buffer.h), stack bytes after the NUL included
++    v.append(val, strlen(val));
+     encode(string(key), kb);
+     encode(v, kb);
+     rec->covered.union_insert(p, l);
+diff --git a/src/test/objectstore/store_test.cc b/src/test/objectstore/store_test.cc
+index 9953e90..6a0f036 100644
+--- a/src/test/objectstore/store_test.cc
++++ b/src/test/objectstore/store_test.cc
+@@ -7628,6 +7628,10 @@ std::vector<OwRec> ow_records(ObjectStore* store, ObjectStore::CollectionHandle&
+       }
+       string vs = v.to_str();
+       auto sp = vs.find(' ');
++      // exactly "<len hex> d|h"
++      EXPECT_TRUE(sp != string::npos && vs.size() == sp + 2 &&
++                  (vs[sp + 1] == 'd' || vs[sp + 1] == 'h'))
++        << g << " " << k << " value of " << vs.size() << " bytes";
+       r.ranges.emplace_back(std::stoull(k.substr(1), nullptr, 16),
+                             std::stoull(vs.substr(0, sp), nullptr, 16), vs[sp + 1]);
+     }
+-- 
+2.43.0
+
