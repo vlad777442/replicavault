@@ -711,3 +711,7 @@ Cut order: deletion counters (keep the hook), then the vault warning, then refer
 
   Early release and the release bound are both checked on disk, against the persisted high-water mark H_scan, which bounds every vault time the OSD used.
 - **Not committed yet:** `RC_CRITERIA.md` is frozen on commit, so it waits for Vlad's OK on the draft. No Ceph branch, no code.
+
+## 2026-11-15 — rc Phase 2 start: RC_CRITERIA.md approved and committed
+
+Vlad approved the draft as shown ("Approved, commit RC_CRITERIA.md and start Phase 2"). `RC_CRITERIA.md` is committed unchanged and is now frozen.
