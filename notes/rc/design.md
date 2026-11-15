@@ -699,3 +699,91 @@ warning 0.5, clone zero-copy 1 (§7.1) + 2 (§7.2), counters 0.5, plus tests thr
 10. **Release bound for RC_CRITERIA:** 10 min after expiry for ≤ 10,000 due objects per OSD (§4.5)?
 11. **The current vault (§0) is the starting point for release.** About 203 GiB of it is retired collections of 45
     pools. Keep it for r01/r06/r10 (a large retired release), or recreate the cluster first?
+
+---
+
+## 11. Approved design (Vlad, 2026-11-15)
+
+Vlad approved the design with the decisions below. Where they differ from §1–§10, this section wins.
+
+1. **Reclaimer = a thread in the OSD (§1.3).** The separate-account reclaimer is dropped; release authority is the
+   root-owned policy file plus the vault clock. **Every admin-socket command is also reachable through `ceph tell`**
+   with `allow *` caps (`OSD.cc:7362–7377`, `admin_socket.cc:413–455`, verified; §1.1), so "the admin socket is
+   host-local" is true of the socket file only. That includes the reclaimer's own read-only dumps (§8).
+2. **Vault clock as in §3.** r03 first reproduces the wall-clock loss of §3.3 (backward step + restart) on the `ow`
+   build, then shows it fixed on rc. If it does not reproduce on `ow`, stop and report before running r03 on rc.
+3. **T1 for every legacy entry** (no role inferred from `rv.path`).
+4. **Chains, as an expiry rule:** `effective_expiry(item) = max(own_expiry(item), effective_expiry(every older item of
+   the same object on this OSD))`, grouped by object name (pool, nspace, key, name), not by nid (§4.2). Unit test:
+   the role-change case, older item primary/T1, newer item retainer/T2; the newer item is not released before the
+   older one's T1.
+5. **Marker lines** (`vt=`, `kind=retired`) in `_rv_retired` are allowed. A marker without them parses as T1, with
+   `vt = legacy_vt`.
+6. **Fail-closed (a) plus the vault warning (§5).** The FULL-pool overwrite gap is documented, not fixed: non-growing
+   overwrites pass the pool-FULL check (`PrimaryLogPG.cc:8906–8908`, verified) and allocate under redirect until the
+   failsafe ratio drops all writes (`:2110–2114`, verified). Nothing is released early. r07 also shows the way out:
+   root shortens a window or unfreezes, release frees space, and the cluster leaves FULL.
+7. **Clone zero-copy: §7.1 + §7.2 (reference ranges).** Gate: o07 copy share ≤ 5 %. Reference ranges are third in
+   the cut order; if they are cut, that gate condition is reported as not met. Exact restore of every clone is not
+   negotiable, cut or not.
+8. **Deletion counters on retaining OSDs only (§8).**
+9. **Locked options and a command guard.** Built before the counters, in build step 2, and never cut.
+   - **Locked options:** read only from the local `ceph.conf` at start-up. A runtime change (`ceph config set`,
+     `tell … config set`, `injectargs`) is refused. A MON value is ignored, at start-up and at runtime. The list is
+     compiled in:
+     - every `rv_*` option, including the reclaimer's own (§4.5, §3.1, §8);
+     - every `bluestore_debug_*` option (`bluestore_debug_omit_kv_commit`, `_freelist`, `_no_reuse_blocks`,
+       `_inject_allocation_from_file_failure`, and the rest of the prefix);
+     - `bluestore_fsck_on_mount`, `bluestore_fsck_on_mount_deep`, `bluestore_fsck_quick_fix_on_mount`,
+       `bluestore_fsck_on_umount`, `bluestore_fsck_on_umount_deep` (they write the store at mount);
+     - `debug_asok_assert_abort`;
+     - `log_file`;
+     - `osd_class_dir`, `osd_class_load_list`, `osd_class_default_list`;
+     - `admin_socket`, `erasure_code_dir`, `plugin_dir`.
+
+     The build may add to the list (only ever stricter). RC_REPORT gives the final list.
+   - **Command guard:** while retention is on, the OSD refuses, with `-EPERM` and a log line, every tell/asok command
+     that destroys data or writes meta outside the PG path. Delete and PG-level retention have no off switch in the rv
+     builds; the only `rv_*` options are `rv_overwrite_retention`, `rv_epoch_seconds` and `rv_ow_inplace`
+     (`global.yaml.in:5006–5041`, verified). So in practice the guard is always on in the rc build. From the audit
+     (§9.1):
+     - `truncobj`, `setomapval`, `rmomapkey`, `setomapheader`, `injectdataerr`, `injectmdataerr`;
+     - `trim stale osdmaps`;
+     - `bench` (writes and removes objects in meta);
+     - `bluefs debug_inject_read_zeros`;
+     - `abort` and `assert` (also refused by the locked `debug_asok_assert_abort=false`).
+
+     Read-only commands (`getomap`, dumps, allocator scores) and PG-path commands (`mark_unfound_lost`, `pg repair`,
+     scrub) stay. The build may add to the list; RC_REPORT gives the final one.
+   - **Placement.** The option lock is in `src/common/config.cc` (MON values and runtime set) and the command guard is
+     in the OSD's and CephContext's command handlers (`OSD.cc`, `ceph_context.cc`, `BlueFS.cc`). Those are outside
+     ground rule 4's list, and Vlad's decision 9 authorises them for this phase.
+   - **r11** attempts each locked option and each guarded command with Ceph credentials only. It includes the chain
+     "set `rv_overwrite_retention=false` in the MON, crash the OSD via `debug_asok_assert_abort` + `tell abort`, let
+     it restart". On rc the crash step is refused; the harness then restarts the OSD as root, so the MON value is
+     still exercised at start-up. Retention must stay on and nothing may be lost.
+   - **The `ow` baseline of r11** shows which attacks succeed today. `bluestore_debug_omit_kv_commit` and the chain
+     can damage the vault, so on `ow` they run only after the large-vault release test (decision 11), on one OSD,
+     and that OSD is recreated afterwards.
+10. **Release bound:** within 10 min of expiry for up to 10,000 due objects per OSD, measured with the default
+    throttle.
+11. **Keep the current 223 GiB vault (§0) as the first large release test.**
+    - First, check that no result under `results/` depends on those on-disk entries.
+    - Then boot rc with a short default T1, and record release throughput, client latency, and deep-fsck time
+      before and after.
+    - If anything misbehaves, recreate the cluster and continue.
+
+**Build order** (CLAUDE.md Phase 2, with decision 9 added):
+1. the vault clock and entry xattrs;
+2. the policy file, then the locked options and the command guard;
+3. release;
+4. freeze, the warning and fail-closed;
+5. clone zero-copy with reference ranges;
+6. the counters.
+
+**Cut order:**
+1. deletion counters (keep the hook);
+2. the vault warning;
+3. reference ranges.
+
+Never cut any part of "no early release", the locked options or the command guard.

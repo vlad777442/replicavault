@@ -673,3 +673,41 @@ CLAUDE.md is now the reclaimer brief (fixed windows).
 **Decisions for Vlad:** design.md §10, items 1–11. They include the clone zero-copy scope (7), reading `rv_*` from the local file only (9), the release bound for RC_CRITERIA (10), and whether to keep the current 223 GiB vault as the release starting point (11).
 
 **STOP.** No Ceph branch created and no code written. `RC_CRITERIA.md` not yet drafted.
+
+## 2026-11-15 — rc: Vlad approves the design; RC_CRITERIA.md drafted
+
+**Vlad's decisions on `notes/rc/design.md` §10** (recorded in design.md §11):
+1. Reclaimer as a thread in the OSD. The separate-account reclaimer is dropped; authority = the root-owned policy file. design.md notes that every admin-socket command is reachable through `ceph tell`.
+2. Vault clock approved as described. r03 must first reproduce the wall-clock loss (backward step + restart) on ow, then show it fixed on rc.
+3. T1 for every legacy entry.
+4. Oldest-first per object, as an expiry rule: `effective_expiry(item) = max(own expiry, effective expiry of every older item of the same object on this OSD)`, grouped by object name, not nid. Unit-test the role-change case (older item primary/T1, newer item retainer/T2).
+5. Extra lines in the retired-collection marker are fine; markers without them parse as T1.
+6. Fail-closed (a) plus the vault warning. Document the FULL-pool overwrite gap (failsafe stops writes; nothing is released early). r07 also shows the way out: root shortens a window or unfreezes, release frees space, the cluster leaves FULL.
+7. Reference ranges included, gate threshold o07 copy ≤ 5 %, third in the cut order. Exact restore of every clone is not negotiable.
+8. Deletion counters on retaining OSDs only.
+9. `rv_*` read only from the local `ceph.conf`, extended into a **locked-options list**, refused at runtime and ignored from the MON: every `rv_*`, every `bluestore_debug_*`, `debug_asok_assert_abort`, `log_file`, `osd_class_dir`, and every other option the audit marks as reaching data, the vault or code loading. Also a **command guard**: with retention on, refuse `truncobj` and every other tell/asok command that destroys data or touches meta outside the PG path. Both are built before the counters and never cut. New scenario **r11**: attempt each audited option and command with Ceph credentials only, including the chain "set `rv_overwrite_retention=false` in the MON, crash the OSD via `debug_asok_assert_abort` + `tell abort`, let it restart". Retention must stay on and nothing may be lost.
+10. Release bound accepted: within 10 min of expiry for up to 10,000 due objects per OSD, with the default throttle.
+11. Keep the current 223 GiB vault as the first large release test. Check first that no result under `results/` depends on those on-disk entries. Boot rc with a short default T1; record release throughput, client latency and deep-fsck time before and after. If anything misbehaves, recreate the cluster and continue.
+
+Cut order: deletion counters (keep the hook), then the vault warning, then reference ranges. Push `notes/rc/` on commit.
+
+**Done today:**
+- **design.md §11** records the decisions, with the lists filled in from the §9 audit:
+  - **Locked options** add the `bluestore_fsck_*_on_mount/umount` options (they write the store at mount), `osd_class_load_list`/`_default_list`, and `admin_socket`, `erasure_code_dir` and `plugin_dir`.
+  - **Guarded commands:** `truncobj`, `setomapval`, `rmomapkey`, `setomapheader`, `injectdataerr`, `injectmdataerr`, `trim stale osdmaps`, `bench`, `bluefs debug_inject_read_zeros`, `abort`, `assert`.
+  - **Found while writing it:** delete and PG-level retention have no off switch. The only `rv_*` options are `rv_overwrite_retention` (default false), `rv_epoch_seconds` and `rv_ow_inplace` (`global.yaml.in:5006–5041`, verified). So "with retention on" means the guard is always on in the rc build.
+  - **Placement:** the lock goes in `common/config.cc` and the guard in the OSD, CephContext and BlueFS command handlers. Both are outside ground rule 4's list and are covered by decision 9.
+  - **r11 on ow:** `bluestore_debug_omit_kv_commit` and the chain can damage the vault, so they run only after the large-vault release test, on one OSD, which is then recreated.
+- **`RC_CRITERIA.md` drafted** from the template, with the brackets filled in:
+  - the release bound: 10 min / 10,000 due objects, default throttle;
+  - the stray rule (`lost_at > 0 && lost_at >= last_update.epoch` → T1, else T2);
+  - the fail-closed behaviour of decision 6;
+  - o07 ≤ 5 %.
+
+  Added:
+  - conditions for the vault clock (r03 with the ow reproduction first), policy (r04), locked options and command guard (r11), and unit tests;
+  - a second fail clause: retention turned off, or anything lost, with credentials only;
+  - report-only items for the 223 GiB release.
+
+  Early release and the release bound are both checked on disk, against the persisted high-water mark H_scan, which bounds every vault time the OSD used.
+- **Not committed yet:** `RC_CRITERIA.md` is frozen on commit, so it waits for Vlad's OK on the draft. No Ceph branch, no code.
