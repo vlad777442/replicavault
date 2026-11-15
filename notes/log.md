@@ -715,3 +715,31 @@ Cut order: deletion counters (keep the hook), then the vault warning, then refer
 ## 2026-11-15 — rc Phase 2 start: RC_CRITERIA.md approved and committed
 
 Vlad approved the draft as shown ("Approved, commit RC_CRITERIA.md and start Phase 2"). `RC_CRITERIA.md` is committed unchanged and is now frozen.
+
+## 2026-11-15 — rc Phase 2: build steps 1–5 committed on `replicavault-rc`
+
+Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; not pushed:
+- `72b3b13` step 1: vault clock (BlueStore, `rvctl_clock`), roles (`set_rv_role`), `rv.vt`/`rv.kind`/`rv.role`/`rv.pool_name`/`rv.stray_lost`, and marker `kind=`/`vt=` lines.
+- `e199c10` steps 2–4: policy file, locked options, command guard, release with the chain rule, freeze, fail-closed, vault warning, and the OSD reclaimer thread.
+- `50de50a` step 5: clone zero-copy (count 1) and reference ranges (count ≥ 2, kinds `s` and `c`), plus the RVReclaimTest cases.
+
+**Unit tests:** 40 cases at `50de50a` (RVReclaimTest 13, RVOverwriteTest 17, RVMoveTest 10), each ending with a deep fsck. All pass; details in `notes/rc/build.md`. Logs are in `results/rc/unit/`.
+
+**Differences from the design** (`notes/rc/build.md`):
+- The clock lives in BlueStore and runs whenever the store is mounted, including under tools.
+- A record's vault time is its epoch end.
+- An `epoch_min` floor keeps epoch starts increasing across changes of `rv_epoch_seconds`. This bug was not in the design.
+- There is no omap-key batch limit, because BlueStore removes an onode's omap with one range delete.
+- The dev policy path on node5 is `/etc/replicavault/policy.conf`, kept out of `/etc/ceph`.
+- Two RVOverwriteTest cases now expect references instead of copies, with their restore checks unchanged.
+
+**Build pitfall:** `rsync -a` kept node0's mtimes and ninja skipped `OSD.cc`. Fixed by touching the changed files. Syncs now use `--no-times`, and new code is confirmed with `grep` on the binary.
+
+**Left in Phase 2:**
+- step 6, the deletion counters (the hook, `rv.vt`/`rv.kind`, is in);
+- the `rv_policy_state` perf counter.
+
+**Phase 3 needs first:**
+- `owrestore.py` and `vault-scan.py` must learn the `s`/`c` kinds, per-record epoch lengths, and the `rvctl_*` objects;
+- r-scenario scripts, each run on ow first;
+- the `results/` dependency check before the 223 GiB release.
