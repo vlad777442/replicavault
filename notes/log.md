@@ -586,3 +586,90 @@ Rejected alternative (the threat report's): a cross-collection clone into the va
   - The SSD-class run set `bluestore_prefer_deferred_size_hdd=0` in the MON, then died verifying it on an OSD that z01's deep fsck had stopped. The setting stayed in the MON for about a minute.
   - Removed with `ceph config rm`; all running OSDs report 65536 again. No workload ran under it, since z01 was in its deep fsck and the SSD-class run had created no pool.
   - The SSD-class runs are re-queued on the runner's process exit.
+
+## 2026-11-13 — Vlad's decisions on the OW report
+
+- **Go:** overwrite retention is v1.
+- **Q2 under failures is accepted as bounded over-retention.** A replica promoted mid-epoch may retain at most one epoch-start object size more, per promoted OSD per epoch. No handover between OSDs: that would need a replication-message change.
+- **The shared-blob zero-copy optimisation is required for v1.**
+- **The o06 rerun** with the fixed manifest (`219689f`) goes into this phase's regression.
+
+## 2026-11-14 — Reclaimer phase, Phase 0: environment and the vault baseline
+
+CLAUDE.md is now the reclaimer brief (fixed windows).
+- **Cluster:** fsid `0fabc9ec-5fd4-4483-a1f3-6adeeba9278e`; 1 MON, 1 MGR, 6 OSDs up and in, 481/481 PGs active+clean.
+  - HEALTH_WARN only for the 12 size-1 fill pools.
+  - The balancer is still off (no plans since the OW phase).
+- **OSD metadata, all 6:** `bluefs_db_rotational 0`, `bluestore_bdev_rotational 1`, `bluestore_allocation_from_file 1`.
+- **Binary:**
+  - `bin/ceph-osd` = `bin/ceph-osd.ow`, sha256 `4f2ed872c808b93b`, `ceph-osd.build` = `ow 7eb31e3…`, as in OW_REPORT;
+  - all 6 processes run `/data/zc/bin/ceph-osd`;
+  - `[osd]` has `rv_overwrite_retention = true` and `rv_epoch_seconds = 300`;
+  - `/data/ceph` is on `replicavault-ow` at `7eb31e3` (only `src/qatzip` untracked).
+- **Space:** `ceph osd df` 354 GiB used of 636 GiB (55.7 %); osd.0 at 70.9 %, osd.5 at 40.8 %.
+- **Vault census:**
+  - **How:** `scripts/rc-census.sh` + `rc-census.py`, results in `results/rc/phase0/`. Each OSD in turn: noout, SIGTERM, FuseStore mount **remounted read-only** (as root, via sudo), sizes by `stat` with no data reads, then restart and wait for clean. 18:23–18:35, 76–121 s per OSD; every OSD came back and the cluster was clean after each.
+  - **Totals over the 6 OSDs:**
+    - 1,887 deleted-object entries (1.34 GiB): 936 primary, 936 repop, 10 recovery, 5 stray;
+    - 95,765 overwrite records (19.2 GiB retained, 80–92 epochs per OSD);
+    - 3,216 retired collections of 45 deleted pools (87,393 objects, **202.8 GiB**);
+    - 104,648 meta objects in all.
+  - **Vault ≈ 223 GiB of the 318 GiB of data used.** Live pools hold about 97 GiB. Per-OSD table in `notes/rc/design.md` §0.
+  - No entry carries a role, kind or vault time. Every time is wall clock.
+  - **Records are still being created while the cluster is idle:** the newest is 2026-11-14 17:00 on osd.0 and osd.1, likely the `.mgr` pool (inferred).
+- No change to the cluster config or the builds.
+
+## 2026-11-14 — Reclaimer phase, Phase 1: design note — **STOP: waiting for Vlad**
+
+`notes/rc/design.md`, with citations into `7eb31e3` (verified or inferred, as marked). Findings:
+1. **Where it runs: (a), a thread in the OSD. I agree.**
+   - Every OSD admin-socket command is also reachable with `ceph tell` and `allow *` caps (`OSD.cc:7362–7377`, `admin_socket.cc:413–455`, verified).
+   - So any interface for a separate daemon (b) would be reachable by the attacker, and "the admin socket is host-local" holds only for the socket file.
+   - I propose dropping the proposal's separate-account reclaimer and its ledger.
+2. **Policy file:**
+   - compiled-in path `/etc/ceph/replicavault-policy.conf`, `root:root 0644`;
+   - `O_NOFOLLOW` + `fstat`; uid 0, no group or other write, root-owned parent directories;
+   - INI with `[default]` and `[pool N]` window tuples, global and per-pool freeze, `vault_warn_ratio`;
+   - periodic `stat` reload (30 s), no inotify, no signal;
+   - fail closed (release nothing, cluster-log error every 10 min) on missing, malformed or bad ownership;
+   - shortening and lengthening logged.
+3. **Vault clock:**
+   - `CLOCK_MONOTONIC_RAW` × 0.999 (Ceph's `mono_clock` is `CLOCK_MONOTONIC`, which NTP can slew);
+   - a persisted high-water mark with a 10 s lease, and V never beyond it;
+   - after a restart V resumes at the mark and **holds for one lease**, so vault time never runs ahead of OSD running time, however often the OSD restarts;
+   - downtime does not count;
+   - first rc boot: V0 = max(wall now, (newest record epoch + 1) × epoch length), and **every legacy entry gets vt = V0**: their wall-clock times are attacker-influenced, and this is over-retention only.
+   - **Found:** today's wall-clock record epochs, plus a restart after a backward clock step, can under-retain (`BlueStore.cc:18658–18663`, `:18673`; inferred scenario). The vault clock removes that.
+4. **Release:**
+   - **R0 covers meta (`BlueStore.cc:18596`), but not retired collections.** They are PG collections, and a fresh handle defaults to retain, so releasing one without clearing the flag would turn every removed object into a new record. The design sets a RELEASE role on the handle.
+   - **Records and entries of one object are a chain:** restore of an older epoch needs every newer item. So release is oldest first, with effective expiry = the max over older items. That is needed when an OSD's role changes from primary (T1) to retainer (T2).
+   - Retired collections are released in batches, resumable, with the marker (on pgmeta) and `remove_collection` last.
+   - A scan per pass, no index.
+   - Throttle: startup options (30 objects or 4,096 omap keys per txc, sleep, a per-pass cap).
+   - Log lines `path=release_<kind>` from the commit callback.
+   - New xattrs `rv.vt`, `rv.kind`, `rv.role`, `rv.pool_name`, `rv.stray_lost`; marker lines for retired collections.
+   - Legacy entries with no role get T1, as asked (inferring the role from `rv.path` would save about 0.8 GiB here).
+5. **Fail-closed: (a) for v1**, as you lean. (b) can't be enforced on the retainer without new messages or MON state.
+   - Nothing reads fullness, so nothing is released early.
+   - On a FULL cluster, deletes are admitted and zero-copy moves allocate nothing.
+   - **Non-growing overwrites pass the pool-FULL check** (`PrimaryLogPG.cc:8906–8908`) and allocate under redirect, until failsafe (0.97) drops all writes (`:2110–2114`).
+   - A replica pushed to ENOSPC aborts (`BlueStore.cc:16139–16142`) instead of freeing anything.
+6. **Stray rule: decidable locally.**
+   - `osd lost` sets `lost_at = down_at` (`OSDMonitor.cc:12896`, verified).
+   - Rule: `stray_lost = lost_at > 0 && lost_at >= info.last_update.epoch` → T1, otherwise T2.
+   - g06 (i) gives T1 and g06b gives T2 (inferred; r08 checks it).
+7. **Clone zero-copy:** the literal rule (zero-copy when the `ref_map` count reaches 0) leaves the still-shared bytes on the copy path, which I expect is most of o07. Near 0 % also needs **reference ranges** (omap kind `s`: "these bytes equal object X@snap's"), resolved by the restore tool. About 2 extra days. Decision 7.
+8. **Counters on retaining OSDs only:** what they count then equals what this OSD retained. Stored in meta omap, flushed per pass, bounded to 720 h, perf counters plus an asok dump (tell-reachable, read-only).
+9. **Audit, top findings** (fix nothing now):
+   - `bluestore_debug_omit_kv_commit` is runtime and creds-reachable, and stops KV commits while the allocator reuses freed extents (inferred: corrupts retained data after a restart);
+   - `debug_asok_assert_abort` (runtime) + `tell abort` crashes an OSD on demand;
+   - `truncobj` destroys user data outside the PG log;
+   - `log_file` (runtime) is a write primitive for the `ceph` user;
+   - `osd_class_dir` is runtime;
+   - the `rv_*` startup options take the MON value at restart unless set locally. Proposed: parse them from the local `ceph.conf` only.
+   - Vault names stay unreachable from the test ops and from `trim stale osdmaps`.
+10. **Cost:** about 8–9 days of code against 7. Cut order: counters (keep the hook), the warning, then §7.2 reference ranges.
+
+**Decisions for Vlad:** design.md §10, items 1–11. They include the clone zero-copy scope (7), reading `rv_*` from the local file only (9), the release bound for RC_CRITERIA (10), and whether to keep the current 223 GiB vault as the release starting point (11).
+
+**STOP.** No Ceph branch created and no code written. `RC_CRITERIA.md` not yet drafted.
