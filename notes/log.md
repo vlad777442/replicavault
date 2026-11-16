@@ -743,3 +743,33 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
 - `owrestore.py` and `vault-scan.py` must learn the `s`/`c` kinds, per-record epoch lengths, and the `rvctl_*` objects;
 - r-scenario scripts, each run on ow first;
 - the `results/` dependency check before the 223 GiB release.
+
+## 2026-11-16 — rc Phase 2 step 6 committed; Phase 3 started
+
+- **Ceph `b58dd6c`** (step 6, `replicavault-rc`, not pushed): deletion counters per pool, per vault hour, by kind, on
+  retaining OSDs only, counted at commit and stored in `rvctl_counters` omap. Also:
+  - perf counters, logger `replicavault`, with `rv_policy_state`;
+  - the read-only asok command `rv counters dump [pool]`;
+  - startup option `rv_counter_hours` (720);
+  - the read-only asok command `rv clock dump`, which the harness needs for per-OSD epochs.
+
+  Details in `notes/rc/build.md`, step 6. Nothing from the cut order was cut.
+- **Unit tests at `b58dd6c`:** 41/41 pass (RVReclaimTest 14, RVOverwriteTest 17, RVMoveTest 10), each with a
+  deep fsck (`results/rc/unit/…-b58dd6c-20261116.gtest.txt`). The rc OSD binary is saved as
+  `/data/zc/bin/ceph-osd.rc` (sha256 prefix `f4f4035d`); `scripts/use-build.sh rc` installs it.
+- **Phase 3 tools:**
+  - `owrestore.py` handles the `c` and `s` ranges (reference resolution as in the unit-test helper), per-record
+    epoch lengths (orders records by epoch start; expect lines may give `"start"`), entry selection by `rv.vt`,
+    and skips `rvctl_*`. Checked on synthetic records: references to a live clone, to a trimmed clone's `c`
+    content, mixed epoch lengths, and an unresolvable reference reported as an error.
+  - `vault-scan.py` skips `rvctl_*` and gains `--rv-clock`, `--list-only` and `--pools`.
+  - `rc-census.py` knows the new range kinds.
+  - New `rcexpiry.py`: an independent re-implementation of the expiry rules. It checks early release, late
+    release (bound 600 s) and re-retention against the persisted high-water mark H, on disk.
+  - New `scripts/scenarios/rcommon.sh` and `r01-expiry.sh` (+ `r01check.py`).
+- **Dependency check before the 223 GiB release: nothing under `results/` depends on the existing vault**
+  (`notes/rc/phase3.md`). Only `results/ow/` comes from this cluster, and it recorded every verdict at run time.
+- **For the regression on rc:** scenarios must not have their own entries released mid-run (z01 checks cumulatively
+  within one invocation). So the regression runs with long windows, and only r01–r10 use short ones, in
+  `[pool N]` sections. `[default]` stays long, so the legacy vault is released only in its own, measured test.
+- **Next:** r01 on ow (baseline: nothing released), then r02–r11 scripts, each on ow first.

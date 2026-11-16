@@ -37,7 +37,7 @@ def r4k(off, ln):
 def census(mnt, osd):
     out = {"osd": osd}
     kinds = Counter(); kbytes = Counter(); attrsets = defaultdict(Counter)
-    times = defaultdict(list); rec_d = 0; rec_h = 0; rec_epochs = Counter()
+    times = defaultdict(list); rec_d = 0; rec_h = 0; rec_s = 0; rec_epochs = Counter()
     base = os.path.join(mnt, "meta", "all")
     meta_total = 0
     for d in os.listdir(base):
@@ -45,6 +45,9 @@ def census(mnt, osd):
         if ":replicavault::" not in d:
             continue
         vname = d.split("::", 1)[1].rsplit(":", 1)[0]
+        if vname.startswith("rvctl_"):
+            kinds["control"] += 1   # rc vault clock / counters, not an entry
+            continue
         e = os.path.join(base, d)
         names = [a for a in os.listdir(os.path.join(e, "attr")) if a.startswith("rv.")]
         if vname.startswith("rvow1_"):
@@ -56,10 +59,13 @@ def census(mnt, osd):
                     if not key.startswith("r"):
                         continue
                     v = rd(os.path.join(od, key)).split(b"\0")[0].decode()
-                    ln, t = v.split()
+                    # "<len> d|h|c", or "<len> s <head|snap>" (rc reference)
+                    ln, t = v.split()[:2]
                     off = int(key[1:], 16); ln = int(ln, 16)
-                    if t == "d":
+                    if t in ("d", "c"):
                         rec_d += r4k(off, ln)
+                    elif t == "s":
+                        rec_s += ln
                     else:
                         rec_h += ln
             for a in ("rv.ow.created_at",):
@@ -78,6 +84,7 @@ def census(mnt, osd):
     out["kinds"] = dict(kinds)
     out["logical_bytes"] = dict(kbytes)
     out["record_retained_bytes_4k"] = rec_d
+    out["record_reference_bytes"] = rec_s
     out["record_hole_bytes"] = rec_h
     out["record_epochs"] = len(rec_epochs)
     out["attrsets"] = {k: dict(v) for k, v in attrsets.items()}

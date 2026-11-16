@@ -3,13 +3,14 @@
 
   vault-scan.py <ceph-objectstore-tool> <osd-data-path> <osd-id> <mountpoint>
                 [--retired | --retired-only] [--export DIR] [--pgids P,...] [--sample N]
-                [--vault-digests]
+                [--vault-digests] [--rv-clock] [--list-only] [--pools P,...]
 
 Mounts the store through `ceph-objectstore-tool --op fuse` (FuseStore:
 <coll>/all/<object>/{data,attr/,omap/,omap_header}), and prints one JSON line per
 vault entry (meta collection, namespace replicavault): its rv.* attributes, the
 sha256 of its bytes, and whether those bytes were read without error (BlueStore
-verifies blob checksums on read).
+verifies blob checksums on read). The rc build's control objects (rvctl_clock,
+rvctl_counters) share the namespace but are not entries, and are skipped.
 
 THE MOUNT IS READ-WRITE. FuseStore implements writes (an unlink under it truncates data
 or removes attrs and omap keys; os/FuseStore.cc) and ceph-objectstore-tool has no option
@@ -54,6 +55,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rvdigest  # noqa: E402
 
 RETIRED_KEY = "_rv_retired"
+LIST_ONLY = False   # --list-only: identity, attributes and size; no data read
+POOLS = None        # --pools: only entries, records and retired collections of these
 PG_COLL = re.compile(r"^(\d+)\.([0-9a-f]+)(s\d+)?_head$")
 
 
@@ -88,13 +91,23 @@ def scan_vault(base, osd, digests=False):
     for d in os.listdir(base):
         if ":replicavault::" not in d:
             continue
+        vname = d.split("::", 1)[1].rsplit(":", 1)[0]
+        if vname.startswith("rvctl_"):
+            # rc control objects (vault clock, deletion counters): not entries
+            continue
         e = os.path.join(base, d)
-        rec = {"osd": osd, "vname": d.split("::", 1)[1].rsplit(":", 1)[0]}
+        rec = {"osd": osd, "vname": vname}
         attrs = {}
         for a in os.listdir(os.path.join(e, "attr")):
             if a.startswith("rv."):
                 attrs[a] = read_file(os.path.join(e, "attr", a)).decode(errors="replace")
         rec["rv"] = attrs
+        if POOLS is not None and attrs.get("rv.pool", attrs.get("rv.ow.pool")) not in POOLS:
+            continue
+        if LIST_ONLY:
+            rec["size"] = os.stat(os.path.join(e, "data")).st_size
+            print(json.dumps(rec))
+            continue
         try:
             h = hashlib.sha256()
             with open(os.path.join(e, "data"), "rb") as f:
@@ -120,6 +133,23 @@ def scan_vault(base, osd, digests=False):
             except OSError as ex:
                 rec.update(read_ok=False, intact=False, error=str(ex))
         print(json.dumps(rec))
+
+
+def scan_clock(base, osd):
+    """{"kind": "rv_clock", "h", "legacy_vt", "epoch_seconds", "epoch_min"}: the rc
+    build's persisted vault clock (BlueStore rvctl_clock omap, decimal ns or s); every
+    vault time this OSD handed out is <= h. "missing": true on builds before rc."""
+    out = {"kind": "rv_clock", "osd": osd, "missing": True}
+    for d in os.listdir(base):
+        if ":replicavault::" in d and d.split("::", 1)[1].rsplit(":", 1)[0] == "rvctl_clock":
+            out["missing"] = False
+            od = os.path.join(base, d, "omap")
+            for k in ("h", "legacy_vt", "epoch_seconds", "epoch_min"):
+                p = os.path.join(od, k)
+                if os.path.exists(p):
+                    v = read_file(p).split(b"\0", 1)[0].decode()
+                    out[k] = int(v) if v.isdigit() else v
+    print(json.dumps(out))
 
 
 def read_object(e):
@@ -159,6 +189,10 @@ def scan_objects(mnt, osd, coll, pgid, kind, export, sample, nexp):
             continue
         rec = {"kind": kind, "osd": osd, "pgid": pgid, "pool": g["pool"],
                "nspace": g["nspace"], "key": g["key"], "name": g["name"], "snap": g["snap"]}
+        if LIST_ONLY:
+            rec["size"] = os.stat(os.path.join(base, d, "data")).st_size
+            print(json.dumps(rec))
+            continue
         try:
             data, xattrs, header, omap = read_object(os.path.join(base, d))
             rec.update(size=len(data), data_sha256=rvdigest.data_sha256(data),
@@ -201,6 +235,8 @@ def scan_retired(mnt, osd, pgids, export, sample, pg_objects=False):
                 print(json.dumps(rec))
             continue
         marker = dict(l.split("=", 1) for l in read_file(mk).decode().splitlines() if "=" in l)
+        if POOLS is not None and marker.get("pool", m.group(1)) not in POOLS:
+            continue
         if "pool_name" in marker:
             marker["pool_name_decoded"] = bytes.fromhex(marker["pool_name"]).decode(errors="replace")
         nobj, ntemp, nexp = scan_objects(mnt, osd, coll, pgid, "retired_object", export, sample, nexp)
@@ -232,7 +268,17 @@ def main():
     ap.add_argument("--pg-objects", action="store_true")
     ap.add_argument("--vault-digests", action="store_true",
                     help="also digest each vault entry's user xattrs and omap")
+    ap.add_argument("--pools", help="comma-separated pool IDs: skip every other pool's "
+                    "entries, records and retired collections")
+    ap.add_argument("--list-only", action="store_true",
+                    help="no data reads: identity, rv.* attributes and size only")
+    ap.add_argument("--rv-clock", action="store_true",
+                    help="also print the rc vault clock's persisted values (rvctl_clock)")
     a = ap.parse_args()
+    global LIST_ONLY
+    LIST_ONLY = a.list_only
+    global POOLS
+    POOLS = set(a.pools.split(",")) if a.pools else None
     os.makedirs(a.mnt, exist_ok=True)
     proc = subprocess.Popen([a.cot, "--data-path", a.path, "--op", "fuse", "--mountpoint", a.mnt],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -250,6 +296,8 @@ def main():
             if not mount_is_ro(a.mnt):
                 print(json.dumps({"osd": a.osd, "error": "read-only remount failed"}))
                 sys.exit(1)
+        if a.rv_clock:
+            scan_clock(os.path.join(a.mnt, "meta", "all"), a.osd)
         if not a.retired_only:
             scan_vault(os.path.join(a.mnt, "meta", "all"), a.osd, a.vault_digests)
         if a.retired or a.retired_only:

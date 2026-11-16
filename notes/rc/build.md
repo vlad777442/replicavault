@@ -116,3 +116,68 @@ New startup options:
   - a fake retired collection on pool 7 collided with the test's own PG collection (pool 7, pg 0), which hit `ceph_assert(!c)` in `OP_MKCOLL`;
   - a ctime-based stamp check was too coarse.
 - **No product code changed between the passing runs.**
+
+## Step 6 — deletion counters, design §8 (hook 3)
+
+**Where the code lives:**
+- `os/RVCounters.{h,cc}` (os library) holds the in-memory accumulator, the flush, the trim and the dump.
+- BlueStore owns one instance from mount to umount and exposes it as `ObjectStore::rv_counters()`. The OSD and the
+  tests reach it through that.
+- At umount, BlueStore flushes what committed since the reclaimer's last flush.
+
+**What is counted, and where.** Each count is taken at commit, so only what is durable counts. Only code that
+retains something counts, so only retaining OSDs count:
+- **delete, recovery, stray:** one object and its logical size per entry, from the commit callback of the
+  transaction that carries the entry (`ReplicaVault.cc`, `stage_entry`);
+- **overwrite:** per record, one object when the record is created, plus the bytes first changed in its epoch: zero-copy,
+  copied, referenced, and holes at the epoch start. Counted in BlueStore's commit callback for the record stats
+  (`queue_transactions`). `RVStats` gained the source pool.
+- **retire:** the objects and logical bytes of a retired collection, at the commit of its marker
+  (`stage_retire`, which now takes the store). Both retire loops (`PG::do_delete_work`,
+  `OSD::recursive_remove_collection`) now stat each object to sum its bytes. That is one onode load per
+  object, once per retirement.
+
+**Stored:**
+- omap keys of `rvctl_counters` in the meta collection's vault namespace: key `c.<pool>.<hour, 16 hex digits>`,
+  value `"<kind>=<objects>,<bytes> ..."`. These are new omap keys on a new vault-namespace object, which ground
+  rule 3 allows.
+- A flush reads the stored keys it touches, adds the pending figures, and writes them back in one transaction,
+  waiting for the commit. A failed flush keeps the figures pending.
+- The vault time is that of the count: the entry's `rv.vt`, the marker's `vt`, or the store's clock at the
+  record's commit. A count without a vault time (no clock yet) is dropped, since it has no hour.
+- **Trim:** at the first flush of each new hour, keys of hours before `now_hour - rv_counter_hours + 1` are
+  removed. Pending figures already older than that are dropped.
+- **New startup option** `rv_counter_hours` (default 720). It is locked like every `rv_*` option.
+- The reclaimer skips `rvctl_*`, as it does for the clock (`RVReclaim.cc`, `scan_meta`).
+
+**Flush cadence:**
+- The OSD's reclaimer thread flushes at most every 60 s, on its loop, and once more when it stops.
+- A crash loses at most that interval. Per the design, that only ever means less extension for a later dynamic
+  rule.
+
+**Exposed:**
+- **Perf counters**, logger `replicavault`, for the current vault hour summed over pools:
+  - `rv_deleted_objects_<kind>` and `rv_deleted_bytes_<kind>` for delete, overwrite, retire, stray and recovery;
+  - `rv_counter_hour`;
+  - `rv_policy_state`: 1 at mount, 0 once the reclaimer has loaded a valid policy, 1 again whenever it fails
+    closed (design §2.5).
+- **`rv counters dump [pool]`** (admin socket, so also `ceph tell`): per-pool totals by kind over the kept hours,
+  plus the first and last hour and the number of hours. Read-only, and totals only, as §8 argued. r09 compares
+  these totals with the client op log.
+
+**Also added: `rv clock dump`.** A read-only asok command that returns the vault time, high-water mark,
+`legacy_vt`, lease, epoch, `epoch_seconds` and `epoch_min`.
+- The scenario harness needs each OSD's record epoch, which the wall clock no longer gives (`notes/rc/phase3.md`).
+- It gives an attacker nothing: these values cannot be changed through any command, and the clock only ever
+  holds data longer.
+
+**Test:** RVReclaimTest `DeletionCounters`. It checks that:
+- an overwrite is counted once per record, for first-change bytes only;
+- an overwrite under NONE is not counted;
+- adds merge into the stored hour keys;
+- a count without a vault time is dropped;
+- an hour past `rv_counter_hours` is dropped at flush, and old stored hours are trimmed;
+- the dump totals per pool;
+- pending figures survive an umount;
+- a zero-window reclaimer pass leaves `rvctl_counters` alone;
+- a deep fsck is clean.
