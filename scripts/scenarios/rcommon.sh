@@ -26,6 +26,11 @@ COT=$CEPH_BUILD/bin/ceph-objectstore-tool.ow
 OWSPARSE=${OWSPARSE:-$CEPH_BUILD/owtools/owsparse}
 RC_BOUND=${RC_BOUND:-600}
 
+pool_id_of() {
+  ceph osd pool ls detail -f json | python3 -c 'import json,sys
+print([p["pool_id"] for p in json.load(sys.stdin) if p["pool_name"]==sys.argv[1]][0])' "$1"
+}
+
 rc_init() {
   scenario_init "$@"
   case $MODE in
@@ -159,19 +164,20 @@ for n in osds:
     ok = ok and c.get("pass", False)
     per[n] = {k: c.get(k) for k in ("pass", "error", "h", "items_before", "items_after",
                                     "released", "released_bytes", "early_count", "late_count",
-                                    "due_present", "never", "rerecord", "early", "late")}
+                                    "due_present", "never", "rerecord", "early", "late",
+                                    "late_strict", "present_by_kind_role")}
 print(json.dumps({"pass": ok, "per_osd": per}))
 EOF
 }
 
-# rc_statfs OUT: BlueStore statfs per OSD (`perf dump`: bluestore_allocated and
-# bluestore_stored) plus `ceph df` pool figures, for "space returns"
+# rc_statfs OUT: BlueStore statfs per OSD (`perf dump bluestore`: allocated and
+# stored) plus `ceph df` pool figures, for "space returns"
 rc_statfs() {
   local n res="{\"osd\": {"
   for n in $(osd_ids); do
     res+="\"$n\": $(ceph tell "osd.$n" perf dump bluestore -f json | python3 -c '
 import json,sys; b = json.load(sys.stdin)["bluestore"]
-print(json.dumps({k: b[k] for k in ("bluestore_allocated", "bluestore_stored")}))'),"
+print(json.dumps({k: b.get(k) for k in ("allocated", "stored")}))'),"
   done
   res="${res%,}}, \"df\": $(ceph df -f json)}"
   echo "$res" > "$1"

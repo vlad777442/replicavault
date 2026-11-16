@@ -3,7 +3,7 @@
 # partial release). Runs on the ow build first (nothing may be released there), then rc.
 #
 # Per run, two new pools P (8 PGs) and D (4 PGs), size 3. The policy file gives them
-# windows T1 T2 0 (default 20m 5m); [default] stays long, so nothing else on the
+# windows T1 T2 0 (default 40m 5m); [default] stays long, so nothing else on the
 # cluster (the existing vault) becomes due.
 #   1. write 40 objects of 256 KiB to P and 12 to D;
 #   2. stray: upmap one PG of P off its third OSD and back again (two stray copies,
@@ -18,14 +18,19 @@
 #   7. once the T2 items are due and no T1 item is (s1, about 11 min of vault time
 #      after the epoch start): scan with data plus a restore from each primary, and
 #      check no early release against s0;
-#   8. once every item is due plus the release bound (s2, about 36 min): every item
+#   8. once every item is due plus the release bound (s2, about 56 min): every item
 #      released, nothing early, space returned, quick fsck clean.
 # The checks read the disk (vault-scan.py, rcexpiry.py, owrestore.py), never the log.
 source "$(dirname "$0")/rcommon.sh"
 RUNS=1
-rc_init r01-expiry "$@"
+# r02 (asymmetric windows) is this scenario with R01_NAME=r02-asymmetric and
+# R01_STRICT_ROLES=1: at s1, between T2 and T1, every T2 item due 60 s before the scan
+# is gone (late_strict empty) and every T1 item is still there (no early release),
+# and the restores come from the primaries alone
+R01_NAME=${R01_NAME:-r01-expiry}
+rc_init "$R01_NAME" "$@"
 
-T1=${R01_T1:-1200}   # seconds
+T1=${R01_T1:-2400}   # seconds; a scan of 6 OSDs takes about 10 min, and s1 must end before any T1 item is due
 T2=${R01_T2:-300}
 S1_AT=${R01_S1_AT:-660}           # vault seconds after the epoch start
 S2_AT=${R01_S2_AT:-$(( T1 + EPOCH_S + RC_BOUND + 120 ))}
@@ -61,7 +66,8 @@ EOF
 d = json.load(sys.stdin); d = d.get("pg_stats", d) if isinstance(d, dict) else d
 p = max(d, key=lambda p: p["stat_sum"]["num_objects"]); print(p["pgid"], *p["acting"])')
   read -r SPG A0 A1 A2 <<<"$spg"
-  Y=$(for n in $(osd_ids); do [[ $n != "$A0" && $n != "$A1" && $n != "$A2" ]] && echo "$n"; done | head -1)
+  Y=$(python3 -c 'import sys; a = set(sys.argv[1:4]); print([n for n in sys.argv[4:] if n not in a][0])' \
+      "$A0" "$A1" "$A2" $(osd_ids))
   note stray "{\"pg\": \"$SPG\", \"from\": $A2, \"to\": $Y}"
   ceph osd pg-upmap-items "$SPG" "$A2" "$Y" >/dev/null || die "upmap $SPG"
   sleep 5; wait_clean 900 || die "not clean after upmap"
@@ -155,14 +161,14 @@ t = sys.stdin.read(); print(json.dumps({"pass": t.count("fsck success") == int(s
   remain=$(python3 -c 'import json,sys; print(sum(json.load(open(sys.argv[1]))["total"].values()))' "$WORK/kinds-s2-$run.json")
 
   for f in scan-s0-$run scan-s1-$run scan-s2-$run restore-s1-$run check-s1-$run check-s2-$run; do
-    mkdir -p "$RESULTS/logs/r01-$TS-r$run"
-    cp "$WORK"/$f-*.json* "$RESULTS/logs/r01-$TS-r$run/" 2>/dev/null || true
+    mkdir -p "$RESULTS/logs/$R01_NAME-$TS-r$run"
+    cp "$WORK"/$f-*.json* "$RESULTS/logs/$R01_NAME-$TS-r$run/" 2>/dev/null || true
   done
-  cp "$WORK"/{kinds,statfs,counters}-*"$run".json "$WORK/policy.conf" "$RESULTS/logs/r01-$TS-r$run/" 2>/dev/null || true
+  cp "$WORK"/{kinds,statfs,counters}-*"$run".json "$WORK/policy.conf" "$RESULTS/logs/$R01_NAME-$TS-r$run/" 2>/dev/null || true
 
   rc_run_end "$(python3 - "$RC" "$check1" "$check2" "$content0" "$content1" "$restore1" "$fsck2" "$remain" \
       "$WORK/kinds-s0-$run.json" <<'EOF'
-import json, sys
+import json, os, sys
 rc = sys.argv[1] == "true"
 c1, c2, k0 = json.loads(sys.argv[2]), json.loads(sys.argv[3]), json.load(open(sys.argv[9]))
 con0, con1, res1, fsck = (json.loads(x) if x else {"pass": False, "error": "no output"}
@@ -181,9 +187,21 @@ r = {"rc": rc, "all_kinds_created": {"pass": all_kinds, "made": made},
      "no_early_release_s1": c1, "no_early_release_s2": c2,
      "content_s0": con0, "content_s1": con1, "restore_s1": res1, "quick_fsck_s2": fsck,
      "items_remaining_s2": remain}
+strict = os.environ.get("R01_STRICT_ROLES") == "1"
+if rc and strict:
+    ls = {}
+    for v in c1["per_osd"].values():
+        for k, n in (v.get("late_strict") or {}).items():
+            ls[k] = ls.get(k, 0) + n
+    t1_present = sum(n for v in c1["per_osd"].values()
+                     for k, n in (v.get("present_by_kind_role") or {}).items()
+                     if k.startswith(("delete:primary", "record:primary", "recovery", "retired")))
+    r["roles_s1"] = {"pass": not ls and t1_present > 0, "t2_due_still_present": ls,
+                     "t1_items_present": t1_present}
 if rc:
     r["pass"] = (all_kinds and c1["pass"] and c2["pass"] and con0["pass"] and con1["pass"]
-                 and res1["pass"] and fsck["pass"] and remain == 0)
+                 and res1["pass"] and fsck["pass"] and remain == 0
+                 and r.get("roles_s1", {"pass": True})["pass"])
 else:
     # ow baseline: nothing released at all; s2's late check does not apply
     r["pass"] = (all_kinds and c1["pass"] and c2["pass"] and con0["pass"] and con1["pass"]

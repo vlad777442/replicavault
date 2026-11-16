@@ -47,3 +47,43 @@ So the OSDs' epochs drift apart: by 0.1 % of their run time, and by the downtime
   - wait until every OSD has entered a new epoch, and check after the workload that none has left it;
   - give each OSD's expectations the start of that OSD's own epoch (`"start"`, which `owrestore.py` now
     accepts).
+
+## r01 on ow (baseline): pass
+
+`results/rc/r01-expiry-20261116T091338.json`; scans, checks and restores are in
+`results/rc/logs/r01-20261116T091338-r1/`. Pools 66 (P) and 67 (D), windows 1200 s and 300 s; 48 min.
+
+- **Every kind was created.** Per OSD, summed:
+  - deletes: 11 as primary, 11 as retainer;
+  - 1 recovery delete;
+  - 16 stray entries, from an upmap of PG 66.5 off osd.3 and back;
+  - 140 records;
+  - 12 retired collections holding 36 objects.
+- **Nothing was released** at s1 or s2, on any OSD. That is what ow should do, and the checker's `--baseline`
+  mode confirmed it: 227 items stayed.
+- **Content:** 39 entries and 36 retired objects matched the client checksums, at s0 and at s1.
+- **Restore at s1:** 42/42 exact, 21 objects from each of primary and retainer.
+- **Quick fsck at s2:** clean on all 6 OSDs.
+- **The batch deep fsck was skipped** (`RV_DEEP_FSCK_BATCH=0`). With the existing vault it takes about 9 h; it
+  runs per batch on rc.
+
+**Harness fixes made on the way.** These were script errors, not test results:
+- `pool_id_of` was missing from `rcommon.sh`;
+- a `set -e`/`pipefail` exit in the stray target choice;
+- the BlueStore perf keys are `allocated` and `stored`.
+
+The first two attempts died early and left empty pools. They were removed after an fsid check, which left 12
+empty retired collections (ow retires them).
+
+**Timing:** a scan of 6 OSDs takes 9–11 min (stop, FUSE mount, scan, restart, wait clean), about 1 m 50 s per OSD with
+the quick fsck. s1 must finish before the first T1 item is due, so r01's default T1 is now 2400 s. S2 then comes
+about 56 min after the epoch start.
+
+**r02** (asymmetric windows) is r01 run with `R01_NAME=r02-asymmetric R01_STRICT_ROLES=1`. At s1 it also requires:
+- every T2 item due 60 s before the scan is gone (`late_strict` empty);
+- the T1 items are still there;
+- the restores come from the primaries alone.
+
+**Order:** every r-scenario's ow baseline runs before the cluster switches to rc. Going back from rc to ow would be
+a downgrade within a window, which the deployment rules forbid. It would also re-name record epochs by the wall
+clock. Exception: r11's destructive ow parts run after the large-vault release, as Vlad decided.

@@ -203,6 +203,8 @@ def main():
     ap.add_argument("--after", required=True)
     ap.add_argument("--before")
     ap.add_argument("--bound", type=int, default=600)
+    ap.add_argument("--strict", type=int, default=60,
+                    help="report (not fail) items present whose due time + STRICT s <= H")
     ap.add_argument("--baseline", action="store_true",
                     help="a build before rc (ow): no vault clock; any release fails")
     a = ap.parse_args()
@@ -218,13 +220,18 @@ def main():
     cur = build(after, pol, legacy)
     res = {"h": H, "legacy_vt": legacy, "items_after": len(cur), "kinds_after": {},
            "due_present": 0, "late": [], "early": [], "rerecord": [], "released": {},
-           "released_bytes": 0, "never": 0}
+           "released_bytes": 0, "never": 0, "late_strict": {}, "present_by_kind_role": {}}
     for it in cur.values():
         res["kinds_after"][it["kind"]] = res["kinds_after"].get(it["kind"], 0) + 1
+        kr = "%s:%s" % (it["kind"], it.get("role", ""))
+        res["present_by_kind_role"][kr] = res["present_by_kind_role"].get(kr, 0) + 1
         if it["due"] == NEVER or a.baseline:
             res["never"] += 1
         elif it["due"] <= H:
             res["due_present"] += 1
+            if it["due"] + a.strict * NS <= H:
+                kr = "%s:%s" % (it["kind"], it.get("role", ""))
+                res["late_strict"][kr] = res["late_strict"].get(kr, 0) + 1
             if it["due"] + a.bound * NS <= H:
                 res["late"].append({"key": list(it["key"]), "kind": it["kind"],
                                     "due": it["due"], "late_s": (H - it["due"]) / NS})
