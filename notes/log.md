@@ -886,3 +886,48 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
     therefore take epoch numbers that ow already used for the same object. Here, the only objects written on rc are
     in the new latency pool, which has no ow records.
   - Both effects go into the deployment rule above: no pre-rc OSD on a store an rc binary has opened.
+- **Large release done, pass** (`results/rc/large-release-20261117T070444.json`, logs in
+  `results/rc/logs/large-release-20261117T070444/`). Report-only figures:
+
+  | OSD | allocated before → after (free-dump) | deep fsck before → after | meta objects before → after |
+  |---|---|---|---|
+  | 0 | 98.0 → 45.7 GiB | 2535 → 771 s | 45,459 → 4,604 |
+  | 1 | 87.6 → 37.6 GiB | 2527 → 689 s | 43,696 → 5,240 |
+  | 2 | 99.0 → 25.5 GiB | 2424 → 373 s | 55,233 → 2,591 |
+  | 3 | 56.4 → 12.0 GiB | 1901 → 515 s | 39,226 → 5,337 |
+  | 4 | 73.4 → 5.4 GiB | 2337 → 297 s | 57,092 → 5,225 |
+  | 5 | 54.5 → 5.2 GiB | 1957 → 499 s | 41,619 → 4,392 |
+
+  - **Freed: 337.6 GiB** (free-dump before and after). The log lines total 460.3 GiB, but a record's logged bytes
+    are its logical size, not its allocation.
+  - **Released:** 392,289 objects in 2 h 36 min (from the first to the last release line), 7–10 objects/s per OSD
+    averaged over that time. Most of the space was back within ~45 min; the tail was the held ow records.
+    - 128,247 retired-collection objects;
+    - 210,286 records;
+    - 48,450 strays;
+    - 5,292 deleted-object entries;
+    - 14 recovery deletes.
+  - **Checks:**
+    - early = 0: no release line before its OSD's start + 2400 s;
+    - no release with r ≠ 0;
+    - no line whose expiry is after its own now_vt;
+    - deep fsck clean on all six, before and after.
+  - **Left in the vault (census):** only records, plus 2 control objects per OSD (clock and counters).
+    - every OSD keeps 1,263–4,003 ow records of the last held epochs, with 0 retained bytes;
+    - osd.3–5 also keep the latency pool's own rc records, 37–55 MiB, which are not due yet.
+  - **Client latency** (4 KiB zipf writes, iodepth 16, 300 s per run, pool on osd.3–5):
+
+    | phase | runs | IOPS | p50 | p99 |
+    |---|---|---|---|---|
+    | before release | a1, a2 | 114, 162 | 69.7, 14.1 ms | 558, 484 ms |
+    | during release | b1–b4 | 169–180 | 12.4–13.0 ms | 401–443 ms |
+    | after release | c1, c2 | 169, 168 | 13.4, 12.9 ms | 430, 422 ms |
+
+    No release effect is visible. a1 is an outlier, as in r10.
+  - **Recovery:** with the ratios at 0.95 / 0.90 / 0.85 and the flags cleared, the cluster was clean in 579 s
+    (829 PGs). Every flag is now cleared, including noout. The latency pool, the rule `rvlat` and the device class
+    are removed. The latency pool's PGs are retired on osd.3–5 and will be released at T1.
+  - **Release bound (design decision 10):** not measurable on this vault. These OSDs each had 55–76 k due items,
+    beyond the 10,000-object bound, and the epoch hold of the ow records spread the end of release over 2 h.
+- **Now on rc, for good:** `ceph-osd.build` = rc b58dd6c. Policy `[default] windows = 3736s 3736s 0`. r01–r10 on
+  rc, r11 and the regression are next; the regression gets long windows.
