@@ -15,8 +15,14 @@
 #           ceph-bluestore-tool (its fsck is the rc one, unchanged; fsck does not go through
 #           BlueStore::_mount, so no rc vault clock starts) and the ow objectstore tool,
 #           mounted read-only (the rc tool would start the store's vault clock)
-#  boot     policy: default windows RLR_T1 RLR_T1 0 (2400 s), no pool sections; ceph-osd.rc
-#           installed; every OSD started; each OSD's rv clock dump right after it is up
+#  boot     policy: default windows T1 T1 0, no pool sections; ceph-osd.rc installed; every OSD
+#           started; each OSD's start time and rv clock dump. T1 = RLR_PROMISE (2400 s) plus
+#           the largest H - legacy_vt over the OSDs (+60 s): r08's g06 (i) step scanned the
+#           ow stores with the rc objectstore tool on 2026-11-16, which started their vault
+#           clocks then, so legacy_vt predates the first rc boot by up to ~21 min and ow
+#           entries made after those scans carry it too. With that T1 every legacy entry is
+#           held at least RLR_PROMISE of vault time after its OSD's first rc boot; the early
+#           check is that no release line comes before an OSD's start + RLR_PROMISE
 #  lat-a    latency pool on osd.3-5 only (device class rvlat and its own rule; rule 0
 #           takes "default" without a class, so no existing PG mapping changes, which is
 #           checked): an RBD image of RLR_IMG_GIB GiB, filled; r10's fio job (4 KiB zipf
@@ -32,7 +38,7 @@
 set -uo pipefail
 source "$(dirname "$0")/../lib.sh"
 SD=$RV_ROOT/scripts/scenarios
-T1=${RLR_T1:-2400}
+PROMISE=${RLR_PROMISE:-2400}
 IMG_GIB=${RLR_IMG_GIB:-1}
 RUNTIME=${RLR_RUNTIME:-300}
 B_RUNS=${RLR_B_RUNS:-4}
@@ -114,14 +120,15 @@ zipf() {  # zipf TAG: one timed latency run
   echo "{\"tag\": \"$1\", \"start\": $t0, \"end\": $(date +%s)}" >> "$DIR/fio-runs.jsonl"
   log "fio $1 done"
 }
-release_lines() { python3 "$SD/rlrstats.py" stats "$CEPH_BUILD/out" "$DIR/log-offsets.json" "$DIR/boot.json" "$T1" \
+release_lines() { python3 "$SD/rlrstats.py" stats "$CEPH_BUILD/out" "$DIR/log-offsets.json" "$DIR/boot.json" "$PROMISE" \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["lines"])'; }
 pg_up_sets() { ceph pg ls -f json | python3 -c 'import json,sys
 d = json.load(sys.stdin); d = d.get("pg_stats", d) if isinstance(d, dict) else d
 print(json.dumps(sorted([p["pgid"], p["up"]] for p in d)))'; }
 
 rv_require_cluster
-log "large release: dir $DIR, from $FROM, T1 $T1 s"
+[[ -s $DIR/t1 ]] && T1=$(cat "$DIR/t1")
+log "large release: dir $DIR, from $FROM, promise $PROMISE s, T1 ${T1:-(set at boot)}"
 
 if run_phase before; then
   ceph osd dump | grep -E '^flags' | grep -q norecover || die "norecover is not set"
@@ -134,6 +141,19 @@ fi
 
 if run_phase boot; then
   rv_require_cluster
+  # every OSD is stopped: each store's persisted clock, read with the ow tool (no vault clock)
+  lag=0; rm -f "$DIR/clock-offline.jsonl"
+  for n in $(osd_ids); do
+    o=$("$COT" --no-mon-config --data-path "$CEPH_BUILD/dev/osd$n" --op meta-list 2>/dev/null | grep '"rvctl_clock"')
+    [[ -z $o ]] && { echo "{\"osd\": $n, \"clock\": null}" >> "$DIR/clock-offline.jsonl"; continue; }
+    h=$("$COT" --no-mon-config --data-path "$CEPH_BUILD/dev/osd$n" --pgid meta "$o" get-omap h 2>/dev/null)
+    l=$("$COT" --no-mon-config --data-path "$CEPH_BUILD/dev/osd$n" --pgid meta "$o" get-omap legacy_vt 2>/dev/null)
+    [[ $h =~ ^[0-9]+$ && $l =~ ^[0-9]+$ ]] || die "osd.$n: unreadable rvctl_clock (h=$h legacy_vt=$l)"
+    echo "{\"osd\": $n, \"h_ns\": $h, \"legacy_vt_ns\": $l, \"lag_s\": $(( (h - l) / 1000000000 ))}" >> "$DIR/clock-offline.jsonl"
+    (( (h - l) / 1000000000 + 1 > lag )) && lag=$(( (h - l) / 1000000000 + 1 ))
+  done
+  T1=$(( PROMISE + lag + 60 )); echo "$T1" > "$DIR/t1"
+  log "largest H - legacy_vt: ${lag}s; T1 = $T1 s"
   printf '[global]\nversion = 1\n[default]\nwindows = %ss %ss 0\n' "$T1" "$T1" > "$DIR/policy.conf"
   sudo -n install -d -o root -g root -m 0755 "$(dirname "$POLICY")"
   sudo -n install -o root -g root -m 0644 "$DIR/policy.conf" "$POLICY.new" && sudo -n mv -f "$POLICY.new" "$POLICY" || die "policy install"
@@ -148,9 +168,10 @@ if run_phase boot; then
   done
   echo "${offs%,}}" > "$DIR/log-offsets.json"
   for n in $(osd_ids); do
+    w0=$(date +%s.%N)
     restart_osd "$n"
     c=$(ceph tell "osd.$n" rv clock dump -f json) || die "osd.$n: no rv clock dump"
-    boot+="\"$n\": {\"wall\": $(date +%s.%N), \"clock\": $c},"
+    boot+="\"$n\": {\"start_wall\": $w0, \"wall\": $(date +%s.%N), \"clock\": $c},"
   done
   echo "${boot%,}}" > "$DIR/boot.json"
   rv_check_osd_binaries || die "some OSD runs a stale binary"
@@ -181,7 +202,7 @@ sys.exit(0 if d and all(p["state"].startswith("active+clean") for p in d) else 1
   zipf a1; zipf a2
   due=$(python3 -c 'import json,sys
 b = json.load(open(sys.argv[1]))
-print(min(v["wall"] - (v["clock"]["vt_ns"] - v["clock"]["legacy_vt_ns"]) / 0.999 / 1e9 for v in b.values()) + float(sys.argv[2]))' "$DIR/boot.json" "$T1")
+print(min(v["start_wall"] for v in b.values()) + float(sys.argv[2]))' "$DIR/boot.json" "$PROMISE")
   (( $(date +%s) < ${due%.*} )) || log "WARNING: phase A ended after the first OSD's due time"
 fi
 
@@ -193,7 +214,7 @@ if run_phase release; then
   sampler=$!
   due=$(python3 -c 'import json,sys
 b = json.load(open(sys.argv[1]))
-print(int(min(v["wall"] - (v["clock"]["vt_ns"] - v["clock"]["legacy_vt_ns"]) / 0.999 / 1e9 for v in b.values()) + float(sys.argv[2])))' "$DIR/boot.json" "$T1")
+print(int(min(v["start_wall"] for v in b.values()) + float(sys.argv[2])))' "$DIR/boot.json" "$PROMISE")
   w=$(( due - $(date +%s) )); (( w > 0 )) && { log "first legacy due in ${w}s"; sleep "$w"; }
   for i in $(seq 1 120); do (( $(release_lines) > 0 )) && break; sleep 10; done
   log "release started: $(release_lines) lines"
@@ -242,9 +263,9 @@ if run_phase recover; then
 fi
 
 if run_phase report; then
-  python3 "$SD/rlrstats.py" stats "$CEPH_BUILD/out" "$DIR/log-offsets.json" "$DIR/boot.json" "$T1" > "$DIR/release-stats.json"
+  python3 "$SD/rlrstats.py" stats "$CEPH_BUILD/out" "$DIR/log-offsets.json" "$DIR/boot.json" "$PROMISE" > "$DIR/release-stats.json"
   out=$RV_ROOT/results/rc/large-release-$TS.json
-  python3 - "$DIR" "$out" "$T1" "$(cat "$CEPH_BUILD/bin/ceph-osd.build")" <<'EOF'
+  python3 - "$DIR" "$out" "$PROMISE" "$(cat "$CEPH_BUILD/bin/ceph-osd.build")" <<'EOF'
 import glob, json, os, sys
 d, out, t1, marker = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 def jl(p):
@@ -273,7 +294,8 @@ for t, v in lat.items():
     if rel.get("first") is not None:
         v["release_overlap"] = round(max(0, min(v["end"], rel["last"]) - max(v["start"], rel["first"])) / max(1, v["end"] - v["start"]), 3)
 fsck_ok = all(r["fsck_pass"] for r in fb.values()) and all(r["fsck_pass"] for r in fa.values()) and len(fb) == len(fa) == len(osds)
-res = {"scenario": "large-release", "timestamp": os.path.basename(d), "osd_build_marker": marker, "t1_s": t1,
+res = {"scenario": "large-release", "timestamp": os.path.basename(d), "osd_build_marker": marker, "promise_s": t1,
+       "t1_s": int(open(d + "/t1").read()), "clock_offline": jl(d + "/clock-offline.jsonl"),
        "dir": d, "per_osd": per, "freed_total": sum(v["freed"] or 0 for v in per.values()),
        "release": rel, "latency": lat, "census_before": census_sum(jl(d + "/before-census.jsonl")),
        "census_after": census_sum(jl(d + "/after-census.jsonl")), "deep_fsck_pass": fsck_ok,

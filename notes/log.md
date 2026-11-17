@@ -838,3 +838,29 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
     run 2;
   - r03's ow reproduction has to run later on a separate, recreated OSD running ow, like r11's destructive ow parts.
     It is still blocked on libfaketime.
+- **Finding: rc vault clocks already existed on the ow stores before the first rc boot** (08:00). The before-census
+  of osd.0 listed one `rvctl_clock`.
+  - **Cause, a harness error:** `g06-stray-attack.sh:158` and `gcommon.sh:127` ran `vault-scan.py` with
+    `$CEPH_BUILD/bin/ceph-objectstore-tool`. Since 11-15 that is the rc tool, and an rc BlueStore mount starts
+    the vault clock (`_rv_clock_start` from `_mount`, verified in the rc diff). r08 runs g06 (i) and scanned every
+    OSD on 2026-11-16 from 16:25. rcommon.sh had used the ow tool from the start, but g06 and gcommon had not been
+    switched.
+  - **Persisted clocks** (read offline with the ow tool, omap of `rvctl_clock`), H − legacy_vt: osd.0 781 s,
+    osd.2 1275 s, osd.3 626 s, osd.4 973 s, osd.5 786 s; osd.1 not yet read.
+  - **Effect:** every ow entry made after those scans is legacy, with vt = that early `legacy_vt`. With T1 = 2400 s
+    it would have been released only 1125–1775 s of vault time after the first rc boot, against the design's
+    promise of a full window from the first rc boot (design §3.2). Nothing was released, since rc had not
+    booted yet.
+  - **Done:**
+    - the run will stop after its "before" phase, with nothing started: the rc install `mv` fails on a directory
+      left at `bin/ceph-osd.new`;
+    - the boot phase now reads each store's clock offline and sets T1 = 2400 + max(H − legacy_vt) + 60 s, so every
+      legacy entry is held at least 2400 s of vault time after its OSD's first rc start;
+    - the early check is now "no release line before that OSD's start + 2400 s", using wall-clock start times,
+      not derived ones;
+    - g06 and gcommon now scan with the ow tool (`RV_SCAN_COT`).
+    The run resumes with `RLR_FROM=boot RLR_DIR=/data/rc-large/20261117T070444`.
+  - **For the report:** this is the downgrade rule seen from the other side. A store opened by an rc binary,
+    even a tool, has started its window clock. Running ow on it afterwards makes legacy entries whose vt
+    predates them. So the deployment rule should also say: never open a store with an rc tool and then keep
+    running a pre-rc OSD on it.

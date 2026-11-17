@@ -155,7 +155,7 @@ g06_scan() {
   for n in $(osd_ids); do
     osd_pid "$n" >/dev/null || { log "osd.$n not running; not scanned"; continue; }
     kill_osd "$n" TERM >/dev/null 2>&1
-    python3 "$SCEN_DIR/../vault-scan.py" "$CEPH_BUILD/bin/ceph-objectstore-tool" "$CEPH_BUILD/dev/osd$n" \
+    python3 "$SCEN_DIR/../vault-scan.py" "${RV_SCAN_COT:-$CEPH_BUILD/bin/ceph-objectstore-tool.ow}" "$CEPH_BUILD/dev/osd$n" \
       "$n" "$WORK/mnt$n" --retired --pg-objects --pgids "$PGIDS" >> "$out" || log "scan of osd.$n failed"
     restart_osd "$n" >/dev/null 2>&1 || die "osd.$n failed to restart after scan"
   done

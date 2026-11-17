@@ -6,11 +6,13 @@ callback, so a line means the release is durable.
   rlrstats.py sample OUT.jsonl LOGDIR OFFSETS.json STOPFILE CEPH CONF
       every 60 s until STOPFILE exists: one line with, per OSD, the release lines,
       objects and bytes since OFFSETS (cumulative) and BlueStore `allocated`
-  rlrstats.py stats LOGDIR OFFSETS.json BOOT.json T1_S
+  rlrstats.py stats LOGDIR OFFSETS.json BOOT.json PROMISE_S
       per OSD and in total: objects, bytes, legacy items, kinds, first and last release,
-      rate; early = a line before the OSD's first rc boot + T1. Vault time runs at
-      0.999x running time from legacy_vt, so no legacy item is due before wall
-      boot + T1; items made after boot are due later still.
+      rate; early = a line before the OSD's first rc start (BOOT.json start_wall) +
+      PROMISE_S. The policy's T1 covers PROMISE_S plus the vault time the store's clock
+      had run before that start (H - legacy_vt), and vault time runs at 0.999x running
+      time, so no legacy item is due before then; items made after the start are due
+      later still.
 """
 import datetime
 import json
@@ -77,9 +79,7 @@ def stats(logdir, offsets, boot, t1):
            "expiry_after_now": 0, "first": None, "last": None, "per_kind": {}, "per_osd": {}}
     for n, off in offs.items():
         b = boot[n]
-        c = b["clock"]
-        # first rc boot on the wall clock, from the clock dump taken at wall b["wall"]
-        boot_wall = b["wall"] - (c["vt_ns"] - c["legacy_vt_ns"]) / 0.999 / 1e9
+        boot_wall = b["start_wall"]
         due = boot_wall + t1
         o = {"objects": 0, "bytes": 0, "lines": 0, "legacy_objects": 0, "early": 0, "first": None, "last": None,
              "boot_wall": round(boot_wall, 1), "legacy_due_wall": round(due, 1), "early_examples": []}
