@@ -864,3 +864,25 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
     even a tool, has started its window clock. Running ow on it afterwards makes legacy entries whose vt
     predates them. So the deployment rule should also say: never open a store with an rc tool and then keep
     running a pre-rc OSD on it.
+- **Large release, progress at 14:00:**
+  - **Boot:** all six OSDs came up on rc at 11:10–11:12, with T1 = 3736 s (the largest H − legacy_vt was 1276 s, on
+    osd.2).
+  - **Device-class check:** the first run of this check was a false alarm. Its "before" snapshot came 3 s after
+    osd.5 came up, and the mgr's PG stats still lacked osd.5 in 93 up sets: every difference was "+ osd.5", and all
+    797 later matched the "after" snapshot. The check now waits for two snapshots 20 s apart to agree.
+  - **First release:** 11:51:30, on osd.2, 88 s after its promise point.
+  - **Allocated, before → now:** osd.0 98.0 → 45.7 GiB, osd.1 87.6 → 37.6, osd.2 99.0 → 25.5, osd.3 57.4 → 11.9,
+    osd.4 74.4 → 5.3, osd.5 55.5 → 5.1 (BlueStore perf, sampled). Most of it was gone by 12:40.
+  - **Checks so far:** no early release, no release with r ≠ 0, and no line whose expiry is after its own now_vt.
+- **The release ends slowly, because of the same rc-tool scan: held records, over-retention only.**
+  - Legacy records go in bursts, one every 300 s. A record of the current or previous epoch is held, and ow named its
+    records by the wall clock: wall epochs up to about 5982987 (11-16 23:17).
+  - These stores' vault clocks had started at 16:25 on 11-16 and ran only during mounts, so vault time is now about
+    2.7 h behind the wall, around epoch 5982955. The ow records of the later epochs are released as vault time
+    passes through them.
+  - Had the first rc mount been the first rc boot, V0 = max(wall, (E_max + 1) × es) would have put every legacy record
+    in an older epoch (design §3.2).
+  - **A second effect, not hit in this run:** `epoch_min` was also computed at the 16:25 mount. New rc records can
+    therefore take epoch numbers that ow already used for the same object. Here, the only objects written on rc are
+    in the new latency pool, which has no ow records.
+  - Both effects go into the deployment rule above: no pre-rc OSD on a store an rc binary has opened.

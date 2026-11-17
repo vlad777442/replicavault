@@ -125,6 +125,18 @@ release_lines() { python3 "$SD/rlrstats.py" stats "$CEPH_BUILD/out" "$DIR/log-of
 pg_up_sets() { ceph pg ls -f json | python3 -c 'import json,sys
 d = json.load(sys.stdin); d = d.get("pg_stats", d) if isinstance(d, dict) else d
 print(json.dumps(sorted([p["pgid"], p["up"]] for p in d)))'; }
+# stable_up_sets OUT: the mgr's PG stats lag the osdmap (an OSD that came up seconds ago is
+# missing from up sets), so take snapshots 20 s apart until two agree
+stable_up_sets() {
+  local i prev cur
+  prev=$(pg_up_sets)
+  for i in $(seq 1 30); do
+    sleep 20; cur=$(pg_up_sets)
+    [[ $cur == "$prev" ]] && { echo "$cur" > "$1"; return 0; }
+    prev=$cur
+  done
+  die "PG up sets not stable after 10 min"
+}
 
 rv_require_cluster
 [[ -s $DIR/t1 ]] && T1=$(cat "$DIR/t1")
@@ -180,13 +192,12 @@ fi
 
 if run_phase lat-a; then
   rv_require_cluster
-  pg_up_sets > "$DIR/up-before-class.json"
+  stable_up_sets "$DIR/up-before-class.json"
   for n in $LAT_OSDS; do
     ceph osd crush rm-device-class "osd.$n" >/dev/null && ceph osd crush set-device-class rvlat "osd.$n" >/dev/null || die "class osd.$n"
   done
-  ceph osd crush rule create-replicated rvlat default osd rvlat >/dev/null || die "rule rvlat"
-  sleep 10
-  pg_up_sets > "$DIR/up-after-class.json"
+  ceph osd crush rule ls | grep -qx rvlat || ceph osd crush rule create-replicated rvlat default osd rvlat >/dev/null || die "rule rvlat"
+  stable_up_sets "$DIR/up-after-class.json"
   cmp -s "$DIR/up-before-class.json" "$DIR/up-after-class.json" || die "the device class change moved PGs (see $DIR/up-*.json)"
   ceph osd pool create "$LAT" 32 32 replicated rvlat >/dev/null || die "create $LAT"
   ceph osd pool set "$LAT" pg_autoscale_mode off >/dev/null
