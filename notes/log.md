@@ -773,3 +773,36 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
   within one invocation). So the regression runs with long windows, and only r01–r10 use short ones, in
   `[pool N]` sections. `[default]` stays long, so the legacy vault is released only in its own, measured test.
 - **Next:** r01 on ow (baseline: nothing released), then r02–r11 scripts, each on ow first.
+
+## 2026-11-16 (night) — ow baselines; STOP: the cluster ran out of space
+
+- **ow baselines that pass:** r02, r04 (rerun after a harness fix), r05, r07, r08 (first form, with `osd out`/`in`),
+  r09 and r10 (`results/rc/`). r06 passed run 2 of 2; run 1 failed on a checker bug (vault entries looked up with
+  `--op list`, which leaves out meta), since fixed. Workspace commit `6bbcca8` on main; **the push failed: GitHub
+  authentication** ("Repository not found"; no credential helper on node0 any more).
+- **r03 is blocked:** stepping one OSD's wall clock needs libfaketime, and installing it on node5 was refused by the
+  session's permission check (`notes/rc/phase3.md`).
+- **STOP at 23:17.** During the r08 rerun's g06 (i) step, osd.2 aborted on the failsafe check while receiving a
+  recovery push (`ReplicatedBackend.cc:909`, `_do_pull_response`, "Out of space (failsafe)"; osd.2.log line
+  4787052, 22:58:38; verified in the log). The r08 rerun died, and the r06 rerun refused to start (an OSD down).
+  - **OSD fullness:** osd.0 98 %, osd.1 88 %, osd.4 75 %, osd.3 59 %, osd.5 57 %, osd.2 down. The vstart full
+    ratios are 0.99, so Ceph's FULL handling never stopped the writes before failsafe. On ow nothing is ever
+    released, so every baseline's entries stayed: r06's 8 GiB fill pools, r07's 6 GiB of V, r10's image and
+    retired pool, all on top of the 223 GiB legacy vault. g06 (i) then marks an OSD out, and the size-1 fill
+    pools pinned to it move onto the others.
+  - **Host disk:** `/data` (932 G) is 99 % full, 17 G free. The OSD block files are 468 G, logs 13 G
+    (`mon.a.log` 3.4 G), and `/data/zc.old-0834e292` 366 G plus `/data/zc.pgd-649c7dbd` 23 G (copies of earlier
+    clusters, not mine to remove). The MON reports MON_DISK_CRIT (1 % available).
+  - **Done, reversible:** `noout`, `norecover`, `nobackfill`, `norebalance` are set, so nothing moves. Nothing is
+    running. No data was deleted.
+- **Options for Vlad:**
+  1. **Free host space:** remove or move `/data/zc.old-0834e292` (366 G) and/or the old logs. This doesn't fix
+     the OSDs.
+  2. **Switch to rc now and run the large release** (decision 11): it frees the vault, the only way to get OSD
+     space back on this cluster. But osd.0 is at 98 %, osd.2 is down, and the "before" deep-fsck timings would be
+     taken on a cluster in this state.
+  3. **Recreate the cluster** (decision 11 allows it if something misbehaves). The ow baselines already ran, and
+     the large release would then be measured on a new vault, or skipped.
+  I'd do 1 (if `zc.old` can go), then 2: bring osd.2 back with the flags still set, switch to rc with a short
+  `[default]` T1, and let release free the space. First, though, set the full ratios to Ceph's defaults (0.95 /
+  0.90 / 0.85), so FULL comes before failsafe. If release misbehaves, fall back to 3.
