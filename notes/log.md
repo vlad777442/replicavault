@@ -806,3 +806,35 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
   I'd do 1 (if `zc.old` can go), then 2: bring osd.2 back with the flags still set, switch to rc with a short
   `[default]` T1, and let release free the space. First, though, set the full ratios to Ceph's defaults (0.95 /
   0.90 / 0.85), so FULL comes before failsafe. If release misbehaves, fall back to 3.
+
+## 2026-11-17 — Vlad: remove zc.old, switch to rc and release
+
+- **Vlad's decision:** remove `/data/zc.old-0834e292`, then switch to rc and run the large release (option 1, then 2).
+- **Removed** `/data/zc.old-0834e292`, after checking it: a vstart cluster with fsid `0834e292-…`, not this
+  cluster's `0fabc9ec-…`. Nothing was mounted from it and no process used it; its `lib`/`bin` symlinks point into
+  `/data/ceph/build` and were removed as links. `/data` went from 16 G to 378 G free.
+- **Large release run started at 07:04**, with `scripts/scenarios/rc-large-release.sh` (dir
+  `/data/rc-large/20261117T070444`, log `/data/rc-large-release.log`). Phases, in order:
+  1. **Offline, before:** free-dump, a deep fsck (timed) and the census of every OSD. The tools are ow builds:
+     - the bluestore tool's fsck is unchanged on rc. fsck doesn't go through `BlueStore::_mount`, the only place
+       besides the clock thread that starts the vault clock (rc diff of `BlueStore.cc`, verified);
+     - the objectstore tool would start the rc clock if it were an rc build.
+  2. **Switch to rc:** policy `[default] windows = 2400s 2400s 0` with no pool sections, and `ceph-osd.rc` (b58dd6c)
+     installed and recorded as `use-build.sh` does, but without its clean check. The cluster can't get clean
+     before release frees space on osd.0 (98 %) and osd.2 (99.02 %, at failsafe).
+  3. **Client latency,** fio as in r10, on a pool limited to osd.3–5 through a device class `rvlat` and its own
+     rule. Rule 0 takes `default` with no class, and the script checks that no PG's up set changes. Runs: twice
+     before any legacy entry is due, back to back during release, and twice after.
+  4. **Wait for release to finish:** no release line for 10 min.
+  5. **Offline, after:** free-dump, deep fsck and census again.
+  6. **Recover:** full ratios to 0.95 / 0.90 / 0.85 first, then clear the flags and wait for clean.
+  - **Fail conditions:** an early release (any release line before that OSD's first rc boot + T1), an fsck error,
+    or an OSD that does not come back. Freed space is taken from free-dump and statfs, not from the log lines.
+- **First attempt aborted, harness:** `kill_osd` waits for the MON to mark the OSD down, and the MON never marks
+  the last OSD down. `stop_all` now waits for each process to exit, then runs `ceph osd down` for any OSD still
+  shown up. Nothing had been mounted or checked yet.
+- **What switching now gives up (no downgrade within a window):**
+  - the ow reruns of r08 (upmap form) and r06 run 1 aren't done. r08's first form passed on ow, and r06 passed its
+    run 2;
+  - r03's ow reproduction has to run later on a separate, recreated OSD running ow, like r11's destructive ow parts.
+    It is still blocked on libfaketime.
