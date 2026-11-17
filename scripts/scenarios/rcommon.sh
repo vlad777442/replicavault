@@ -108,7 +108,7 @@ c = json.load(open(sys.argv[1])); e = json.loads(sys.argv[2])
 print(int(min(((e[n] + 1) * v["epoch_seconds"] - v["vt_ns"] / 1e9) for n, v in c.items())))' "$WORK/clock-left.json" "$1"
 }
 
-# rc_scan TAG POOL_IDS(csv) [--data]: stop each OSD (noout), scan its vault entries and
+# rc_scan TAG POOL_IDS(csv) [--data]: stop each OSD (RC_SCAN_OSDS: only those) (noout), scan its vault entries and
 # records of those pools, its retired collections of those pools and its persisted clock
 # into $WORK/scan-TAG-N.jsonl, restart. Without --data the scan only lists (no data
 # reads); with it, each entry and retired object also gets its data sha256.
@@ -119,8 +119,8 @@ rc_scan() {
   local tag=$1 pools=$2 data=${3:-} n lo=(--list-only) out
   [[ $data == --data ]] && lo=()
   ceph osd set noout >/dev/null
-  for n in $(osd_ids); do
-    kill_osd "$n" TERM >/dev/null 2>&1
+  for n in ${RC_SCAN_OSDS:-$(osd_ids)}; do
+    if osd_pid "$n" >/dev/null; then kill_osd "$n" TERM >/dev/null 2>&1; fi   # (r06: already killed)
     python3 "$RCS/vault-scan.py" "$RC_COT" "$CEPH_BUILD/dev/osd$n" "$n" "$WORK/mnt$n" \
       --retired --rv-clock --pools "$pools" "${lo[@]}" > "$WORK/scan-$tag-$n.jsonl" \
       2> "$WORK/scan-$tag-$n.err" || log "scan of osd.$n failed (scan-$tag-$n.err)"
@@ -144,15 +144,22 @@ rc_scan() {
 
 # rc_check TAG0 TAG1 [POLICY]: rcexpiry.py per OSD -> $WORK/check-TAG1-N.json; prints
 # {"pass", "per_osd": {...}} (summary fields only)
+# RC_NO_RELEASE=1: --baseline on rc too (nothing may have been released at all: fail
+# closed, frozen). RC_FLOOR=FILE ({"osd": vt_ns}, from rc_vt_now): --due-floor per OSD,
+# so the release bound runs from when release became possible again.
 rc_check() {
-  local t0=$1 t1=$2 pol=${3:-$RC_POLICY_CUR} n base=()
-  $RC || base=(--baseline)
-  for n in $(osd_ids); do
+  local t0=$1 t1=$2 pol=${3:-$RC_POLICY_CUR} n base=() fl
+  { $RC && [[ ${RC_NO_RELEASE:-0} != 1 ]]; } || base=(--baseline)
+  for n in ${RC_SCAN_OSDS:-$(osd_ids)}; do
+    fl=()
+    if [[ -n ${RC_FLOOR:-} ]]; then
+      fl=(--due-floor "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], 0))' "$RC_FLOOR" "$n")")
+    fi
     python3 "$RCS/rcexpiry.py" --policy "$pol" --before "$WORK/scan-$t0-$n.jsonl" \
-      --after "$WORK/scan-$t1-$n.jsonl" --bound "$RC_BOUND" "${base[@]}" \
+      --after "$WORK/scan-$t1-$n.jsonl" --bound "$RC_BOUND" "${base[@]}" "${fl[@]}" \
       > "$WORK/check-$t1-$n.json" || true
   done
-  python3 - "$WORK" "$t1" $(osd_ids) <<'EOF'
+  python3 - "$WORK" "$t1" ${RC_SCAN_OSDS:-$(osd_ids)} <<'EOF'
 import json, sys
 work, tag, osds = sys.argv[1], sys.argv[2], sys.argv[3:]
 per, ok = {}, True
@@ -234,4 +241,80 @@ print(f"{scen} [{mode}]: {summary['runs_passed']}/{len(runs)} runs passed, "
       f"batch deep fsck {deep.get('pass')} -> {out}", file=sys.stderr)
 sys.exit(0 if res["result"] == "pass" else 1)
 PY
+}
+
+# rc_vt_now OUT: {"osd": vault time in ns} for every OSD ({} on ow)
+rc_vt_now() {
+  local c=$WORK/clock-now.json
+  if ! $RC; then echo '{}' > "$1"; return; fi
+  rc_clocks "$c"
+  python3 -c 'import json,sys
+c = json.load(open(sys.argv[1])); print(json.dumps({n: v["vt_ns"] for n, v in c.items()}))' "$c" > "$1"
+}
+
+# rc_policy_state -> {"osd": rv_policy_state} (0 valid policy, 1 fail closed); {} on ow
+rc_policy_state() {
+  local n res="{"
+  $RC || { echo '{}'; return; }
+  for n in $(osd_ids); do
+    res+="\"$n\": $(ceph tell "osd.$n" perf dump replicavault -f json | python3 -c 'import json,sys; print(json.load(sys.stdin)["replicavault"]["rv_policy_state"])'),"
+  done
+  echo "${res%,}}"
+}
+
+# rc_wait_policy_state S [TIMEOUT]: every OSD reports rv_policy_state S; prints the
+# seconds it took, or -1 on timeout. On ow (no reclaimer) prints "null" at once.
+rc_wait_policy_state() {
+  local want=$1 timeout=${2:-120} t0=$SECONDS
+  $RC || { echo null; return 0; }
+  while (( SECONDS - t0 < timeout )); do
+    if rc_policy_state | python3 -c 'import json,sys; d = json.load(sys.stdin); sys.exit(0 if d and all(v == int(sys.argv[1]) for v in d.values()) else 1)' "$want"; then
+      echo $((SECONDS - t0)); return 0
+    fi
+    sleep 3
+  done
+  echo -1
+}
+
+# rc_clog OUT: the cluster log's last 5000 lines (the warnings the OSDs raised)
+rc_clog() { ceph log last 5000 debug cluster > "$1" 2>&1 || true; }
+
+# rc_make_entries POOL PREFIX N SIZE: N objects of SIZE bytes; then the first half are
+# overwritten (16 KiB at offset 0: records) and the second half deleted (entries on
+# the primary and the retainer). The deletes are recorded in $RUN_STATE.
+rc_make_entries() {
+  local pool=$1 pre=$2 n=$3 size=$4 i h=$(( $3 / 2 ))
+  for i in $(seq 0 $((n - 1))); do put_obj "$pre$i" "$size" "" "" "$pool"; done
+  head -c 16384 /dev/urandom > "$WORK/ow16k"
+  for i in $(seq 0 $((h - 1))); do
+    rados -p "$pool" put "$pre$i" "$WORK/ow16k" --offset 0 || die "overwrite $pre$i"
+  done
+  for i in $(seq "$h" $((n - 1))); do del_obj "$pre$i" "" "" "$pool" || die "delete $pre$i"; done
+}
+
+# rc_new_pool NAME PGS -> pool ID (replicated, size 3, autoscale off, clean)
+rc_new_pool() {
+  ceph osd pool create "$1" "$2" "$2" replicated >/dev/null || die "create $1"
+  ceph osd pool set "$1" pg_autoscale_mode off >/dev/null
+  ceph osd pool application enable "$1" rados >/dev/null
+  wait_clean 600 >/dev/null || die "pool $1 not clean"
+  pool_id_of "$1"
+}
+
+# rc_items TAG -> total items (entries, records, retired) over every OSD's scan TAG
+rc_items() {
+  cat "$WORK"/scan-"$1"-*.jsonl | python3 -c 'import json,sys
+n = 0
+for l in sys.stdin:
+    x = json.loads(l)
+    k = x.get("kind")
+    if (k is None and "vname" in x and not x["vname"].startswith("rvctl_")) or k in ("retired_object", "retired_collection"):
+        n += 1
+print(n)'
+}
+
+# rc_keep NAME FILES...: copy into results/rc/logs/NAME/
+rc_keep() {
+  local d=$RESULTS/logs/$1; shift
+  mkdir -p "$d"; cp "$@" "$d/" 2>/dev/null || true
 }

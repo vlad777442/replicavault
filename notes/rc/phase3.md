@@ -87,3 +87,38 @@ about 56 min after the epoch start.
 **Order:** every r-scenario's ow baseline runs before the cluster switches to rc. Going back from rc to ow would be
 a downgrade within a window, which the deployment rules forbid. It would also re-name record epochs by the wall
 clock. Exception: r11's destructive ow parts run after the large-vault release, as Vlad decided.
+
+## r03–r10: scripts written 2026-11-16
+
+New harness pieces:
+- `rcexpiry.py --due-floor NS`: for the late check only, an item's due time is at least NS (the OSD's vault time
+  when release became possible again: unfreeze, a valid policy after fail-closed, a shortened window). Without it,
+  items that expired while frozen would count as late at once.
+- `rcommon.sh`: `RC_NO_RELEASE=1` (the check is that nothing at all was released, as on ow), `RC_FLOOR`,
+  `RC_SCAN_OSDS` (scan one OSD), `rc_vt_now`, `rc_policy_state`, `rc_wait_policy_state`, `rc_clog`,
+  `rc_make_entries`, `rc_new_pool`, `rc_items`, `rc_keep`.
+- `r06ops.py` (bulk librados writes and overwrites), `r06check.py` (retained items and sampled live objects
+  against the persisted free list, as z01check/o06check), `r07ops.py` (ops with FULL_TRY, so a FULL pool answers).
+- `rc-ow-baselines.sh` runs the ow baselines one after another.
+
+Per scenario (details in each script's header):
+- **r04** fail-closed variants are chained from one bad state to the next, never through a valid file: a valid
+  policy for even a moment would let due items go. "Owned by ceph" is the OSD user here (vstart OSDs run as
+  vlad777). "No non-root signal triggers a reload": SIGHUP from the OSD user while the file is bad.
+- **r07** lowers the full ratio to between the highest OSD use without and with V's vault bytes, so the cluster is
+  FULL only because of vault bytes. The ratios are put back by an EXIT trap. **Not covered:** "a replica that
+  reaches ENOSPC stops without freeing any vault entry". Lowered ratios never make BlueStore's allocator fail; that
+  needs a device that is really full (for example the OSD that r11 recreates, made small). To be decided with Vlad.
+- **r08** uses g06 (i) itself for the lost-OSD strays. g06b refuses non-pgd builds, so r08 makes the rebalance
+  strays itself (`osd out`/`in`).
+- **r06** on ow: 2 runs, quick fsck, trigger timeout 120 s (nothing is released, so the trigger never fires). On rc:
+  10 runs, deep fsck per run (after the large release, when a deep fsck is short again). The offline scan right
+  after the kill mounts the store first, so the allocation rebuild after the unclean stop happens in that mount;
+  both the mount's and the OSD's evidence are recorded.
+- **r10** phase A (no release) and phase B (release running) use the same fio job (o02's 4 KiB zipf writes).
+
+**r03 is blocked.** The clock steps need libfaketime on X (LD_PRELOAD, offset file, monotonic clocks not faked),
+and installing the `libfaketime` package on node5 was refused by the session's permission check. The script is
+written (`r03-clock.sh`, path in `R03_FAKETIME_LIB`). Alternatives: Vlad installs the package, or approves building
+libfaketime (or a small CLOCK_REALTIME shim) in the workspace, or approves stepping node5's real clock (affects the
+MONs too, so not preferred).

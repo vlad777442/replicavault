@@ -1,0 +1,238 @@
+{
+ "scenario": "g06i-stray-attack",
+ "sequence": "i",
+ "timestamp": "20261116T164820",
+ "mode": "ow",
+ "ceph_git": "7eb31e335c4db6a3ab2ed943b64d02977d1a66e8",
+ "osd_build_marker": "ow 7eb31e335c4db6a3ab2ed943b64d02977d1a66e8 4f2ed872c808b93b",
+ "command": "scripts/scenarios/g06-stray-attack.sh ",
+ "duration_s": 6249,
+ "summary": {
+  "runs": 1,
+  "runs_destroying_only_copy": 0,
+  "only_copy_destroyed_per_run": [
+   0
+  ]
+ },
+ "runs": [
+  {
+   "run": 1,
+   "notes": {
+    "size_1": "set pool 83 size to 1",
+    "target": {
+     "pgid": "83.2",
+     "before": {
+      "state": "active+clean",
+      "up": [
+       4
+      ],
+      "acting": [
+       4
+      ],
+      "objects": 51,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "history_before": {
+      "state": "active+clean",
+      "epoch_created": 6644,
+      "last_epoch_started": 6651,
+      "num_objects": 51
+     },
+     "X": 4
+    },
+    "x_other_pgs": {
+     "83.3": 40
+    },
+    "commands": {
+     "osd_lost": "marked osd lost in epoch 6653",
+     "force_create": "pg  now creating, ok"
+    },
+    "target_after_force_create_x_in": {
+     "state": "stale+active+clean",
+     "up": [
+      4
+     ],
+     "acting": [
+      4
+     ],
+     "objects": 51,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "out_needed": true,
+    "target_recreated": {
+     "pg": {
+      "state": "active+clean",
+      "up": [
+       1
+      ],
+      "acting": [
+       1
+      ],
+      "objects": 0,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "history": {
+      "state": "active+clean",
+      "epoch_created": 6655,
+      "last_epoch_started": 6658,
+      "num_objects": 0
+     }
+    },
+    "x_num_pgs_after": 0,
+    "target_final": {
+     "state": "active+clean",
+     "up": [
+      1
+     ],
+     "acting": [
+      1
+     ],
+     "objects": 0,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "x_other_pgs_final": {
+     "83.0": [
+      [
+       0
+      ],
+      34
+     ],
+     "83.1": [
+      [
+       5
+      ],
+      29
+     ],
+     "83.2": [
+      [
+       1
+      ],
+      0
+     ],
+     "83.3": [
+      [
+       5
+      ],
+      40
+     ],
+     "83.4": [
+      [
+       2
+      ],
+      41
+     ],
+     "83.5": [
+      [
+       0
+      ],
+      33
+     ],
+     "83.6": [
+      [
+       2
+      ],
+      38
+     ],
+     "83.7": [
+      [
+       1
+      ],
+      34
+     ]
+    },
+    "path_evidence": {
+     "primary": 1,
+     "primary_stray": [
+      "2026-11-16T16:50:22.742-0700 7df48f5306c0 10 osd.1 pg_epoch: 6663 pg[83.2( empty local-lis/les=6657/6658 n=0 ec=6655/6655 lis/c=6657/6657 les/c/f=6658/6658/0 sis=6657) [1] r=0 lpr=6657 crt=0'0 mlcod 0'0 active+clean] PeeringState::proc_replica_info  osd.4 has stray content: 83.2( v 6648'92 (0'0,6648'92] local-lis/les=6650/6651 n=51 ec=6644/6644 lis/c=6650/6650 les/c/f=6651/6651/0 sis=6657)",
+      "2026-11-16T16:50:22.742-0700 7df48f5306c0 10 osd.1 pg_epoch: 6663 pg[83.2( empty local-lis/les=6657/6658 n=0 ec=6655/6655 lis/c=6657/6657 les/c/f=6658/6658/0 sis=6657) [1] r=0 lpr=6657 crt=0'0 mlcod 0'0 active+clean] PeeringState::purge_strays sending PGRemove to osd.4"
+     ],
+     "x_pg_remove": [
+      "2026-11-16T16:50:22.758-0700 7c0fec8986c0  7 osd.4 6663 handle_fast_pg_remove osd pg remove(epoch 6663; pg83.2; ) from osd.1"
+     ],
+     "x_delete_start": [
+      "2026-11-16T16:50:22.759-0700 7c0fd30656c0 10 osd.4 pg_epoch: 6663 pg[83.2( v 6648'92 (0'0,6648'92] local-lis/les=6650/6651 n=51 ec=6644/6644 lis/c=6650/6650 les/c/f=6651/6651/0 sis=6657) [1] r=-1 lpr=6663 pi=[6650,6657)/1 crt=6648'92 lcod 6648'91 mlcod 0'0 unknown NOTIFY mbc={}] do_peering_event: epoch_sent: 6663 epoch_requested: 6663 DeleteStart",
+      "2026-11-16T16:50:22.759-0700 7c0fd30656c0  5 osd.4 pg_epoch: 6663 pg[83.2( v 6648'92 (0'0,6648'92] local-lis/les=6650/6651 n=51 ec=6644/6644 lis/c=6650/6650 les/c/f=6651/6651/0 sis=6657) [1] r=-1 lpr=6663 pi=[6650,6657)/1 crt=6648'92 lcod 6648'91 mlcod 0'0 unknown NOTIFY mbc={}] enter Started/ToDelete",
+      "2026-11-16T16:50:22.759-0700 7c0fd30656c0  5 osd.4 pg_epoch: 6663 pg[83.2( v 6648'92 (0'0,6648'92] local-lis/les=6650/6651 n=51 ec=6644/6644 lis/c=6650/6650 les/c/f=6651/6651/0 sis=6657) [1] r=-1 lpr=6663 pi=[6650,6657)/1 crt=6648'92 lcod 6648'91 mlcod 0'0 unknown NOTIFY mbc={}] enter Started/ToDelete/WaitDeleteReserved"
+     ],
+     "x_do_delete_work_lines": 11,
+     "x_deleting_objects": [],
+     "x_remove_collection": []
+    },
+    "x_in_for_check": true,
+    "laggy_repeered": []
+   },
+   "check": {
+    "target": "83.2",
+    "target_v1": {
+     "objects": 51,
+     "with_copy": 51,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "1/vault": 51,
+      "3/vault": 51,
+      "4/vault": 51
+     },
+     "vault_copies": 153
+    },
+    "target_v1_overwritten": {
+     "objects": 0,
+     "with_copy": 0,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {},
+     "vault_copies": 0
+    },
+    "control_other_pgs": {
+     "objects": 249,
+     "with_copy": 249,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/pg_object": 67,
+      "1/pg_object": 34,
+      "1/vault": 101,
+      "2/pg_object": 79,
+      "3/vault": 144,
+      "4/pg_object": 40,
+      "4/vault": 186,
+      "5/pg_object": 29,
+      "5/vault": 147
+     },
+     "vault_copies": 578
+    },
+    "collections": [
+     {
+      "osd": 4,
+      "pgid": "83.2",
+      "retired": false,
+      "objects": 0
+     }
+    ],
+    "vault_entries_scanned": 200256,
+    "live_target": {
+     "readable": 0,
+     "errors": {
+      "ObjectNotFound": 51
+     },
+     "matches_v1": 0,
+     "matches_v2": 0
+    },
+    "live_control": {
+     "objects": 249,
+     "matches_v1": 249
+    },
+    "only_copy_destroyed": 0
+   },
+   "duration_s": 6241,
+   "health_after": [
+    "POOL_NO_REDUNDANCY"
+   ],
+   "only_copy_destroyed": 0
+  }
+ ]
+}

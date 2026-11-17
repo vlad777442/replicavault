@@ -29,6 +29,9 @@ the OSD used before it stopped is <= H, design 3.1):
   is <= H. The bound of RC_CRITERIA (10 min for up to 10,000 due objects per OSD).
 - rerecord: a record whose source is a vault object (rv.ow.cid is meta): release
   re-retained. Rule R0 says this never happens.
+--due-floor NS (vault ns): for the late check only, an item's due time is at least NS.
+  Use the OSD's vault time when a release became possible again (unfreeze, a valid
+  policy after fail-closed, a shortened window): the bound then runs from there.
 --baseline (ow build, no vault clock): only the released set is checked, and it must be
 empty. Also prints the counts per kind, the items due and the items released.
 """
@@ -205,6 +208,8 @@ def main():
     ap.add_argument("--bound", type=int, default=600)
     ap.add_argument("--strict", type=int, default=60,
                     help="report (not fail) items present whose due time + STRICT s <= H")
+    ap.add_argument("--due-floor", type=int, default=0,
+                    help="late check: due time is at least this vault time (ns)")
     ap.add_argument("--baseline", action="store_true",
                     help="a build before rc (ow): no vault clock; any release fails")
     a = ap.parse_args()
@@ -218,7 +223,7 @@ def main():
         clock = {"h": 0, "legacy_vt": 0}
     H, legacy = clock["h"], clock.get("legacy_vt", 0)
     cur = build(after, pol, legacy)
-    res = {"h": H, "legacy_vt": legacy, "items_after": len(cur), "kinds_after": {},
+    res = {"h": H, "legacy_vt": legacy, "due_floor": a.due_floor, "items_after": len(cur), "kinds_after": {},
            "due_present": 0, "late": [], "early": [], "rerecord": [], "released": {},
            "released_bytes": 0, "never": 0, "late_strict": {}, "present_by_kind_role": {}}
     for it in cur.values():
@@ -229,12 +234,13 @@ def main():
             res["never"] += 1
         elif it["due"] <= H:
             res["due_present"] += 1
-            if it["due"] + a.strict * NS <= H:
+            due = max(it["due"], a.due_floor)
+            if due + a.strict * NS <= H:
                 kr = "%s:%s" % (it["kind"], it.get("role", ""))
                 res["late_strict"][kr] = res["late_strict"].get(kr, 0) + 1
-            if it["due"] + a.bound * NS <= H:
+            if due + a.bound * NS <= H:
                 res["late"].append({"key": list(it["key"]), "kind": it["kind"],
-                                    "due": it["due"], "late_s": (H - it["due"]) / NS})
+                                    "due": it["due"], "late_s": (H - due) / NS})
         if it.get("rerecord"):
             res["rerecord"].append(list(it["key"]))
     if a.before:

@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""r07 (FULL cluster): client ops with FULL_TRY, so a FULL pool answers instead of
+pausing the op (librados set_osdmap_full_try; the objecter otherwise holds writes
+while the pool is full).
+
+  r07ops.py OP --pool P --names a,b,... [--len L] [--timeout S]
+    OP: rm          remove each object
+        overwrite   L bytes at offset 0 (does not grow the object)
+        append      append L bytes (grows it)
+        create      write_full L bytes to a new object
+Prints {"op", "results": {name: return code}, "ok", "enospc", "other"}; each op is
+given --timeout seconds (default 60; a timeout is reported as "timeout").
+"""
+import argparse
+import json
+import os
+import sys
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("op", choices=["rm", "overwrite", "append", "create"])
+    ap.add_argument("--pool", required=True)
+    ap.add_argument("--names", required=True)
+    ap.add_argument("--len", type=int, default=65536)
+    ap.add_argument("--timeout", type=int, default=60)
+    a = ap.parse_args()
+    import rados
+    c = rados.Rados(conffile=os.environ["CEPH_CONF"])
+    c.connect(timeout=30)
+    io = c.open_ioctx(a.pool)
+    io.set_osdmap_full_try()
+    res = {}
+    comps = []
+    for n in a.names.split(","):
+        data = os.urandom(a.len)
+        if a.op == "rm":
+            cp = io.aio_remove(n)
+        elif a.op == "overwrite":
+            cp = io.aio_write(n, data, 0)
+        elif a.op == "append":
+            cp = io.aio_append(n, data)
+        else:
+            cp = io.aio_write_full(n, data)
+        comps.append((n, cp))
+    import time
+    t_end = time.time() + a.timeout
+    for n, cp in comps:
+        while not cp.is_complete() and time.time() < t_end:
+            time.sleep(0.05)
+        res[n] = cp.get_return_value() if cp.is_complete() else "timeout"
+    out = {"op": a.op, "results": res,
+           "ok": sum(1 for v in res.values() if v == 0),
+           "enospc": sum(1 for v in res.values() if v in (-28, -122)),
+           "other": sum(1 for v in res.values() if v not in (0, -28, -122))}
+    print(json.dumps(out))
+    sys.stdout.flush()
+    # pending ops (timeouts) would hold a clean shutdown
+    os._exit(0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
