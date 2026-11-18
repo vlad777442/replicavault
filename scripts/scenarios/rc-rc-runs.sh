@@ -15,6 +15,7 @@ declare -A CMD=(
   [r04]="$S/r04-policy.sh"
   [r05]="$S/r05-freeze.sh"
   [r06]="$S/r06-crash-release.sh --runs 10"
+  [r06x]="$S/r06-crash-release.sh --runs 2"   # make-up runs (osd.0, osd.1) after harness faults in runs 2 and 8 (11-18)
   [r07]="$S/r07-full.sh"
   [r08]="env R08_T1=7200 $S/r08-stray.sh"   # on rc g06 (i) took 60 min, longer than T1 1500 s (11-18)
   [r09]="$S/r09-counters.sh"
