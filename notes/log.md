@@ -984,3 +984,16 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
 
   The ow baseline used R08_T1=1500 because nothing is released on ow. Rerun with R08_T1=7200; the reruns are
   now r09, r05, r07, r08, r04.
+- **r08 on rc: fail, as expected** (`r08-stray-20261118T045652.json`): s0 had `x_T_total = 0`. Nothing was early,
+  and s2 left 0 of 463 items. It reruns with T1 = 7200 s.
+- **r10 on rc: 2/2 pass** (`r10-load-20261118T063902.json`). 4 KiB zipf writes, iodepth 16, 300 s:
+
+  | run | without release: IOPS, p50, p99 | during release: IOPS, p50, p99 | p50 / p99 ratio |
+  |---|---|---|---|
+  | 1 | 193.6, 10.7 ms, 417 ms | 192.5, 11.3 ms, 426 ms | 1.06 / 1.02 |
+  | 2 | 179.6, 14.1 ms, 409 ms | 196.7, 11.3 ms, 405 ms | 0.81 / 0.99 |
+
+  - Release: 54,560 objects and 6.93 GB per run, about 28 objects/s per OSD, all within the fio run (overlap 1.0).
+  - Space: BlueStore allocated fell by 6.77 GB.
+  - s1: nothing early, nothing left.
+  - No release effect beyond run-to-run noise.
