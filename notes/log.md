@@ -961,3 +961,15 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
   stopped it with SIGTERM during its policy-file steps, with no tool or mount open. The driver went on to r07.
   r09, r05 and r04 rerun after the sequence (`/data/rc-r09-after.sh`, which waits for the driver to exit). The
   cluster stayed clean throughout, with no flags left set.
+- **r07 on rc: fail on the vault warning alone** (`r07-full-20261118T043440.json`). Every other check passed:
+  - FULL at ratio 0.447;
+  - while FULL, deletes were admitted zero-copy (64 rename), snapshot deletes fell back to copy and were admitted,
+    overwrites were admitted, and appends and creates were refused with ENOSPC;
+  - s1 released nothing;
+  - the way out worked: the cluster left FULL, and s2 shows nothing early.
+
+  The warning code is right (`src/osd/OSD.cc:5598-5609`, verified: vault allocated / statfs total > ratio,
+  suppressed only with no policy or no clock). The harness's `vault_warn_ratio = 0.05` only fired on 11-16, while
+  the old vault held 50–90 GiB per OSD. After the large release, V's vault is 0.7–3.4 % per OSD (used1 − used0),
+  so the warning was correctly silent. Fixed: `R07_WARN`, default 0.005. r07 is added to the reruns, which are now
+  r09, r05, r07 and r04, in that order. r04 runs last and so carries the batch deep fsck. r08 is running.

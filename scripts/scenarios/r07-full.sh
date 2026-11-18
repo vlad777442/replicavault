@@ -10,7 +10,8 @@
 #     vault bytes are v = used_1 - used_0;
 #  3. the full ratio goes between the highest used_0 and the highest used_1 fraction
 #     (nearfull and backfillfull just below): the cluster is FULL only because of
-#     vault bytes. The policy's vault_warn_ratio is set low, so the vault warning fires;
+#     vault bytes. The policy's vault_warn_ratio (R07_WARN, 0.005) is below V's vault share
+#     on every OSD, so the vault warning fires;
 #  4. scan s0; while FULL, with FULL_TRY (r07ops.py), allocated bytes (BlueStore perf)
 #     summed over the OSDs before and after each group:
 #       deletes d0..d31: admitted, retained zero-copy (rv.mode=rename), no allocation;
@@ -28,6 +29,9 @@ source "$(dirname "$0")/rcommon.sh"
 RUNS=1
 rc_init r07-full "$@"
 NV=${R07_V:-1536}
+# below V's vault share on every OSD (0.7-3.4 % of 106 GiB on 11-18, once the large
+# release had emptied the older vault; 0.05 only fired while that vault was there)
+WARN=${R07_WARN:-0.005}
 OUT_TIMEOUT=${R07_OUT_TIMEOUT:-1200}
 read -r FULL0 BFULL0 NFULL0 < <(ceph osd dump -f json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["full_ratio"], d["backfillfull_ratio"], d["nearfull_ratio"])')
 restore_ratios() {
@@ -68,8 +72,8 @@ for run in $(seq 1 "$RUNS"); do
   VID=$(rc_new_pool "$V" 8); LID=$(rc_new_pool "$L" 8); SID=$(rc_new_pool "$S" 4)
   note pools "{\"v\": $VID, \"l\": $LID, \"s\": $SID}"
   pol() {  # pol FILE V_WINDOWS
-    printf '[global]\nversion = 1\nvault_warn_ratio = 0.05\n[default]\nwindows = 3650d 3650d 0\n[pool %s]\nwindows = %s\n[pool %s]\nwindows = 1d 1d 0\n[pool %s]\nwindows = 1d 1d 0\n' \
-      "$VID" "$2" "$LID" "$SID" > "$1"
+    printf '[global]\nversion = 1\nvault_warn_ratio = %s\n[default]\nwindows = 3650d 3650d 0\n[pool %s]\nwindows = %s\n[pool %s]\nwindows = 1d 1d 0\n[pool %s]\nwindows = 1d 1d 0\n' \
+      "$WARN" "$VID" "$2" "$LID" "$SID" > "$1"
   }
   pol "$WORK/day.conf" "1d 1d 0"
   pol "$WORK/short.conf" "60s 60s 0"
