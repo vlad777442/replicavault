@@ -973,3 +973,14 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
   the old vault held 50–90 GiB per OSD. After the large release, V's vault is 0.7–3.4 % per OSD (used1 − used0),
   so the warning was correctly silent. Fixed: `R07_WARN`, default 0.005. r07 is added to the reruns, which are now
   r09, r05, r07 and r04, in that order. r04 runs last and so carries the batch deep fsck. r08 is running.
+- **r08 on rc: will fail by harness timing (finishes about 06:35).** g06 (i) inside r08 took 60 min on rc
+  (04:59–06:01). osd.1 recovered slowly after `osd lost`: about 7 objects/s, with 900 s and 300 s clean timeouts
+  hit. g06 itself passed: no only copy destroyed (`g06i-stray-attack-20261118T045943.json`). The stray rule
+  worked, as the OSD log shows (log, inferred; the scans are the evidence):
+  - X = osd.1's 48 strays of T = 111.3 carried `window=1500` (T1, stray_lost);
+  - the other strays carried `window=300`;
+  - X's strays were released at 05:43, after their T1;
+  - but that was before r08's s0 scan at 06:07, so s0 saw `x_T_total = 0`.
+
+  The ow baseline used R08_T1=1500 because nothing is released on ow. Rerun with R08_T1=7200; the reruns are
+  now r09, r05, r07, r08, r04.

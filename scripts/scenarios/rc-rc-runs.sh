@@ -16,7 +16,7 @@ declare -A CMD=(
   [r05]="$S/r05-freeze.sh"
   [r06]="$S/r06-crash-release.sh --runs 10"
   [r07]="$S/r07-full.sh"
-  [r08]="env R08_T1=1500 $S/r08-stray.sh"
+  [r08]="env R08_T1=7200 $S/r08-stray.sh"   # on rc g06 (i) took 60 min, longer than T1 1500 s (11-18)
   [r09]="$S/r09-counters.sh"
   [r10]="$S/r10-load.sh --runs 2"
 )
