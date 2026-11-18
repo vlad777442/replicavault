@@ -40,7 +40,8 @@ for run in $(seq 1 "$RUNS"); do
   check1=$(RC_NO_RELEASE=1 rc_check s0-$run s1-$run "$WORK/frozen.conf")
   due1=0
   if $RC; then
-    due1=$(for n in $(osd_ids); do python3 "$RCS/rcexpiry.py" --policy "$WORK/open.conf" --after "$WORK/scan-s1-$run-$n.jsonl" | python3 -c 'import json,sys; print(json.load(sys.stdin)["due_present"])'; done | python3 -c 'import sys; print(sum(int(l) for l in sys.stdin))')
+    # rcexpiry.py exits 1 when due items are present, which is what this counts
+    due1=$(for n in $(osd_ids); do { python3 "$RCS/rcexpiry.py" --policy "$WORK/open.conf" --after "$WORK/scan-s1-$run-$n.jsonl" || true; } | python3 -c 'import json,sys; print(json.load(sys.stdin)["due_present"])'; done | python3 -c 'import sys; print(sum(int(l) for l in sys.stdin))')
   fi
 
   rc_policy_set "$WORK/afrozen.conf"

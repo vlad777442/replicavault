@@ -93,7 +93,8 @@ print(json.dumps({"options": len(r), "running_value_changed": [x["opt"] for x in
   # how many items were due by good1 at s1 (they were due, and stayed)
   due1=0
   if $RC; then
-    due1=$(for n in $(osd_ids); do python3 "$RCS/rcexpiry.py" --policy "$WORK/good1.conf" --after "$WORK/scan-s1-$run-$n.jsonl" | python3 -c 'import json,sys; print(json.load(sys.stdin)["due_present"])'; done | python3 -c 'import sys; print(sum(int(l) for l in sys.stdin))')
+    # rcexpiry.py exits 1 when due items are present, which is what this counts
+    due1=$(for n in $(osd_ids); do { python3 "$RCS/rcexpiry.py" --policy "$WORK/good1.conf" --after "$WORK/scan-s1-$run-$n.jsonl" || true; } | python3 -c 'import json,sys; print(json.load(sys.stdin)["due_present"])'; done | python3 -c 'import sys; print(sum(int(l) for l in sys.stdin))')
   fi
   rc_clog "$WORK/clog-bad-$run.txt"
 

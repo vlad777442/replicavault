@@ -951,3 +951,13 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
   - Fix in `r09-counters.sh`: the retainer stops with SIGTERM (umount flushes); expected overwrite = 2 per put plus
     2 per overwrite, and it passes when bytes match exactly and objects ≥ that. The rest is unchanged. It reruns
     after the r01–r10 sequence.
+- **r01 on rc: pass** (`r01-expiry-20261118T015505.json`). Every kind was made, nothing was released early at s1
+  or s2, nothing was left at s2, content and 21/21 restores matched, and the quick fsck was clean.
+  **r02 on rc: pass** (`r02-asymmetric-20261118T030014.json`).
+- **r05 on rc died at s1 (04:32, exit 1, no FATAL).** This was a harness bug on a branch that only runs on rc, so the
+  ow baseline never ran it. `due1` counts the items due while frozen with `rcexpiry.py --after`, which exits 1 when
+  due items are present, which is exactly r05's case. Under `set -euo pipefail` that ended the script silently.
+  r04:96 had the same line. Fixed in both (`|| true` inside the pipe). r04 had just started (04:32), so I
+  stopped it with SIGTERM during its policy-file steps, with no tool or mount open. The driver went on to r07.
+  r09, r05 and r04 rerun after the sequence (`/data/rc-r09-after.sh`, which waits for the driver to exit). The
+  cluster stayed clean throughout, with no flags left set.
