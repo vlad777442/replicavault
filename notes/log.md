@@ -931,3 +931,12 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
     beyond the 10,000-object bound, and the epoch hold of the ow records spread the end of release over 2 h.
 - **Now on rc, for good:** `ceph-osd.build` = rc b58dd6c. Policy `[default] windows = 3736s 3736s 0`. r01–r10 on
   rc, r11 and the regression are next; the regression gets long windows.
+
+## 2026-11-18 — r01–r10 on rc
+
+- Started `scripts/scenarios/rc-rc-runs.sh` on node5 at 01:45 (build rc b58dd6c, fsid checked). Order: r09, r01,
+  r02, r05, r04, r07, r08, r10, r06. Settings as in the ow baselines, except r06 (10 runs, deep fsck per run) and
+  r10 (2 runs, A/B repeated). Only the last scenario (r06) runs the batch deep fsck, so the whole sequence counts
+  as one batch. Logs: `/data/rc-<name>-rc.log`; summary: `/data/rc-rc-runs.txt`. Each scenario installs its own
+  policy, with `[default] windows = 3650d 3650d 0`. This holds the latency pool's leftover records from the
+  large release.
