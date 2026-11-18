@@ -5,7 +5,8 @@
 # release (the baseline checks the script and that nothing is released).
 #
 # Per run, on target OSD X (rotating over the OSDs):
-#  1. pools C (control, 8 PGs: [default] windows, never due in the run), W (16 PGs) and
+#  1. pools C (control, 32 PGs, so every OSD holds C entries: with 8, osd.1 held none on
+#     11-18; [default] windows, never due in the run), W (16 PGs) and
 #     R (8 PGs); W and R get windows 60 s; C gets records and deletes
 #     (rc_make_entries), W 2000 objects and R 3000 objects of 16 KiB (r06ops.py);
 #  2. in a new epoch, 4 KiB at offset 0 of every W object (thousands of records), and R
@@ -57,7 +58,7 @@ for run in $(seq 1 "$RUNS"); do
   K=$(( 1 + (run * 13) % 40 ))
   run_begin "$run" "{\"osd\": $X, \"trigger_kind\": \"$KIND\", \"trigger_k\": $K, \"fill_gib\": $FILL_GIB, \"fsck\": \"$FSCK\", \"w\": $NW, \"r\": $NR}"
   C=r06c-$TS-$run; W=r06w-$TS-$run; R=r06r-$TS-$run; F=r06f-$TS-$run
-  CID=$(rc_new_pool "$C" 8); WID=$(rc_new_pool "$W" 16); RID=$(rc_new_pool "$R" 8)
+  CID=$(rc_new_pool "$C" 32); WID=$(rc_new_pool "$W" 16); RID=$(rc_new_pool "$R" 8)
   ceph osd pool create "$F" 32 32 replicated --size 1 --yes-i-really-mean-it >/dev/null || die "create $F"
   ceph osd pool set "$F" pg_autoscale_mode off >/dev/null
   ceph osd pool set "$F" min_size 1 >/dev/null
@@ -70,7 +71,7 @@ for run in $(seq 1 "$RUNS"); do
   write_policy
 
   # 1-2. entries
-  rc_make_entries "$C" c 24 65536
+  rc_make_entries "$C" c 96 65536
   wr=$(CEPH_CONF=$CEPH_CONF python3 "$SCEN_DIR/r06ops.py" write --pool "$W" --prefix w --count "$NW" --size 16384) || die "write W: $wr"
   rr=$(CEPH_CONF=$CEPH_CONF python3 "$SCEN_DIR/r06ops.py" write --pool "$R" --prefix r --count "$NR" --size 16384) || die "write R: $rr"
   note writes "{\"w\": $wr, \"r\": $rr}"

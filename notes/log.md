@@ -997,3 +997,18 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
   - Space: BlueStore allocated fell by 6.77 GB.
   - s1: nothing early, nothing left.
   - No release effect beyond run-to-run noise.
+- **r06 on rc, runs 1–2** (still running; 10 runs, deep fsck per run):
+  - **run 1 (osd.0): pass.** Killed after 15 committed release lines; 742 retired items were left at s1, so it
+    landed mid-release.
+  - **run 2 (osd.1): fail, on `content_c` alone,** which had 0 entries.
+    - osd.1 is in only one of C's 8 PGs (122.7, acting [3,1,2]), and none of C's deletes fell there. Its only C
+      items were 2 retainer records, already the only ones at s0, before any release. So the content check had
+      nothing to compare.
+    - Every other check passed:
+      - killed after 30 lines; 2,272 records were left at s1, so it landed mid-release;
+      - the restart rebuilt the allocations from the onodes (3.1 s, 1.2 M extents);
+      - deep fsck (2234 s) and qfsck were clean;
+      - r06check found no retained or live extent on the free list;
+      - expiry: nothing early, and 3,074 records plus 1,570 retired items released.
+  - Fix for later runs: C gets 32 PGs and 96 objects. The running r06 keeps its old copy of the script. Make-up
+    runs follow if runs 3–10 leave fewer than 10 passes.
