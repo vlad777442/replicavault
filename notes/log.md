@@ -1012,3 +1012,18 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
       - expiry: nothing early, and 3,074 records plus 1,570 retired items released.
   - Fix for later runs: C gets 32 PGs and 96 objects. The running r06 keeps its old copy of the script. Make-up
     runs follow if runs 3–10 leave fewer than 10 passes.
+- **r06 runs 3–7 (osd.2, 3, 4, 5, 0): pass.**
+- **r06 run 8 (osd.1): fail on `items_s0 = 0`, a harness timeout.**
+  - The s0 scan wrote `{"error": "fuse mount failed"}`: `vault-scan.py` waited only 30 s for the FuseStore mount
+    of osd.1, the largest store, while the other OSDs released. The tool exited, and osd.1 restarted cleanly.
+  - Every other check passed:
+    - killed after 30 lines, with 956 records left at s1: mid-release;
+    - the allocations were rebuilt from the onodes (5.2 s);
+    - deep fsck (2511 s) and qfsck were clean;
+    - no extent was on the free list;
+    - all 6 C entries matched their checksums;
+    - no early release.
+  - Fix: `vault-scan.py` now waits up to `RV_SCAN_MOUNT_S` (300 s) and stops at once if the tool exits. Every
+    scan starts the script fresh, so runs 9–10 already use it.
+  - r06 now has 6 of 8 runs passing. The two failures are harness faults (run 2's empty control pool, run 8's
+    mount wait). Make-up runs with the fixed harness follow the reruns until r06 has 10 passing runs.

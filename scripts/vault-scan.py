@@ -283,13 +283,15 @@ def main():
     proc = subprocess.Popen([a.cot, "--data-path", a.path, "--op", "fuse", "--mountpoint", a.mnt],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        for _ in range(60):
-            if os.path.ismount(a.mnt):
-                break
+        # a large store under load can take minutes to mount (r06 run 8 on 11-18 timed
+        # out at the old 30 s): wait up to RV_SCAN_MOUNT_S, or until the tool exits
+        t_end = time.time() + float(os.environ.get("RV_SCAN_MOUNT_S", "300"))
+        while not os.path.ismount(a.mnt):
+            if proc.poll() is not None or time.time() > t_end:
+                print(json.dumps({"osd": a.osd, "error": "fuse mount failed",
+                                  "tool_exit": proc.poll()}))
+                sys.exit(1)
             time.sleep(0.5)
-        else:
-            print(json.dumps({"osd": a.osd, "error": "fuse mount failed"}))
-            sys.exit(1)
         if os.geteuid() == 0:
             # -i: no mount.fuse.* helper (the FuseStore fs type is fuse.foo)
             subprocess.run(["mount", "-i", "-o", "remount,bind,ro", a.mnt], capture_output=True)
