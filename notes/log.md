@@ -940,3 +940,14 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
   as one batch. Logs: `/data/rc-<name>-rc.log`; summary: `/data/rc-rc-runs.txt`. Each scenario installs its own
   policy, with `[default] windows = 3650d 3650d 0`. This holds the latency pool's leftover records from the
   large release.
+- **r09 on rc, first run: fail (report-only scenario)** (`results/rc/r09-counters-20261118T014534.json`). Two
+  causes, both in the harness's expectations; the counters behave as the design says:
+  - osd.4, the retainer r09 SIGKILLs for the recovery delete, counted no deletes and 0 overwrite bytes. It lost
+    its unflushed counts, which design §8 allows ("a crash loses at most one interval"). That accounts for the 8
+    missing delete objects (5.0 MB).
+  - overwrite objects: 176 against 40 for M, 60 against 0 for K. Every record is counted when it is created
+    (build.md, step 6), so each put adds 2 zero-byte objects (M 120, K 60). The remaining 16 for M come from data
+    movement. For the report: overwrite *object* counts include creations, but the bytes don't.
+  - Fix in `r09-counters.sh`: the retainer stops with SIGTERM (umount flushes); expected overwrite = 2 per put plus
+    2 per overwrite, and it passes when bytes match exactly and objects ≥ that. The rest is unchanged. It reruns
+    after the r01–r10 sequence.

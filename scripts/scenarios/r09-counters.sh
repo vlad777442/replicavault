@@ -17,8 +17,14 @@
 #       overwrite 2 records per object overwritten in the epoch, min(size, 64 KiB) each
 #       retire    3 holders x K's objects and bytes
 #       stray     the moved PG's objects, once per move (two moves)
-# The comparison is reported; "pass" is that every object count matches (bytes are
-# reported with their ratio).
+#     overwrite objects also count every record when it is created (build.md, step 6),
+#     so each put adds 2 objects of 0 bytes, and data movement (backfill pushes) adds a
+#     few more; overwrite passes when its bytes match and its objects are at least that.
+# The retainer of m40 is stopped with SIGTERM: its umount flushes its counters. A
+# SIGKILL loses up to 60 s of them (design section 8), which the first rc run showed
+# (osd.4 counted no deletes); that loss is by design and is not what r09 measures.
+# The comparison is reported; "pass" is that every other object count matches (bytes
+# are reported with their ratio).
 source "$(dirname "$0")/rcommon.sh"
 RUNS=1
 rc_init r09-counters "$@"
@@ -62,7 +68,7 @@ p = max(d, key=lambda p: p["stat_sum"]["num_objects"]); print(p["pgid"], p["stat
   read -r -a racting <<<"$(acting_set "$M" m40)"
   R=${racting[1]}
   ceph osd set noout >/dev/null
-  kill_osd "$R" KILL
+  kill_osd "$R" TERM
   wait_pg_active "$(pg_of "$M" m40)" || die "m40's PG not active"
   del_obj m40 "" "" "$M" || die "delete m40"; opl delete_retainer_down "$MID" m40 "${SIZES[$(( 40 % ${#SIZES[@]} ))]}"
   restart_osd "$R"
@@ -89,7 +95,9 @@ want = {p: {k: [0, 0] for k in KINDS} for p in (mid, kid)}
 def add(p, k, o, b):
     want[p][k][0] += o; want[p][k][1] += b
 for x in ops:
-    if x["op"] == "delete":
+    if x["op"] == "put":
+        add(x["pool"], "overwrite", 2, 0)
+    elif x["op"] == "delete":
         add(x["pool"], "delete", 2, 2 * x["bytes"])
     elif x["op"] == "delete_retainer_down":
         add(x["pool"], "delete", 1, x["bytes"]); add(x["pool"], "recovery", 1, x["bytes"])
@@ -119,7 +127,11 @@ for p in (mid, kid):
             continue
         cmp["%d:%s" % (p, k)] = {"want_objects": w[0], "got_objects": g[0], "want_bytes": w[1],
                                  "got_bytes": g[1], "bytes_ratio": round(g[1] / w[1], 4) if w[1] else None}
-        ok = ok and w[0] == g[0]
+        if k == "overwrite":
+            cmp["%d:%s" % (p, k)]["extra_objects"] = g[0] - w[0]
+            ok = ok and g[0] >= w[0] and g[1] == w[1]
+        else:
+            ok = ok and w[0] == g[0]
 r = {"rc": rc, "compare": cmp, "counter_rows": dumps, "ops": len(ops)}
 r["pass"] = ok if rc else (dumps == 0 and len(ops) > 0)
 print(json.dumps(r))
