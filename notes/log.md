@@ -1122,3 +1122,14 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
     "other_lost0": 1125, "no_attr": 0}`.
   - Plan: re-evaluate this run's kept scans with the corrected check and record it as such. A rerun costs about
     6 h, and its g06 out/in adds strays while osd.1 is at 91 %. Rerun or re-evaluation is Vlad's call.
+- **r08 (held windows) s1, 11:57: correct under the chain rule; a third over-strict harness condition.**
+  - The corrected stray count gives `{"x_T_lost1": 50, "x_other_lost1": 125, "other_lost1": 0, "other_lost0": 447}`.
+  - All T1 strays are still there.
+  - 447 of the 1,125 stray_lost=0 entries remain, and every one shares its object with an older item still
+    present (records under T1 = 1 d). The oldest-first chain rule holds them, as the design says
+    (`rcexpiry.py` docstring: "effective expiry = max(own, every older item of the same (pool, nspace, key,
+    name))").
+  - `check_s1` (rcexpiry, which models the chain) passes on all six OSDs: no early, no late, no due item present.
+  - The script also required `other_lost0 == 0` at s1, which ignores the chain. Removed, because check_s1 carries
+    it. The running r08 will also fail on that condition.
+  - s2 follows, with T1 shortened.

@@ -18,9 +18,9 @@
 #     it was marked lost also carry 1, by the rule; they are reported (x_other_lost1) and
 #     must stay until T1 (11-19: 125 such on osd.4, beside the 50 of T);
 #  5. root shortens T2 to 300 s (T1 stays 1 d): expiry is computed from the policy at each
-#     pass, so every stray_lost=0 entry is then overdue. s1 once the bound has passed since
-#     the OSDs saw it (RC_FLOOR): no early release; every stray_lost=0 entry gone, every
-#     stray_lost=1 entry still there;
+#     pass, so every stray_lost=0 entry is then past its own window. s1 once the bound has passed since
+#     the OSDs saw it (RC_FLOOR): no early release, no due item left (rcexpiry, with the
+#     chain rule), every stray_lost=1 entry still there;
 #  6. root shortens T1 to 300 s too; s2 after the bound: everything released, nothing early.
 source "$(dirname "$0")/rcommon.sh"
 RUNS=1
@@ -128,7 +128,10 @@ made = s0["x_T_total"] > 0 and (s0["other_lost0"] + s0["no_attr"]) > 0
 if rc:
     rule = s0["x_T_lost1"] == s0["x_T_total"] and s0["x_T_lost0"] == 0 and s0["other_lost1"] == 0 and s0["no_attr"] == 0
     r["rule_s0"] = rule
-    r["pass"] = (made and rule and c1["pass"] and s1["other_lost0"] == 0 and s1["x_T_lost1"] == s0["x_T_lost1"]
+    # stray_lost=0 entries still present at s1 are not due: the chain rule holds them behind
+    # older items of the same object with T1 (11-19: all 447 left had one); check_s1
+    # (rcexpiry) fails on any due item still present, so it carries that check
+    r["pass"] = (made and rule and c1["pass"] and s1["x_T_lost1"] == s0["x_T_lost1"]
                  and s1["x_other_lost1"] == s0["x_other_lost1"] and c2["pass"] and items2 == 0)
 else:
     r["pass"] = made and c1["pass"] and c2["pass"] and items2 == items0
