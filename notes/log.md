@@ -1092,3 +1092,9 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
   - **Done at 05:29:** fsid checked, `ceph osd set noout`, `ceph osd in 5`. The PGs went active+clean+remapped,
     waiting for osd.5, and backfill onto osd.1 stopped. r06 unsets noout itself after X restarts.
   - Fix: r06 step 8 sets noout before stopping X. The other scenarios already set noout around their stops.
+- **r06 make-up runs: 2/2 pass** (`r06-crash-release-20261119T033010.json`, osd.4 and osd.5). With
+  `r06-crash-release-20261118T080911.json` (8/10), r06 has **10 passing runs on rc**; all 12 runs landed
+  mid-release.
+  - The last run's fill pool F (8 GiB on osd.5) was deleted at the end of the run. The next scenario's policy has
+    no short window for it, so it is held under [default].
+  - The redesigned r08 started at 05:46.
