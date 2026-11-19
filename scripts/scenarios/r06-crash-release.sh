@@ -154,7 +154,9 @@ print(max(0, math.ceil(((e + 2) * c["epoch_seconds"] + 180 - c["vt_ns"] / 1e9) /
   read -r used2 total < <(osd_used "$X")
   note fill "{\"objects\": $nfill, \"seconds\": $((SECONDS - t0)), \"used_before\": $used, \"used_after\": $used2, \"total\": $total}"
 
-  # 8. offline checks on X
+  # 8. offline checks on X (30-40 min with a deep fsck: noout, or the MON marks X out after
+  # mon_osd_down_out_interval and its PGs backfill elsewhere, leaving strays when it returns; 11-19)
+  ceph osd set noout >/dev/null
   kill_osd "$X" TERM
   dev=$CEPH_BUILD/dev/osd$X
   "$CEPH_BUILD/bin/ceph-bluestore-tool.ow" --path "$dev" --command free-dump > "$WORK/free-$run.txt" 2>"$WORK/free-$run.err" \

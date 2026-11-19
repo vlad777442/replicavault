@@ -1081,3 +1081,14 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
   - This uses the design's own rule that expiry is recomputed from the current policy at every pass. The
     T1-vs-T2 decision per entry (rv.stray_lost) is still exactly what s1 tests.
   - The chain is now r06 make-ups (osd.4, osd.5), r08, r04 (batch deep fsck), r09.
+- **r06 make-up run 1 (osd.4): pass.** r06 now has 9 passing runs.
+- **osd.1 reached 89.1 % during make-up run 2 (05:28).**
+  - Cause, a harness bug in r06: step 8 stops X for 30–40 min of offline checks without noout. The s1 scan just
+    before it unset noout. The MON marked osd.5 out (`autoout`) after `mon_osd_down_out_interval`, and its PGs
+    backfilled onto the others, osd.1 included.
+  - Every earlier r06 run did the same with its X. Each out/in cycle leaves stray copies of what was backfilled on
+    the temporary holders, under T2 = 3650 d. That is a large part of today's vault growth. The r06 checks
+    themselves read X's store offline, so their results are not affected.
+  - **Done at 05:29:** fsid checked, `ceph osd set noout`, `ceph osd in 5`. The PGs went active+clean+remapped,
+    waiting for osd.5, and backfill onto osd.1 stopped. r06 unsets noout itself after X restarts.
+  - Fix: r06 step 8 sets noout before stopping X. The other scenarios already set noout around their stops.
