@@ -1071,3 +1071,13 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
 - **For Vlad:** about 170 GiB of vault is held under 3650 d windows, much of it stray copies of old fill pools from
   earlier phases. The regression needs room. Releasing those strays (short windows for those pool IDs) or removing
   the old fill pools is your call; I have not touched them.
+- **r08 rerun (T1 7200 s): will fail again by timing.** g06 (i) took about 2.5 h this time (23:29 to about
+  02:00), recovering the fill pools. s0 at 02:32 had no r08 strays at all, because T2 = 300 s (rebalance) and T1 =
+  7200 s (X's) had both expired. A fixed T1 cannot cover g06's run time on this cluster.
+  - **r08 redesigned:** both windows are held at `R08_HOLD` (1 d) through g06 and s0. After s0, root shortens T2
+    to 300 s, and s1 checks that the stray_lost=0 entries are gone and every stray_lost=1 entry is still there.
+    Then T1 goes to 300 s, and s2 checks that everything is gone. The bound is counted from when the OSDs saw
+    each change (RC_FLOOR), as in r05.
+  - This uses the design's own rule that expiry is recomputed from the current policy at every pass. The
+    T1-vs-T2 decision per entry (rv.stray_lost) is still exactly what s1 tests.
+  - The chain is now r06 make-ups (osd.4, osd.5), r08, r04 (batch deep fsck), r09.

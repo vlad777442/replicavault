@@ -10,24 +10,32 @@
 #     results/rc): size 1, `osd lost X`, force-create-pg T; X rejoins, and its copy of
 #     T is a stray with rv.stray_lost=1 (T1). Its size reduction 3 -> 1 makes strays
 #     with rv.stray_lost=0 on the dropped replicas;
-#  3. the policy gives every pool r08 creates windows T1 = R08_T1 (5400 s), T2 = 300 s;
+#  3. the policy gives every pool r08 creates windows of R08_HOLD (1 d) for T1 and T2,
+#     so nothing goes before s0 however long g06 (i) takes (on rc 11-18/19 it took 1-2.5 h,
+#     recovering the old size-1 fill pools; fixed T1 = 1500 s and 7200 s both expired first);
 #  4. s0 (list only): every stray entry of X for T has rv.stray_lost=1, every other one 0;
-#  5. s1, once every T2 stray is due plus the bound (with margin for the scans' downtime,
-#     which stops the vault clocks): no early release; every stray_lost=0 entry gone,
-#     every stray_lost=1 entry still there;
-#  6. s2, after T1 plus the bound: everything released, nothing early.
+#  5. root shortens T2 to 300 s (T1 stays 1 d): expiry is computed from the policy at each
+#     pass, so every stray_lost=0 entry is then overdue. s1 once the bound has passed since
+#     the OSDs saw it (RC_FLOOR): no early release; every stray_lost=0 entry gone, every
+#     stray_lost=1 entry still there;
+#  6. root shortens T1 to 300 s too; s2 after the bound: everything released, nothing early.
 source "$(dirname "$0")/rcommon.sh"
 RUNS=1
 rc_init r08-stray "$@"
-T1=${R08_T1:-5400}; T2=300
+HOLD=${R08_HOLD:-86400}; T1=300; T2=300
 pool_max() { ceph osd dump -f json | python3 -c 'import json,sys; print(json.load(sys.stdin)["pool_max"])'; }
 
 for run in $(seq 1 "$RUNS"); do
-  run_begin "$run" "{\"t1\": $T1, \"t2\": $T2}"
+  run_begin "$run" "{\"hold\": $HOLD, \"t1\": $T1, \"t2\": $T2}"
   P0=$(pool_max)
-  { printf '[global]\nversion = 1\n[default]\nwindows = 3650d 3650d 0\n'
-    for i in 1 2 3 4 5 6; do printf '[pool %s]\nwindows = %ss %ss 0\n' $((P0 + i)) "$T1" "$T2"; done; } > "$WORK/policy.conf"
-  rc_policy_set "$WORK/policy.conf"
+  pol() {  # pol FILE T1 T2
+    { printf '[global]\nversion = 1\n[default]\nwindows = 3650d 3650d 0\n'
+      for i in 1 2 3 4 5 6; do printf '[pool %s]\nwindows = %ss %ss 0\n' $((P0 + i)) "$2" "$3"; done; } > "$1"
+  }
+  pol "$WORK/hold.conf" "$HOLD" "$HOLD"
+  pol "$WORK/t2.conf" "$HOLD" "$T2"
+  pol "$WORK/policy.conf" "$T1" "$T2"
+  rc_policy_set "$WORK/hold.conf"
 
   # 1. rebalance
   B=r08b-$TS-$run
@@ -85,18 +93,24 @@ print(json.dumps(r))' "$T" "$X"
   st0=$(strays s0-$run)
   log "s0 strays: $st0"
 
-  # 5. s1
-  w=$(( T2 + RC_BOUND + 600 - (SECONDS - T_LAST) )); (( w > 0 )) && { log "waiting ${w}s for s1"; sleep "$w"; }
+  # 5. s1: T2 short, T1 held
+  rc_policy_set "$WORK/t2.conf"
+  sleep 40
+  rc_vt_now "$WORK/vt-t2-$run.json"
+  log "waiting $(( RC_BOUND + 60 ))s for s1"; sleep $(( RC_BOUND + 60 ))
   rc_scan s1-$run "$BID,$GID"
-  check1=$(rc_check s0-$run s1-$run)
+  check1=$(RC_FLOOR=$WORK/vt-t2-$run.json rc_check s0-$run s1-$run "$WORK/t2.conf")
   st1=$(strays s1-$run)
-  # 6. s2
-  w=$(( T1 + RC_BOUND + 900 - (SECONDS - t_g06) )); (( w > 0 )) && { log "waiting ${w}s for s2"; sleep "$w"; }
+  # 6. s2: T1 short too
+  rc_policy_set "$WORK/policy.conf"
+  sleep 40
+  rc_vt_now "$WORK/vt-t1-$run.json"
+  log "waiting $(( RC_BOUND + 60 ))s for s2"; sleep $(( RC_BOUND + 60 ))
   rc_scan s2-$run "$BID,$GID"
-  check2=$(rc_check s0-$run s2-$run)
+  check2=$(RC_FLOOR=$WORK/vt-t1-$run.json rc_check s0-$run s2-$run "$WORK/policy.conf")
   st2=$(strays s2-$run)
   items2=$(rc_items s2-$run)
-  rc_keep "r08-$TS-r$run" "$WORK"/scan-*-$run-*.jsonl "$WORK"/check-*-$run-*.json "$WORK/policy.conf" "$WORK/g06.log" \
+  rc_keep "r08-$TS-r$run" "$WORK"/scan-*-$run-*.jsonl "$WORK"/check-*-$run-*.json "$WORK"/*.conf "$WORK"/vt-*-$run.json "$WORK/g06.log" \
     "$WORK"/b-holders-*.json
 
   rc_run_end "$(python3 - "$RC" "$st0" "$st1" "$st2" "$check1" "$check2" "$items2" "$(rc_items s0-$run)" <<'EOF'
