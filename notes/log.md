@@ -1027,3 +1027,8 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
     scan starts the script fresh, so runs 9–10 already use it.
   - r06 now has 6 of 8 runs passing. The two failures are harness faults (run 2's empty control pool, run 8's
     mount wait). Make-up runs with the fixed harness follow the reruns until r06 has 10 passing runs.
+- **r06 runs 9–10 (osd.2, osd.3): pass.** Ten runs: 8 pass. Every run landed mid-release (10/10; 13–90 release
+  lines of the kind before the kill, 236–2,282 items of it left at s1). Every run's deep fsck was clean
+  (1070–2511 s), as were r06check (no retained or live extent on the free list) and the expiry check (nothing
+  early, everything due released). The two failures are harness faults (run 2: osd.1 held no C entries; run 8:
+  s0 mount timeout). The batch deep fsck of all six OSDs follows; then the reruns and 2 make-up r06 runs.
