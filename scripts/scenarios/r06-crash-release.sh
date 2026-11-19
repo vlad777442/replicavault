@@ -36,7 +36,9 @@ FILL_GIB=${R06_FILL_GIB:-8}
 FSCK=${R06_FSCK:-deep}
 NW=${R06_W:-2000}; NR=${R06_R:-3000}
 OBJ=$((4 * 1024 * 1024))
-mapfile -t OSDS < <(osd_ids)
+# R06_OSDS: the target OSDs in turn (default: every OSD). 11-18: the make-up runs avoid osd.1, at 87 %,
+# which the 8 GiB fill would take to FULL
+if [[ -n ${R06_OSDS:-} ]]; then read -r -a OSDS <<<"${R06_OSDS//,/ }"; else mapfile -t OSDS < <(osd_ids); fi
 SHORT_POOLS=""
 
 osd_used() {

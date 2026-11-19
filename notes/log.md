@@ -1043,3 +1043,31 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
   - Every other count matches exactly: deletes otherwise, recovery 1/1, stray 22/22, retire 90/90, and overwrite
     bytes 2,129,920 (objects +22 from data movement, as allowed).
   - Fixed. One more r09 runs after the reruns (`/data/rc-r09b-after.sh`).
+
+## 2026-11-19 — reruns: osd.1 at 87 %, the r06 make-up runs moved
+
+- **r05 rerun: pass** (`r05-freeze-20261118T202240.json`). **r07 rerun: pass** (`r07-full-20261118T220212.json`),
+  vault warning included (ratio 0.005).
+- **osd.1 is at 87.3 % (nearfull 0.85, backfillfull 0.90, full 0.95), 13 GiB free.** The cluster is at 358 GiB
+  used, up from 162 GiB on 11-18 morning.
+  - Live pools hold about 155 GiB (`ceph df`); the rest is vault.
+  - osd.1's counters (cumulative, not current contents) show where it came from:
+    - stray copies of the old size-1 fill pools pinned to osd.1 (owfill/zcfill/g07fill-osd1, r06f-…-2, 7–9 GiB
+      each);
+    - r10i strays.
+  - g06 (i) inside r08 marks X lost and out, so X's pinned pools move off X and back. Each move leaves a whole
+    8 GiB stray copy, under T2 = 3650 d by the [default] policy.
+  - That is also why g06 (i) takes an hour on rc: it recovers 8 GiB size-1 pools. It is the g06b stray capacity
+    cost at full scale, for the report.
+- **The r06 make-up runs would put an 8 GiB fill on osd.1** (rotation: osd.0, osd.1), which would make it FULL.
+  - New option `R06_OSDS`, the target OSDs in turn.
+  - The chain after r08 is now `/data/rc-after-r08.sh`: the r06 make-ups on osd.4 and osd.5, then r04 with the
+    batch deep fsck, then a last r09 with none.
+  - I stopped the old rc-rc-runs.sh driver and the r09 waiter. r08 kept running (pid 1618356).
+  - **A mistake while swapping the queue:** a heredoc quoting error inside an ssh command ran part of the new waiter
+    on node0. It started `rc-rc-runs.sh r06x r04` locally. node0 has no `/data/zc`, and every ceph call passes `-c
+    /data/zc/ceph.conf`, so it touched no cluster. It sat in its wait loop for 2.5 min and I killed it. The waiter
+    is now written locally and copied with scp (md5 checked).
+- **For Vlad:** about 170 GiB of vault is held under 3650 d windows, much of it stray copies of old fill pools from
+  earlier phases. The regression needs room. Releasing those strays (short windows for those pool IDs) or removing
+  the old fill pools is your call; I have not touched them.
