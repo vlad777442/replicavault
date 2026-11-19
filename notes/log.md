@@ -1108,3 +1108,17 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
   - **For Vlad:** about 170 GiB of vault held under 3650 d windows; osd.1 is at 91 %. Releasing it means short
     windows for the old fill pools' strays and the scenario pools, or removing the old fill pools; that is
     irreversible. Raising the full ratios is the reversible stopgap. The full regression needs this settled first.
+- **r08 (held windows) s0, 10:47: the stray rule is right, the harness check was too strict.**
+  - X = osd.4: its 50 stray entries of T (176.0) all carry rv.stray_lost=1.
+  - Another 125 stray_lost=1 entries, all on osd.4 (pool B, 175.x): osd.4's copies of B's PGs, which it last
+    updated before g06 marked it lost. By the rule ("T1 when the OSD was marked lost at or after the PG's last
+    update on it") they are T1 too.
+  - No other OSD has any stray_lost=1 entry; 1,125 stray_lost=0 entries elsewhere.
+  - The script required "every other one 0", which only holds if X had no other PGs. This was never exercised on
+    ow (no stray_lost there), and in the first rc run they had been released before s0.
+  - **The running r08 will report fail on `rule_s0` for this alone.**
+  - Fix in `r08-stray.sh` (future runs): X's other lost strays are counted apart (`x_other_lost1`) and must stay
+    at s1. Checked on this run's s0 scan: `{"x_T_lost1": 50, "x_other_lost1": 125, "other_lost1": 0,
+    "other_lost0": 1125, "no_attr": 0}`.
+  - Plan: re-evaluate this run's kept scans with the corrected check and record it as such. A rerun costs about
+    6 h, and its g06 out/in adds strays while osd.1 is at 91 %. Rerun or re-evaluation is Vlad's call.

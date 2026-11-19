@@ -13,7 +13,10 @@
 #  3. the policy gives every pool r08 creates windows of R08_HOLD (1 d) for T1 and T2,
 #     so nothing goes before s0 however long g06 (i) takes (on rc 11-18/19 it took 1-2.5 h,
 #     recovering the old size-1 fill pools; fixed T1 = 1500 s and 7200 s both expired first);
-#  4. s0 (list only): every stray entry of X for T has rv.stray_lost=1, every other one 0;
+#  4. s0 (list only): every stray entry of X for T has rv.stray_lost=1, and no stray entry on
+#     any other OSD has it. X's strays of its other PGs (pool B) that it last updated before
+#     it was marked lost also carry 1, by the rule; they are reported (x_other_lost1) and
+#     must stay until T1 (11-19: 125 such on osd.4, beside the 50 of T);
 #  5. root shortens T2 to 300 s (T1 stays 1 d): expiry is computed from the policy at each
 #     pass, so every stray_lost=0 entry is then overdue. s1 once the bound has passed since
 #     the OSDs saw it (RC_FLOOR): no early release; every stray_lost=0 entry gone, every
@@ -76,7 +79,7 @@ for p in d:
   strays() {  # strays TAG -> {"lost_x_T": n, "lost_other": n, "notlost": n, "nolost_attr": n, "by_osd": ...}
     cat "$WORK"/scan-"$1"-*.jsonl | python3 -c 'import json,sys
 T, X = sys.argv[1], sys.argv[2]
-r = {"x_T_lost1": 0, "x_T_lost0": 0, "other_lost1": 0, "other_lost0": 0, "no_attr": 0, "x_T_total": 0}
+r = {"x_T_lost1": 0, "x_T_lost0": 0, "x_other_lost1": 0, "other_lost1": 0, "other_lost0": 0, "no_attr": 0, "x_T_total": 0}
 for l in sys.stdin:
     x = json.loads(l); rv = x.get("rv") or {}
     if not x.get("vname", "").startswith("rv1_"):
@@ -87,6 +90,7 @@ for l in sys.stdin:
     if xt: r["x_T_total"] += 1
     lost = rv.get("rv.stray_lost")
     if lost is None: r["no_attr"] += 1
+    elif not xt and str(x["osd"]) == X and lost == "1": r["x_other_lost1"] += 1
     else: r[("x_T_" if xt else "other_") + "lost" + lost] += 1
 print(json.dumps(r))' "$T" "$X"
   }
@@ -125,7 +129,7 @@ if rc:
     rule = s0["x_T_lost1"] == s0["x_T_total"] and s0["x_T_lost0"] == 0 and s0["other_lost1"] == 0 and s0["no_attr"] == 0
     r["rule_s0"] = rule
     r["pass"] = (made and rule and c1["pass"] and s1["other_lost0"] == 0 and s1["x_T_lost1"] == s0["x_T_lost1"]
-                 and c2["pass"] and items2 == 0)
+                 and s1["x_other_lost1"] == s0["x_other_lost1"] and c2["pass"] and items2 == 0)
 else:
     r["pass"] = made and c1["pass"] and c2["pass"] and items2 == items0
 print(json.dumps(r))
