@@ -1133,3 +1133,13 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
   - The script also required `other_lost0 == 0` at s1, which ignores the chain. Removed, because check_s1 carries
     it. The running r08 will also fail on that condition.
   - s2 follows, with T1 shortened.
+- **r08 (held windows) finished at 13:05: recorded fail, re-check pass.**
+  - The script's verdict is fail (`r08-stray-20261119T054658.json`), on the two over-strict conditions above.
+  - `r08recheck.py` recomputes the verdict from the run's kept scans with the corrected checks →
+    `r08-stray-recheck-20261119T054658.json`: **pass**. Detail:
+    - s0: X = osd.4's strays of T = 176.0, 50/50 stray_lost=1; X's other lost strays 125; stray_lost=1 on any
+      other OSD 0; stray_lost=0 1,125; no entry without the attribute;
+    - s1, after T2 was shortened: all 175 stray_lost=1 entries still present; rcexpiry passes on all six OSDs
+      (447 stray_lost=0 entries held by the chain rule);
+    - s2, after T1 was shortened: 3,208 → 0 items; no early, no late, nothing due present.
+  - The original file stays as written.

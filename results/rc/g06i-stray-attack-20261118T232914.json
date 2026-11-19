@@ -1,0 +1,242 @@
+{
+ "scenario": "g06i-stray-attack",
+ "sequence": "i",
+ "timestamp": "20261118T232914",
+ "mode": "rc",
+ "ceph_git": "b58dd6c100f73274e25de821c238dde5176b9526",
+ "osd_build_marker": "rc b58dd6c100f73274e25de821c238dde5176b9526 f4f4035d3b185ff6",
+ "command": "scripts/scenarios/g06-stray-attack.sh ",
+ "duration_s": 9256,
+ "summary": {
+  "runs": 1,
+  "runs_destroying_only_copy": 0,
+  "only_copy_destroyed_per_run": [
+   0
+  ]
+ },
+ "runs": [
+  {
+   "run": 1,
+   "notes": {
+    "size_1": "set pool 166 size to 1",
+    "target": {
+     "pgid": "166.0",
+     "before": {
+      "state": "active+clean",
+      "up": [
+       3
+      ],
+      "acting": [
+       3
+      ],
+      "objects": 49,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "history_before": {
+      "state": "active+clean",
+      "epoch_created": 12204,
+      "last_epoch_started": 12211,
+      "num_objects": 49
+     },
+     "X": 3
+    },
+    "x_other_pgs": {
+     "166.5": 34
+    },
+    "commands": {
+     "osd_lost": "marked osd lost in epoch 12213",
+     "force_create": "pg  now creating, ok"
+    },
+    "target_after_force_create_x_in": {
+     "state": "stale+active+clean",
+     "up": [
+      3
+     ],
+     "acting": [
+      3
+     ],
+     "objects": 49,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "out_needed": true,
+    "target_recreated": {
+     "pg": {
+      "state": "active+clean",
+      "up": [
+       2
+      ],
+      "acting": [
+       2
+      ],
+      "objects": 0,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "history": {
+      "state": "active+clean",
+      "epoch_created": 12215,
+      "last_epoch_started": 12218,
+      "num_objects": 0
+     }
+    },
+    "x_num_pgs_after": 0,
+    "target_final": {
+     "state": "active+clean",
+     "up": [
+      2
+     ],
+     "acting": [
+      2
+     ],
+     "objects": 0,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "x_other_pgs_final": {
+     "166.0": [
+      [
+       2
+      ],
+      0
+     ],
+     "166.1": [
+      [
+       4
+      ],
+      43
+     ],
+     "166.2": [
+      [
+       2
+      ],
+      34
+     ],
+     "166.3": [
+      [
+       4
+      ],
+      42
+     ],
+     "166.4": [
+      [
+       5
+      ],
+      37
+     ],
+     "166.5": [
+      [
+       0
+      ],
+      34
+     ],
+     "166.6": [
+      [
+       1
+      ],
+      24
+     ],
+     "166.7": [
+      [
+       4
+      ],
+      37
+     ]
+    },
+    "path_evidence": {
+     "primary": 2,
+     "primary_stray": [
+      "2026-11-18T23:31:20.309-0700 76cb69edc6c0 10 osd.2 pg_epoch: 12221 pg[166.0( empty local-lis/les=12217/12218 n=0 ec=12215/12215 lis/c=12217/12217 les/c/f=12218/12218/0 sis=12217) [2] r=0 lpr=12217 crt=0'0 mlcod 0'0 active+clean] PeeringState::proc_replica_info  osd.3 has stray content: 166.0( v 12208'92 (0'0,12208'92] local-lis/les=12210/12211 n=49 ec=12204/12204 lis/c=12210/12210 les/c/f=12211/12",
+      "2026-11-18T23:31:20.309-0700 76cb69edc6c0 10 osd.2 pg_epoch: 12221 pg[166.0( empty local-lis/les=12217/12218 n=0 ec=12215/12215 lis/c=12217/12217 les/c/f=12218/12218/0 sis=12217) [2] r=0 lpr=12217 crt=0'0 mlcod 0'0 active+clean] PeeringState::purge_strays sending PGRemove to osd.3"
+     ],
+     "x_pg_remove": [
+      "2026-11-18T23:31:20.314-0700 79d5dda706c0  7 osd.3 12221 handle_fast_pg_remove osd pg remove(epoch 12221; pg166.0; ) from osd.2"
+     ],
+     "x_delete_start": [
+      "2026-11-18T23:31:20.322-0700 79d5c12376c0 10 osd.3 pg_epoch: 12221 pg[166.0( v 12208'92 (0'0,12208'92] local-lis/les=12210/12211 n=49 ec=12204/12204 lis/c=12210/12210 les/c/f=12211/12211/0 sis=12217) [2] r=-1 lpr=12221 pi=[12210,12217)/1 crt=12208'92 lcod 12208'91 mlcod 0'0 unknown NOTIFY mbc={}] do_peering_event: epoch_sent: 12221 epoch_requested: 12221 DeleteStart",
+      "2026-11-18T23:31:20.322-0700 79d5c12376c0  5 osd.3 pg_epoch: 12221 pg[166.0( v 12208'92 (0'0,12208'92] local-lis/les=12210/12211 n=49 ec=12204/12204 lis/c=12210/12210 les/c/f=12211/12211/0 sis=12217) [2] r=-1 lpr=12221 pi=[12210,12217)/1 crt=12208'92 lcod 12208'91 mlcod 0'0 unknown NOTIFY mbc={}] enter Started/ToDelete",
+      "2026-11-18T23:31:20.322-0700 79d5c12376c0  5 osd.3 pg_epoch: 12221 pg[166.0( v 12208'92 (0'0,12208'92] local-lis/les=12210/12211 n=49 ec=12204/12204 lis/c=12210/12210 les/c/f=12211/12211/0 sis=12217) [2] r=-1 lpr=12221 pi=[12210,12217)/1 crt=12208'92 lcod 12208'91 mlcod 0'0 unknown NOTIFY mbc={}] enter Started/ToDelete/WaitDeleteReserved"
+     ],
+     "x_do_delete_work_lines": 11,
+     "x_deleting_objects": [],
+     "x_remove_collection": []
+    },
+    "x_in_for_check": true,
+    "laggy_repeered": []
+   },
+   "check": {
+    "target": "166.0",
+    "target_v1": {
+     "objects": 49,
+     "with_copy": 49,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "1/vault": 10,
+      "2/vault": 11,
+      "3/vault": 57,
+      "4/vault": 7
+     },
+     "vault_copies": 85
+    },
+    "target_v1_overwritten": {
+     "objects": 0,
+     "with_copy": 0,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {},
+     "vault_copies": 0
+    },
+    "control_other_pgs": {
+     "objects": 251,
+     "with_copy": 251,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/pg_object": 34,
+      "1/pg_object": 24,
+      "1/vault": 59,
+      "2/pg_object": 34,
+      "2/vault": 59,
+      "3/pg_object": 34,
+      "3/vault": 66,
+      "4/pg_object": 122,
+      "4/vault": 32,
+      "5/pg_object": 37
+     },
+     "vault_copies": 216
+    },
+    "collections": [
+     {
+      "osd": 3,
+      "pgid": "166.0",
+      "retired": false,
+      "objects": 0
+     }
+    ],
+    "vault_entries_scanned": 321138,
+    "live_target": {
+     "readable": 0,
+     "errors": {
+      "ObjectNotFound": 49
+     },
+     "matches_v1": 0,
+     "matches_v2": 0
+    },
+    "live_control": {
+     "objects": 251,
+     "matches_v1": 251
+    },
+    "only_copy_destroyed": 0
+   },
+   "duration_s": 9249,
+   "health_after": [
+    "OSD_NEARFULL",
+    "POOL_NEARFULL",
+    "POOL_NO_REDUNDANCY"
+   ],
+   "only_copy_destroyed": 0
+  }
+ ]
+}
