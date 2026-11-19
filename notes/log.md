@@ -1098,3 +1098,13 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
   - The last run's fill pool F (8 GiB on osd.5) was deleted at the end of the run. The next scenario's policy has
     no short window for it, so it is held under [default].
   - The redesigned r08 started at 05:46.
+- **06:00: the chain is held after r08. STOP for space.**
+  - g06 (i) inside r08 picked X = osd.4: it is lost and out, and its data is recovering onto the others. osd.1 is
+    at 91 %: backfillfull, so backfill to it has stopped. Log-based recovery can still fill it up to the full
+    ratio (95 %).
+  - r08's remaining steps are scans and policy changes, with no client writes, so it can finish even if the
+    cluster goes FULL. r04 and r09 write and would hang.
+  - I stopped `/data/rc-after-r08.sh` and its driver. r08 (pid 2386286) runs on alone. r04 and the final r09 wait.
+  - **For Vlad:** about 170 GiB of vault held under 3650 d windows; osd.1 is at 91 %. Releasing it means short
+    windows for the old fill pools' strays and the scenario pools, or removing the old fill pools; that is
+    irreversible. Raising the full ratios is the reversible stopgap. The full regression needs this settled first.
