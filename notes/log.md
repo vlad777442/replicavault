@@ -1032,3 +1032,14 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
   (1070–2511 s), as were r06check (no retained or live extent on the free list) and the expiry check (nothing
   early, everything due released). The two failures are harness faults (run 2: osd.1 held no C entries; run 8:
   s0 mount timeout). The batch deep fsck of all six OSDs follows; then the reruns and 2 make-up r06 runs.
+- **Batch deep fsck after r06: clean on all six OSDs** (930–1971 s), in `r06-crash-release-20261118T080911.json`.
+  The r01–r10 sequence ended at 20:14. The reruns (r09, r05, r07, r08 with T1 7200 s, 2 × r06, r04) started at
+  once.
+- **r09 rerun: fail on one count, again the harness model** (`r09-counters-20261118T201444.json`).
+  - delete 42 against 41; the extra object is m40's 1 MiB.
+  - With retainer osd.3 stopped, m40's acting set was [2,4]. osd.2 retained it as primary, and osd.4 as rank 1
+    (`path=repop`). osd.3 logged `path=recovery` when it rejoined. (OSD log; inferred, matching F1 placement.)
+  - So the right model is 2 deletes + 1 recovery for m40; the script expected 1 + 1.
+  - Every other count matches exactly: deletes otherwise, recovery 1/1, stray 22/22, retire 90/90, and overwrite
+    bytes 2,129,920 (objects +22 from data movement, as allowed).
+  - Fixed. One more r09 runs after the reruns (`/data/rc-r09b-after.sh`).

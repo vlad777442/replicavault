@@ -12,7 +12,8 @@
 #  4. delete pool K (retired on every holder);
 #  5. 90 s later (counters flush every 60 s): `rv counters dump <pool>` on every OSD,
 #     summed, against what the op log implies on the retaining OSDs:
-#       delete    2 per delete (primary, retainer), 1 for m40 (its primary), bytes x size
+#       delete    2 per delete (primary, retainer); also 2 for m40 (its primary and the
+#                 replica that is rank 1 while the retainer is down), bytes x size
 #       recovery  1 (m40 on its retainer)
 #       overwrite 2 records per object overwritten in the epoch, min(size, 64 KiB) each
 #       retire    3 holders x K's objects and bytes
@@ -100,7 +101,9 @@ for x in ops:
     elif x["op"] == "delete":
         add(x["pool"], "delete", 2, 2 * x["bytes"])
     elif x["op"] == "delete_retainer_down":
-        add(x["pool"], "delete", 1, x["bytes"]); add(x["pool"], "recovery", 1, x["bytes"])
+        # with the retainer down the acting set shrinks, and its next member is rank 1,
+        # so it retains as retainer (11-18: acting [2,4], osd.4 path=repop)
+        add(x["pool"], "delete", 2, 2 * x["bytes"]); add(x["pool"], "recovery", 1, x["bytes"])
     elif x["op"] == "overwrite":
         add(x["pool"], "overwrite", 2, 2 * x["bytes"])
     elif x["op"] == "stray_move":
