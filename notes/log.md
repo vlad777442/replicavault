@@ -1206,3 +1206,19 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
     (they would have given the next pools created 5 min windows). Setting `[default]` to 2 d alone would also
     release every older item of every other pool; pinning the existing IDs keeps that a separate decision. The
     check: B's due set equals A's.
+- **Space dry run finished 14:0x: `results/rc/rc-space-dryrun-20261120T131844.json`, verdict `false` on the kind
+  check only.** Scans and lists: `/data/rc-space/20261120T131844/` on node5. Quick fsck success on all six OSDs.
+  - A and B make exactly the same items due (A_equals_B true): 60,216 items, 117.5 GiB, all in fill-pool IDs
+    (no newly due item of any other pool; nothing due under the installed policy).
+  - By kind: strays 28,043 (109.5 GiB; stray_lost=1 16,333 / 63.8 GiB, stray_lost=0 11,710 / 45.7 GiB);
+    retired 2,081 objects (8.0 GiB), all pool 174 (r06f-20261119T033010-2, deleted by r06, its retired
+    collections held at [default] 3650 d); overwrite records 30,092, every one a creation record
+    (`rv.ow.existed0=0`, `rv.ow.size0=0`, no data) of the fill writes (`benchmark_data_node5_*`, `fill-*`).
+  - Per pool (items, GiB): 11 1,012/2.0; 37 2,138/4.2; 38 8,196/16.0; 39 1,256/2.5; 40 7,850/15.3; 41
+    7,868/15.4; 45 1,442/2.8; 46 7,288/14.2; 47 1,440/2.8; 55 596/1.2; 57 8,030/15.7; 59 608/1.2; 91 8,362/16.3;
+    174 4,130/8.0. Nothing left of 87, 121-170 (released during r06 under its own 60 s windows).
+  - **Deviation from "check they are all strays", my call:** the non-stray items are of the same fill-pool IDs:
+    creation records without data, and the retired collection of a deleted fill pool, which step (c) releases
+    by design. Step (c) with short windows for these IDs releases all of them anyway. Applied A at 14:07.
+  - Stray cost at scale (report, g06b): 109.5 GiB of strays held for 3650 d on a 636 GiB cluster, from size-1
+    fill pools moved by g06 (i) out/in cycles and r06's autoout; the only way out is root shortening a window.

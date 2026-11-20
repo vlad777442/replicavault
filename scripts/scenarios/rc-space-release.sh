@@ -82,15 +82,26 @@ if [[ $STEP == apply ]]; then
   log "policy installed; waiting $((RC_BOUND + 60)) s"
   sleep $((RC_BOUND + 60))
   rc_statfs "$D/statfs-post-$TAG.json"
+  # more than the bound's 10,000 due objects per OSD: also wait until BlueStore allocated stops
+  # falling (two samples 120 s apart within 64 MiB on every OSD), at most 2 h
+  local_t0=$SECONDS
+  while (( SECONDS - local_t0 < 7200 )); do
+    rc_statfs "$WORK/st-a.json"; sleep 120; rc_statfs "$WORK/st-b.json"
+    python3 -c 'import json,sys
+a, b = (json.load(open(f))["osd"] for f in sys.argv[1:3])
+sys.exit(0 if all(abs(a[n]["allocated"] - b[n]["allocated"]) < 64 << 20 for n in a) else 1)' "$WORK/st-a.json" "$WORK/st-b.json" && break
+  done
+  log "allocated stable after $((SECONDS - local_t0)) s more"
+  note_settle=$((SECONDS - local_t0))
   for n in $(osd_ids); do cp "$D/scan-dry0-$n.jsonl" "$WORK/"; done
   RC_FSCK=quick rc_scan "s$TAG" ""
   cp "$WORK"/scan-"s$TAG"-*.jsonl "$WORK"/fsck-"s$TAG"-*.txt "$D/"
   CHK=$(RC_FLOOR="$D/floor-$TAG.json" rc_check dry0 "s$TAG" "$WORK/policy.conf")
   cp "$WORK"/check-"s$TAG"-*.json "$D/"
   rc_statfs "$D/statfs-after-$TAG.json"
-  python3 - "$D" "$TAG" "$OUT" "$TS" "$CHK" $(osd_ids) <<'EOF'
+  python3 - "$D" "$TAG" "$OUT" "$TS" "$CHK" "$note_settle" $(osd_ids) <<'EOF'
 import json, sys
-d, tag, out, ts, chk, osds = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], json.loads(sys.argv[5]), sys.argv[6:]
+d, tag, out, ts, chk, osds = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], json.loads(sys.argv[5]), sys.argv[7:]
 def keys(path):
     s = set()
     for l in open(path):
@@ -102,7 +113,8 @@ def keys(path):
         elif k == "retired_collection":
             s.add(("c", x["pgid"]))
     return s
-res = {"scenario": "rc-space-apply-" + tag, "timestamp": ts, "keep_dir": d, "check": chk, "per_osd": {}}
+res = {"scenario": "rc-space-apply-" + tag, "timestamp": ts, "keep_dir": d, "check": chk, "per_osd": {},
+       "settle_s_after_bound": int(sys.argv[6])}
 ok = chk["pass"]
 for n in osds:
     before, after = keys("%s/scan-dry0-%s.jsonl" % (d, n)), keys("%s/scan-s%s-%s.jsonl" % (d, tag, n))
@@ -125,4 +137,71 @@ EOF
   SCEN_FINISHED=1
   exit 0
 fi
-die "usage: $0 dryrun POLICY_A POLICY_B FILL_IDS | apply POLICY DRYRUN_DIR [TAG]"
+if [[ $STEP == drop ]]; then
+  # drop IDS DRYRUN_DIR BEFORE_TAG: delete the live pools among IDS (each must already have a
+  # short window in the installed policy), wait for the retired collections' windows, scan,
+  # rc_check against scan BEFORE_TAG (nothing early, nothing late), and nothing of IDS left.
+  IDS=$1 D=$2 BT=$3
+  rc_init rc-space-drop
+  [[ $(ceph fsid) == "$RV_EXPECTED_FSID" ]] || die "fsid mismatch"
+  cp "$RC_POLICY" "$WORK/policy.conf"
+  python3 - "$WORK/policy.conf" "$IDS" "$RCS" <<'EOF' || die "a pool to drop has no short window"
+import sys
+sys.path.insert(0, sys.argv[3])
+import rcexpiry
+p = rcexpiry.parse_policy(open(sys.argv[1]).read())
+bad = [i for i in map(int, sys.argv[2].split(",")) if max(rcexpiry.windows(p, i)) > 3600]
+print("long windows:", bad) if bad else None
+sys.exit(1 if bad else 0)
+EOF
+  ceph osd pool ls detail -f json > "$D/pools-before-drop.json"
+  rc_statfs "$D/statfs-pre-drop.json"
+  for p in ${IDS//,/ }; do
+    name=$(python3 -c 'import json,sys
+print("".join(x["pool_name"] for x in json.load(open(sys.argv[1])) if x["pool_id"] == int(sys.argv[2])))' "$D/pools-before-drop.json" "$p")
+    [[ -n $name ]] || { log "pool $p: not live"; continue; }
+    log "pool rm $p $name"
+    ceph osd pool rm "$name" "$name" --yes-i-really-really-mean-it >/dev/null || die "pool rm $name"
+  done
+  wait_clean 1800 || log "not clean after the deletes"
+  rc_vt_now "$D/floor-drop.json"
+  log "waiting $((RC_BOUND + 360)) s for the retired collections' windows"
+  sleep $((RC_BOUND + 360))
+  for n in $(osd_ids); do cp "$D/scan-$BT-$n.jsonl" "$WORK/"; done
+  RC_FSCK=quick rc_scan sdrop ""
+  cp "$WORK"/scan-sdrop-*.jsonl "$WORK"/fsck-sdrop-*.txt "$D/"
+  CHK=$(RC_FLOOR="$D/floor-drop.json" rc_check "$BT" sdrop "$WORK/policy.conf")
+  cp "$WORK"/check-sdrop-*.json "$D/"
+  rc_statfs "$D/statfs-after-drop.json"
+  python3 - "$D" "$IDS" "$OUT" "$TS" "$CHK" $(osd_ids) <<'EOF'
+import json, sys
+d, ids, out, ts, chk, osds = sys.argv[1], set(map(int, sys.argv[2].split(","))), sys.argv[3], sys.argv[4], json.loads(sys.argv[5]), sys.argv[6:]
+res = {"scenario": "rc-space-drop", "timestamp": ts, "keep_dir": d, "ids": sorted(ids), "check": chk, "per_osd": {}}
+ok = chk["pass"]
+for n in osds:
+    left = {}
+    for l in open("%s/scan-sdrop-%s.jsonl" % (d, n)):
+        x = json.loads(l); k = x.get("kind")
+        if k is None and "vname" in x and not x["vname"].startswith("rvctl_"):
+            pool = int((x.get("rv") or {}).get("rv.pool", (x.get("rv") or {}).get("rv.ow.pool", -1)))
+        elif k in ("retired_object", "retired_collection"):
+            pool = int(x["pgid"].split(".")[0])
+        else:
+            continue
+        if pool in ids:
+            left[pool] = left.get(pool, 0) + 1
+    res["per_osd"][n] = {"left_of_ids": left, "fsck_quick": open("%s/fsck-sdrop-%s.txt" % (d, n)).read().strip()}
+    ok = ok and not left
+for w in ("pre", "after"):
+    s = json.load(open("%s/statfs-%s-drop.json" % (d, w)))
+    res["statfs_" + w] = {n: v["allocated"] for n, v in s["osd"].items()}
+    res["df_" + w] = s["df"]["stats"]
+res["pass"] = ok
+json.dump(res, open(out, "w"), indent=1)
+print(json.dumps({"pass": ok, "per_osd": res["per_osd"]}))
+EOF
+  rc_keep "rc-space-drop-$TS" "$D"/check-sdrop-*.json "$D"/fsck-sdrop-*.txt "$D"/floor-drop.json "$D"/statfs-*-drop.json "$D/pools-before-drop.json"
+  SCEN_FINISHED=1
+  exit 0
+fi
+die "usage: $0 dryrun POLICY_A POLICY_B FILL_IDS | apply POLICY DRYRUN_DIR [TAG] | drop IDS DRYRUN_DIR BEFORE_TAG"

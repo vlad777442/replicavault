@@ -100,10 +100,12 @@ print(json.dumps({"options": len(r), "running_value_changed": [x["opt"] for x in
 
   # 3. valid again, Q lengthened
   # good2 goes in while the directory is still bad, so good1 is never valid again
-  sudo -n install -o root -g root -m 0644 "$WORK/good2.conf" "$RC_POLICY.new"
+  # (merged with the site base, as rc_policy_set does)
+  rc_policy_merged "$WORK/good2.conf" "$WORK/good2-merged.conf"
+  sudo -n install -o root -g root -m 0644 "$WORK/good2-merged.conf" "$RC_POLICY.new"
   sudo -n mv -f "$RC_POLICY.new" "$RC_POLICY"
   sudo -n chown root "$(dirname "$RC_POLICY")"
-  RC_POLICY_N=$((RC_POLICY_N + 1)); cp "$WORK/good2.conf" "$WORK/policy-$RC_POLICY_N.conf"
+  RC_POLICY_N=$((RC_POLICY_N + 1)); cp "$WORK/good2-merged.conf" "$WORK/policy-$RC_POLICY_N.conf"
   RC_POLICY_CUR=$WORK/policy-$RC_POLICY_N.conf
   log "policy good2 installed, directory root again"
   note state_good2_s "$(rc_wait_policy_state 0 120)"

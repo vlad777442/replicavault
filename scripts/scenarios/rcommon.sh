@@ -46,14 +46,35 @@ rc_init() {
     [[ $v == true ]] || die "osd.$n: rv_overwrite_retention=$v"
   done
   sudo -n true 2>/dev/null || die "the policy file needs root: sudo -n must work"
+  RC_POOL_MAX0=$(ceph osd dump -f json | python3 -c 'import json,sys; print(json.load(sys.stdin)["pool_max"])')
   log "rc=$RC epoch $EPOCH_S s, policy $RC_POLICY, scan tool $RC_COT"
 }
 
-# rc_policy_set FILE: root:root 0644 at $RC_POLICY (parent root-owned, 0755); a copy
-# goes to $WORK for the checks. The OSDs re-read it within rv_policy_check_interval.
+# The site base (Vlad, 2026-11-20): RC_BASE, root:root 0644, holds the dev cluster's own
+# [default] (2 d) and [pool N] windows (fill pools and the pools of finished scenarios: short;
+# every other pool that existed on 11-20: 3650 d). A scenario's policy is merged with it
+# (rcpolicymerge.py): the base's [default] wins, the scenario's [pool N] override the base's,
+# [global] is the scenario's. rc_finish gives the scenario's pools short windows in the base,
+# deletes them, and installs the base. Without a base file nothing is merged.
+RC_BASE=${RC_BASE:-$(dirname "$RC_POLICY")/base.conf}
+RC_DROP_WINDOWS=${RC_DROP_WINDOWS:-300s 300s 0}
+
+# rc_policy_merged FILE OUT: FILE merged with the site base (a plain copy without one)
+rc_policy_merged() {
+  if [[ -r $RC_BASE ]]; then
+    python3 "$RCS/rcpolicymerge.py" "$RC_BASE" "$1" > "$2" || die "policy merge of $1 failed"
+  else
+    cp "$1" "$2"
+  fi
+}
+
+# rc_policy_set FILE: FILE merged with the site base, root:root 0644 at $RC_POLICY (parent
+# root-owned, 0755); a copy goes to $WORK for the checks. The OSDs re-read it within
+# rv_policy_check_interval.
 RC_POLICY_N=0
 rc_policy_set() {
-  local f=$1
+  local f=$WORK/policy-merged-$((RC_POLICY_N + 1)).conf
+  rc_policy_merged "$1" "$f"
   sudo -n install -d -o root -g root -m 0755 "$(dirname "$RC_POLICY")"
   sudo -n install -o root -g root -m 0644 "$f" "$RC_POLICY.new"
   sudo -n mv -f "$RC_POLICY.new" "$RC_POLICY"
@@ -218,6 +239,7 @@ PY
 # then results/rc/<name>-<ts>.json
 rc_finish() {
   SCEN_FINISHED=1
+  rc_drop_pools
   local deep='{"pass": null, "skipped": "RV_DEEP_FSCK_BATCH=0"}'
   if [[ ${RV_DEEP_FSCK_BATCH:-1} == 1 ]]; then
     log "batch deep fsck on every OSD"
@@ -241,6 +263,32 @@ print(f"{scen} [{mode}]: {summary['runs_passed']}/{len(runs)} runs passed, "
       f"batch deep fsck {deep.get('pass')} -> {out}", file=sys.stderr)
 sys.exit(0 if res["result"] == "pass" else 1)
 PY
+}
+
+# rc_drop_pools: every pool ID created since rc_init (pool_max then and now, so pools the
+# scenario already deleted too) gets RC_DROP_WINDOWS in the site base; the ones still there
+# are deleted; the base is installed as the policy. RC_KEEP_POOLS=1 skips it (the pools stay,
+# with the windows they have). No site base: nothing is done.
+rc_drop_pools() {
+  local max ids p name
+  [[ ${RC_KEEP_POOLS:-0} == 1 || ! -r $RC_BASE || -z ${RC_POOL_MAX0:-} ]] && return 0
+  max=$(ceph osd dump -f json | python3 -c 'import json,sys; print(json.load(sys.stdin)["pool_max"])')
+  (( max > RC_POOL_MAX0 )) || return 0
+  ids=$(seq -s, $((RC_POOL_MAX0 + 1)) "$max")
+  [[ $(ceph fsid) == "$RV_EXPECTED_FSID" ]] || die "fsid mismatch: not dropping pools"
+  python3 "$RCS/rcpolicymerge.py" --add-pools "$ids" "$RC_DROP_WINDOWS" "$RC_BASE" > "$WORK/base-new.conf" \
+    || die "base update failed"
+  sudo -n install -o root -g root -m 0644 "$WORK/base-new.conf" "$RC_BASE.new"
+  sudo -n mv -f "$RC_BASE.new" "$RC_BASE"
+  sudo -n install -o root -g root -m 0644 "$RC_BASE" "$RC_POLICY.new"
+  sudo -n mv -f "$RC_POLICY.new" "$RC_POLICY"
+  log "site base: pools $ids -> windows $RC_DROP_WINDOWS; base installed as the policy"
+  for p in ${ids//,/ }; do
+    name=$(ceph osd pool ls detail -f json | python3 -c 'import json,sys
+print("".join(x["pool_name"] for x in json.load(sys.stdin) if x["pool_id"] == int(sys.argv[1])))' "$p")
+    [[ -n $name ]] || continue
+    ceph osd pool rm "$name" "$name" --yes-i-really-really-mean-it >/dev/null || log "pool rm $name failed"
+  done
 }
 
 # rc_vt_now OUT: {"osd": vault time in ns} for every OSD ({} on ow)
