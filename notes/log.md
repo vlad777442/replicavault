@@ -1143,3 +1143,66 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
       (447 stray_lost=0 entries held by the chain rule);
     - s2, after T1 was shortened: 3,208 → 0 items; no early, no late, nothing due present.
   - The original file stays as written.
+
+## 2026-11-20 — Vlad's decisions: space, r08, r03, r07, leftover loops
+
+- **Decisions (Vlad):**
+  1. Space: (b) then (c). First a dry run listing what becomes due, checked to be strays of the old fill-pool
+     IDs, then short windows for those IDs, logged (report: g06b stray cost at scale; "root shortens a window" as
+     the way out). Then delete the old fill pools from earlier phases, with short windows for their IDs.
+     Root cause: [default] 2 d on the dev cluster; every scenario deletes its own pools at the end with short
+     windows for their IDs.
+  2. r08: accept the re-check if it uses the same scans, neither correction touches "nothing released early"
+     or the per-entry stray_lost decision (else rerun), the checker diff is committed, the original fail file
+     kept, and the report shows both results with why each check was over-strict. r08 also goes into the final
+     regression.
+  3. r03: Vlad installs libfaketime; target OSD with FAKETIME_DONT_FAKE_MONOTONIC=1 (only CLOCK_REALTIME
+     jumps). The ow reproduction runs on a fresh store no rc tool has opened.
+  4. r07 real-full on r11's recreated OSD, in its own CRUSH root and pool. Order on that OSD: r03 ow
+     reproduction, r11's destructive ow parts, r07 real-full, recreating the store between them.
+  5. Kill the leftover log-watcher loops by PID after checking them against the running chain; log the list.
+- **Leftover loops killed (13:2x), by PID, each checked by its command line first:**
+  - 85 `bash -c cd /data/ow-logs; seen=$(mktemp); … chain-pgd.log o0*-pgd-2026*.log …; sleep 20` watchers,
+    parent 1, from the pgd phase (oldest 871,497 s). Nothing writes those logs any more.
+  - 1 stale waiter, pid 3190253 (213,233 s old): `while pgrep -f rc-rc-runs.sh; do sleep 60; done;
+    scripts/scenarios/rc-rc-runs.sh r09` (log `/data/rc-r09-rerun.*`). Its own command line matches its pgrep,
+    so it never exited; had it exited it would have started r09 unplanned. Its runuser wrapper exited with it.
+  - PID list: `/data/rc-killpids.txt` on node5. Nothing of the running dry run was among them.
+- **Harness bug: `wait_clean` (scripts/lib.sh:132-147) took OSD_BACKFILLFULL for backfill.**
+  - Its pattern `…|recovery|backfill` matched the health line "osd.1 is backfill full", so with osd.1 past the
+    backfillfull ratio every wait_clean timed out although all PGs were active+clean.
+  - Seen first in the space dry run (no progress at the start check). It also explains part of r08's long g06
+    (i): `g06.log` 09:48:54 "not clean after 900 s: 1421 pgs: 1421 active+clean".
+  - Fix: `backfilling|backfill_wait|backfill_toofull` instead of `backfill`. The PG-state check in the same
+    function already catches any PG not active+clean.
+- **r08 conditions checked (decision 2):**
+  - Same scans: `r08recheck.py` reads only `results/rc/logs/r08-20261119T054658-r1/scan-s{0,1,2}-1-*.jsonl` and
+    the run's own check files.
+  - "Nothing released early" is untouched: it is rcexpiry's early check, run by the scenario itself
+    (`check-s1-1-*.json`, `check-s2-1-*.json`: early 0 on all six OSDs). `scripts/rcexpiry.py` last changed in
+    6bbcca8 (11-16), before the run. Both corrections (622ce80, 6995b7d) change only r08-stray.sh's pass
+    conditions.
+  - The per-entry decision: correction 1 changes which entries the harness expected to carry stray_lost=1, so
+    it does touch the check of the decision. To make sure it did not relax it, the re-check now also checks the
+    decision strictly per entry (`r08recheck.py --lost-at`): stray_lost=1 iff the entry is on X and was vaulted
+    after X was marked lost (MON audit: `osd lost 4` finished 2026-11-19T05:50:49.336). X was down when marked
+    lost, so every PG of X was last updated before lost_at: the rule gives stray_lost=1 (T1) to all of them after, and 0 (T2) before.
+    Result `results/rc/r08-stray-recheck2-20261119T054658.json`: 1,300 stray entries on six OSDs, 0 mismatches.
+    On osd.4: 98 stray_lost=0 (pool 175, vaulted 05:48:20-05:48:57, the g06b rebalance before g06 (i)), 125
+    stray_lost=1 (pool 175, 05:51:43-05:54:15) and 50 (176.0). Every other OSD: stray_lost=0 only.
+  - Why each original check was over-strict: (1) `other_lost1 == 0` counted X's strays of its *other* PGs,
+    which the rule makes T1 too; (2) `other_lost0 == 0` at s1 required every T2 stray gone after T2, ignoring
+    the oldest-first chain rule (447 held by older records under T1 = 1 d), which rcexpiry models.
+  - The original fail file `results/rc/r08-stray-20261119T054658.json` and the first re-check stay as written.
+- **Space step 1: dry run running (13:18).** `scripts/scenarios/rc-space-release.sh dryrun`: every OSD stopped
+  in turn and scanned (all pools, list only, quick fsck); `scripts/rcdryrun.py` (rcexpiry's expiry code) lists
+  per OSD what each candidate makes due that the installed policy does not.
+  - Fill-pool IDs, from the MON audit log's `osd pool create … finished` sequence (176 creates; IDs match all 85
+    live pools): owfill 11, 37-41; zcfill 45-47; g07fill 55, 57, 59; r06f 87, 91 (live), 121, 125, …, 157,
+    170, 174 (deleted, retired collections and strays still held at 3650 d).
+  - Candidate A: the installed policy plus `[pool N] windows = 300s 300s 0` for those 26 IDs.
+  - Candidate B (the root cause): `[default] 2d 2d 0`, every other existing pool ID 1-176 pinned at 3650 d (175,
+    176 keep 300 s), the fill IDs at 300 s, and the stale `[pool 177]`-`[pool 180]` 300 s entries dropped
+    (they would have given the next pools created 5 min windows). Setting `[default]` to 2 d alone would also
+    release every older item of every other pool; pinning the existing IDs keeps that a separate decision. The
+    check: B's due set equals A's.

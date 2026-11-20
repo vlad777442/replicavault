@@ -131,8 +131,9 @@ restart_osd() {
 # RV_ALLOW_DOWN=1 drops the "all OSDs up" part (an OSD deliberately kept down).
 wait_clean() {
   local timeout=${1:-600} start=$SECONDS streak=0
-  local unclean='PG_DEGRADED|PG_AVAILABILITY|OSD_DOWN|recovery|backfill'
-  [[ -n ${RV_ALLOW_DOWN:-} ]] && unclean='PG_DEGRADED|PG_AVAILABILITY|recovery|backfill'
+  # backfill in progress, not the OSD_BACKFILLFULL warning ("osd.N is backfill full")
+  local unclean='PG_DEGRADED|PG_AVAILABILITY|OSD_DOWN|recovery|backfilling|backfill_wait|backfill_toofull'
+  [[ -n ${RV_ALLOW_DOWN:-} ]] && unclean='PG_DEGRADED|PG_AVAILABILITY|recovery|backfilling|backfill_wait|backfill_toofull'
   while (( SECONDS - start < timeout )); do
     if ceph pg stat -f json | python3 -c '
 import json,sys
