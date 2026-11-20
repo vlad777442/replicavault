@@ -1222,3 +1222,15 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
     by design. Step (c) with short windows for these IDs releases all of them anyway. Applied A at 14:07.
   - Stray cost at scale (report, g06b): 109.5 GiB of strays held for 3650 d on a 636 GiB cluster, from size-1
     fill pools moved by g06 (i) out/in cycles and r06's autoout; the only way out is root shortening a window.
+- **Space step 1 applied (candidate A, 14:07): pass, `results/rc/rc-space-apply-A-20261120T140735.json`.**
+  - Every OSD logged `replicavault: policy shortened pool=N T1 315360000s->300s …` to the cluster log (WRN) at
+    14:08:11 (design §2.6: root shortens a window, logged).
+  - Disk scan after: released = the dry run's list exactly on every OSD (60,216 items; nothing released that was
+    not in it, nothing in it left); rcexpiry against the dry-run scans: early 0, late 0, due present 0 on all six
+    OSDs; quick fsck success on all six.
+  - Space (BlueStore allocated, GiB, before → after): osd.0 72.2→56.3, osd.1 90.4→53.6, osd.2 51.4→39.9, osd.3
+    55.7→36.8, osd.4 49.5→33.3, osd.5 51.4→33.5. `ceph df` raw used 406.7 → 289.2 GiB: 117.5 GiB, the dry run's
+    figure. All of it back within the 660 s wait plus 126 s to settle.
+- **Space step 2 (15:04): the 14 live fill pools deleted** (11, 37-41, 45-47, 55, 57, 59, 87, 91), each with a
+  300 s window already in the installed policy (the script refuses otherwise). Their retired collections are
+  due after 300 s; scan and check follow (`rc-space-release.sh drop`, against the step-1 scan).
