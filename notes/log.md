@@ -1234,3 +1234,25 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
 - **Space step 2 (15:04): the 14 live fill pools deleted** (11, 37-41, 45-47, 55, 57, 59, 87, 91), each with a
   300 s window already in the installed policy (the script refuses otherwise). Their retired collections are
   due after 300 s; scan and check follow (`rc-space-release.sh drop`, against the step-1 scan).
+- **Space step 2 done: pass, `results/rc/rc-space-drop-20261120T150407.json`.**
+  - Disk scan after (15:21-16:02): nothing of the 14 dropped IDs left on any OSD (vault entries, records, retired
+    collections); rcexpiry against the step-1 scan: early 0, late 0, due present 0 on all six; quick fsck success.
+  - The retired collections were made at 15:04 and gone before the scan, so the scans cannot show their timing.
+    The OSDs' `released path=release_retired` lines do (supplement, not the disk check): 448 collections done (14
+    pools × 32 PGs), 1,198 batches, 28,683 objects, 112.0 GiB; every line window=300 and now_vt >= expiry (0 to
+    97.6 s after), r=0.
+  - Space (BlueStore allocated GiB, before → after): osd.0 56.3→20.0, osd.1 53.6→23.5, osd.2 39.9→17.2, osd.3
+    36.8→26.7, osd.4 33.3→22.9, osd.5 33.5→31.0. `ceph df` raw used 289.2 → 177.3 GiB. HEALTH_WARN now only "1
+    pool(s) have no replicas configured" (g06i pool 95); backfillfull gone.
+  - Over both steps: 406.7 → 177.3 GiB raw used.
+- **Site base installed (16:03): `/etc/replicavault/base.conf` = candidate B, root:root 0644, also the live
+  policy.** Every OSD rv_policy_state 0. Cluster log: `policy shortened pool=default T1 315360000s->172800s …`
+  (WRN, osd.1, 2, 4, 5 seen) and `policy lengthened pool=177..180 300s->172800s`. pool_max is 176 and every ID up
+  to 176 has its own section, so the shorter default reaches no existing item (dry run: B's due set = A's).
+  - From now on `rc_policy_set` merges each scenario policy with the base (`scripts/rcpolicymerge.py`: base
+    [default] wins; scenario [pool N] overrides base [pool N]; scenario [global]), and `rc_finish` gives every
+    pool ID created since `rc_init` 300 s windows in the base, deletes the live ones, and reinstalls the base.
+  - Not covered: `rc-large-release.sh` sets its own [default] (T1), which the base now overrides; it has run and
+    is not in the remaining plan. r04's deliberately broken files are installed directly, unmerged, as before.
+  - Still held at 3650 d: the earlier scenario pools (live rc scenario pools, e.g. r10i 3 × 12 GiB, and the
+    deleted ones' vault). Releasing those is a separate decision (Vlad).
