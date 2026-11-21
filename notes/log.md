@@ -1438,3 +1438,15 @@ Decisions (Vlad, verbatim): "r04 a, i installed libflaketime on node5, release t
     the build under test's. Plain restarts (rc_scan, the end of part B) use the normal tcmalloc binary, and the
     result records `faked_bin`.
   - The iso OSD for the ow reproduction is created with `ow-libc` itself, so every start of it is the libc build.
+- **libc builds** (node5 times):
+  - `bin/ceph-osd.rc-libc`: c4c5720, sha256 be0b1099a486561a, built 13:29-13:38. No tcmalloc in ldd.
+    `--version` under libfaketimeMT with a "+3d" timestamp file and FAKETIME_DONT_FAKE_MONOTONIC=1: exit 0.
+  - `bin/ceph-osd.ow-libc`: 7eb31e3 (the same commit as bin/ceph-osd.ow), sha256 e3c07cd9fb2cab13, built
+    13:41-13:49.
+  - The first ow configure failed: the new worktree /data/ceph-ow-wt had no submodules (`No download info
+    given for 'qatlib_ext'`). The 24 gitlinks of 7eb31e3 equal c4c5720's (`git ls-tree -r`, diff empty), and
+    all 43 submodule checkouts in /data/ceph are clean. So they, plus the untracked src/qatzip, were copied
+    into the worktree with rsync (without .git) instead of being fetched. The worktree shows no tracked
+    changes.
+- **13:50: r03 on rc started** (`rc-rc-runs.sh r03`, R03_FAKED_BUILD=rc-libc, batch deep fsck). X = osd.3,
+  up under libfaketime at 13:51:02.
