@@ -266,4 +266,16 @@ EOF
 a, b, rc = json.loads(sys.argv[1]), json.loads(sys.argv[2]), sys.argv[3] == "true"
 print(json.dumps({"rc": rc, "part_a": a, "part_b": b, "pass": bool(a["pass"] and (b.get("pass") if rc and "skipped" not in b else True))}))' "$parta" "$partb" "$RC")"
 done
-rc_finish
+if [[ -n $ISO ]]; then
+  # deep fsck of the iso OSD only, with its own build's tool; the cluster OSDs were not used
+  kill_osd "$ISO" TERM >/dev/null 2>&1 || true
+  BT=$CEPH_BUILD/bin/ceph-bluestore-tool; $RC || BT=$BT.ow
+  "$BT" --path "$CEPH_BUILD/dev/osd$ISO" --command fsck --deep 1 > "$WORK/fsck-deep-$ISO.txt" 2>&1 || true
+  log "deep fsck osd.$ISO: $(grep -E 'fsck (success|status)' "$WORK/fsck-deep-$ISO.txt" | tail -1 || true)"
+  rc_keep "r03-$TS-r1" "$WORK/fsck-deep-$ISO.txt"
+  restart_osd "$ISO" >/dev/null
+  MODE="$ISO_BUILD (iso osd.$ISO)"
+  RV_DEEP_FSCK_BATCH=0 rc_finish
+else
+  rc_finish
+fi

@@ -13,6 +13,7 @@ declare -A CMD=(
   [r01]="$S/r01-expiry.sh"
   [r02]="env R01_NAME=r02-asymmetric R01_STRICT_ROLES=1 $S/r01-expiry.sh"
   [r04]="$S/r04-policy.sh"
+  [r03]="$S/r03-clock.sh"   # libfaketime (11-21); the ow reproduction runs on the iso OSD
   [r05]="$S/r05-freeze.sh"
   [r06]="$S/r06-crash-release.sh --runs 10"
   [r06x]="$S/r06-crash-release.sh --runs 2"   # make-up runs (osd.0, osd.1) after harness faults in runs 2 and 8 (11-18)
