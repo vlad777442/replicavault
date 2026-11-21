@@ -1290,3 +1290,13 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
   - r09 rerun started 20:5x (`rc-rc-runs.sh r09`, with the batch deep fsck).
 - **Housekeeping:** `rc_finish` gave 177-180 (r04's and r09's pools) 300 s windows in the base and deleted the
   live ones, as intended.
+
+### 21:00 — r09 rerun on rc: pass
+
+`results/rc/r09-counters-20261120T205008.json`: 1/1 runs pass, every counter row matches
+the model (overwrite bytes and records included). `epoch_left_after_ops` 41 s (was -34 s),
+so the RC_EPOCH_ROOM fix in rc_wait_new_epoch did what it was meant to. Batch deep fsck:
+`fsck success` on all six OSDs (750-1255 s each). Teardown by rc_drop_pools: pools
+181, 182 set to 300s 300s 0 in the base, base installed, pools removed; no pool above 175
+is live. Health: only the old POOL_NO_REDUNDANCY of g06i-20261116T225404-r1 (size 1, from
+g06; pre-existing). r04 is still at its STOP.
