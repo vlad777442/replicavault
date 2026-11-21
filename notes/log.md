@@ -1427,3 +1427,14 @@ Decisions (Vlad, verbatim): "r04 a, i installed libflaketime on node5, release t
     realtime also needs every realtime-deadline wait fixed (pthread_cond_timedwait on default condvars,
     clock_nanosleep TIMER_ABSTIME, sem_timedwait, …). libfaketime does that; a shim that misses one would hang
     or skew the OSD, so r03 would not be testing what it claims.
+- **Vlad (11-21, answer to the r03 question): "libc-malloc builds".**
+  - `scripts/build-libc-osd.sh rc|ow` (new): ceph-osd from the same commit, with the 95 WITH_*/ENABLE_*/
+    CMAKE_BUILD_TYPE/RV_* options of /data/ceph/build and `ALLOCATOR=libc`. It refuses a tree with uncommitted
+    changes and a binary that still links tcmalloc.
+    - rc: /data/ceph (c4c5720) into /data/ceph/build-libc, installed as bin/ceph-osd.rc-libc.
+    - ow: worktree /data/ceph-ow-wt at 7eb31e3 into its own build-libc, installed as bin/ceph-osd.ow-libc.
+    - Started 13:28 (node5), rc first.
+  - r03: `R03_FAKED_BUILD=rc-libc` makes `start_faked` use that binary. It refuses one whose commit is not
+    the build under test's. Plain restarts (rc_scan, the end of part B) use the normal tcmalloc binary, and the
+    result records `faked_bin`.
+  - The iso OSD for the ow reproduction is created with `ow-libc` itself, so every start of it is the libc build.

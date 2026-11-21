@@ -51,6 +51,19 @@ FTLIB=${R03_FAKETIME_LIB:-/usr/lib/x86_64-linux-gnu/faketime/libfaketimeMT.so.1}
 if $RC; then STEP=${R03_STEP:-259200}; else STEP=${R03_STEP:-900}; fi
 LEASE=$(ceph tell osd.0 config get rv_clock_lease -f json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["rv_clock_lease"])' 2>/dev/null || echo 10)
 FT=$WORK/faketime
+# the binary X runs under libfaketime (11-21): libfaketime 0.9.10 segfaults tcmalloc-linked
+# processes, so R03_FAKED_BUILD names a libc-allocator build of the same commit
+# (scripts/build-libc-osd.sh); unset: X's own binary
+FAKED_BIN=
+if [[ -n ${R03_FAKED_BUILD:-} ]]; then
+  FAKED_BIN=bin/ceph-osd.$R03_FAKED_BUILD
+  [[ -x $CEPH_BUILD/$FAKED_BIN ]] || die "$FAKED_BIN missing"
+  fc=$(cat "$CEPH_BUILD/$FAKED_BIN.commit")
+  [[ -z ${R03_ISO:-} ]] && want=$(cut -d' ' -f2 "$CEPH_BUILD/bin/ceph-osd.build") \
+    || want=$(cat "$CEPH_BUILD/bin/ceph-osd.$(cut -d' ' -f2 "$RV_ISO_FILE").commit")
+  [[ $fc == "$want" ]] || die "$FAKED_BIN is $fc, the build under test $want"
+  log "faked starts use $FAKED_BIN ($fc, $(sha256sum "$CEPH_BUILD/$FAKED_BIN" | cut -c1-16))"
+fi
 UPLOG=$WORK/up.log     # "start|stop <unix time>" for X
 
 start_faked() {  # start_faked N: as lib.sh restart_osd, under libfaketime
@@ -58,7 +71,7 @@ start_faked() {  # start_faked N: as lib.sh restart_osd, under libfaketime
   if osd_pid "$n" >/dev/null; then die "osd.$n already running"; fi
   echo "start $(date +%s.%N)" >> "$UPLOG"
   (cd "$CEPH_BUILD" && env LD_PRELOAD="$FTLIB" FAKETIME_TIMESTAMP_FILE="$FT" FAKETIME_DONT_FAKE_MONOTONIC=1 \
-     FAKETIME_CACHE_DURATION=1 "$(osd_bin "$n")" -i "$n" -c "$CEPH_CONF" >/dev/null 2>&1) \
+     FAKETIME_CACHE_DURATION=1 "${FAKED_BIN:-$(osd_bin "$n")}" -i "$n" -c "$CEPH_CONF" >/dev/null 2>&1) \
     || die "faked ceph-osd -i $n failed to start"
   for i in $(seq 1 180); do
     [[ $(_osd_up "$n") == 1 ]] && { log "osd.$n up under libfaketime (offset $(cat "$FT"))"; return 0; }
@@ -84,7 +97,7 @@ sample() {  # sample TAG: X's V and H from the local admin socket
 }
 
 for run in $(seq 1 "$RUNS"); do
-  run_begin "$run" "{\"step_s\": $STEP, \"lease_s\": $LEASE, \"faketime\": \"$FTLIB\", \"iso\": ${ISO:-null}, \"iso_build\": \"${ISO_BUILD:-}\"}"
+  run_begin "$run" "{\"step_s\": $STEP, \"lease_s\": $LEASE, \"faketime\": \"$FTLIB\", \"iso\": ${ISO:-null}, \"iso_build\": \"${ISO_BUILD:-}\", \"faked_bin\": \"${FAKED_BIN:-}\"}"
   : > "$UPLOG"; : > "$SAMPLES"; echo "+0" > "$FT"
   P=r03p-$TS-$run
   if [[ -n $ISO ]]; then
