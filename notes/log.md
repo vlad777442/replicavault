@@ -1401,3 +1401,29 @@ Decisions (Vlad, verbatim): "r04 a, i installed libflaketime on node5, release t
     the last valid policy`.
 - **10:37: `rc-rc-runs.sh r04 r03`** started (r04 rerun on c4c5720, then r03 on the cluster with the batch
   deep fsck).
+- **r04 rerun on c4c5720: pass** (`results/rc/r04-policy-20261121T103718.json`, 2,417 s, no batch deep fsck:
+  r03 was to carry it).
+  - Every check passed: config set of the 10 rv_* options changed no running value; nothing released while the
+    policy was missing, malformed, mode 0666, owned by vlad777 or in a vlad777-owned directory, and each case
+    warned; release after the valid policy, and after the shortening.
+  - `lengthen_logged` and `shorten_logged` are both true. The s1 scan restarts every OSD while the policy is
+    broken, and at good2's first load the OSDs now logged `policy lengthened pool=184 T1 300s->7200s …` next to
+    `loaded: … compared with the last valid policy` (osd.0 11:06:56, osd.1 11:06:48, osd.2 11:06:39, …). This
+    is the line that was missing on 11-20. Shortening: `policy shortened pool=184 T1 7200s->120s` (WRN).
+- **r03 on rc: did not start. STOP for Vlad.**
+  - At 11:18:31, `start_faked 4` failed: `Segmentation fault (core dumped)` from ceph-osd under libfaketime.
+    osd.4 was left down; restarted plainly at 11:23 (clean after 13 s, 6 up). Nothing was written:
+    the run ended before part A's first write.
+  - **Cause, a tool clash, not ReplicaVault:** libfaketime 0.9.10 (Ubuntu package 0.9.10-2.1) and tcmalloc.
+    - Every Ceph binary segfaults under LD_PRELOAD of libfaketimeMT.so.1 or libfaketime.so.1, before main:
+      `ceph-osd --version` exits 139, and so does `ceph-objectstore-tool.ow --help`. Plain: exit 0.
+    - Independent of Ceph: `python3 -c 'print(1)'` with tcmalloc preloaded (`LD_PRELOAD=libtcmalloc.so.4:libfaketimeMT.so.1`,
+      either order) exits 139. Without tcmalloc, python and /bin/sleep run fine, and the 08:52 check (python, +3d)
+      worked.
+    - Tried without effect: FAKETIME instead of the timestamp file, FAKETIME_DISABLE_SHM=1, FAKETIME_NO_CACHE=1,
+      FAKETIME_DONT_RESET=1, FAKETIME_FORCE_MONOTONIC_FIX=0, the non-MT library, tcmalloc first in LD_PRELOAD.
+    - No gdb or coredumpctl on node5, so no backtrace.
+  - **Not done:** a homemade LD_PRELOAD shim. Offsetting clock_gettime(CLOCK_REALTIME) is easy, but a faked
+    realtime also needs every realtime-deadline wait fixed (pthread_cond_timedwait on default condvars,
+    clock_nanosleep TIMER_ABSTIME, sem_timedwait, …). libfaketime does that; a shim that misses one would hang
+    or skew the OSD, so r03 would not be testing what it claims.
