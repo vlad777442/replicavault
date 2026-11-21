@@ -1382,3 +1382,22 @@ Decisions (Vlad, verbatim): "r04 a, i installed libflaketime on node5, release t
     the bound holds only up to the 10,000 objects per OSD it was stated for.
   - Next: once osd.3 has drained, a fresh scan (`report … C2`, RC_RESCAN_FLOOR=C) to confirm from the disk
     that nothing due is left.
+- **Confirmation scan C2** (`results/rc/rc-space-apply-C2-20261121T102529.json`, `report … C2` with
+  RC_RESCAN_FLOOR=C, scan 10:25-10:29+): **pass**.
+  - Released equals the dry run's list on every OSD (75,144 / 74,365 / 64,206 / 92,021 / 85,540 / 57,185).
+  - Nothing released that was not on it; early 0, late 0, due_present 0. Quick fsck success on all six.
+  - Allocated (sum) 40.7 GiB; `ceph df` raw used 76.7 GiB (177 GiB on 11-20, 406.7 GiB before 11-20's
+    release).
+  - Left in the vault: only unexpired strays and creation records of live pools (48-378 per OSD), plus the
+    .mgr and rvtest entries.
+- **Site base = policy C** (10:30): /etc/replicavault/base.conf, root 0644, now the same as the installed
+  policy. The B base was kept as /data/rc-space/20261121T084751/base-before-C.conf.
+- **c4c5720 installed** (10:33, `use-build.sh rc-c4c5720`).
+  - First boot: `loaded: … 182 pool sections, no earlier valid policy on this OSD`, and the copy stored.
+  - rcommon (and gcommon, ocommon) accept only the build name `rc`. So the binary was installed again as
+    `ceph-osd.rc` (10:37, `use-build.sh rc`; marker `rc c4c5720… fbf014415d84c524`). The previous rc binary
+    (b58dd6c, f4f4035d3b185ff6) is kept as `ceph-osd.rc-b58dd6c`.
+  - Second boot (osd.0, 10:34): `last valid policy read from …rvctl_policy…` and `loaded: … compared with
+    the last valid policy`.
+- **10:37: `rc-rc-runs.sh r04 r03`** started (r04 rerun on c4c5720, then r03 on the cluster with the batch
+  deep fsck).
