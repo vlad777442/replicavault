@@ -32,9 +32,20 @@
 #   advances by at most X's running time (start command to stop command, an upper
 #   bound) plus L; across the downtime the advance is at most the running time; s0 ->
 #   s1 releases nothing early (the entries are not due on the vault clock).
+#
+# R03_ISO=1 (11-21, Vlad's decision 3): part A only, on the iso OSD of
+# scripts/rc-iso-osd.sh (a freshly created store, own CRUSH root, own build: the ow
+# reproduction on a store no rc binary or tool has opened). P is a size-1 pool on rule
+# rv-iso, X the iso OSD; the mode (ow or rc) is the iso OSD's build, not the cluster's.
 source "$(dirname "$0")/rcommon.sh"
 RUNS=1
 rc_init r03-clock "$@"
+ISO=
+if [[ ${R03_ISO:-} == 1 ]]; then
+  read -r ISO ISO_BUILD < "$RV_ISO_FILE" || die "R03_ISO=1: no iso OSD ($RV_ISO_FILE)"
+  case $ISO_BUILD in ow|ow-*) RC=false ;; rc|rc-*) RC=true ;; *) die "iso build $ISO_BUILD" ;; esac
+  log "iso osd.$ISO, build $ISO_BUILD: part A only, rc=$RC"
+fi
 FTLIB=${R03_FAKETIME_LIB:-/usr/lib/x86_64-linux-gnu/faketime/libfaketimeMT.so.1}
 [[ -r $FTLIB ]] || die "libfaketime not found at $FTLIB (notes/rc/phase3.md, r03)"
 if $RC; then STEP=${R03_STEP:-259200}; else STEP=${R03_STEP:-900}; fi
@@ -47,7 +58,7 @@ start_faked() {  # start_faked N: as lib.sh restart_osd, under libfaketime
   if osd_pid "$n" >/dev/null; then die "osd.$n already running"; fi
   echo "start $(date +%s.%N)" >> "$UPLOG"
   (cd "$CEPH_BUILD" && env LD_PRELOAD="$FTLIB" FAKETIME_TIMESTAMP_FILE="$FT" FAKETIME_DONT_FAKE_MONOTONIC=1 \
-     FAKETIME_CACHE_DURATION=1 bin/ceph-osd -i "$n" -c "$CEPH_CONF" >/dev/null 2>&1) \
+     FAKETIME_CACHE_DURATION=1 "$(osd_bin "$n")" -i "$n" -c "$CEPH_CONF" >/dev/null 2>&1) \
     || die "faked ceph-osd -i $n failed to start"
   for i in $(seq 1 180); do
     [[ $(_osd_up "$n") == 1 ]] && { log "osd.$n up under libfaketime (offset $(cat "$FT"))"; return 0; }
@@ -73,14 +84,24 @@ sample() {  # sample TAG: X's V and H from the local admin socket
 }
 
 for run in $(seq 1 "$RUNS"); do
-  run_begin "$run" "{\"step_s\": $STEP, \"lease_s\": $LEASE, \"faketime\": \"$FTLIB\"}"
+  run_begin "$run" "{\"step_s\": $STEP, \"lease_s\": $LEASE, \"faketime\": \"$FTLIB\", \"iso\": ${ISO:-null}, \"iso_build\": \"${ISO_BUILD:-}\"}"
   : > "$UPLOG"; : > "$SAMPLES"; echo "+0" > "$FT"
   P=r03p-$TS-$run
-  PID=$(rc_new_pool "$P" 8)
+  if [[ -n $ISO ]]; then
+    ceph osd pool create "$P" 8 8 replicated rv-iso >/dev/null || die "create $P"
+    ceph osd pool set "$P" size 1 --yes-i-really-mean-it >/dev/null || die "size 1"
+    ceph osd pool set "$P" pg_autoscale_mode off >/dev/null
+    ceph osd pool application enable "$P" rados >/dev/null
+    wait_clean 600 >/dev/null || die "pool $P not clean"
+    PID=$(pool_id_of "$P")
+  else
+    PID=$(rc_new_pool "$P" 8)
+  fi
   head -c 262144 /dev/urandom > "$WORK/z.v0"
   rados -p "$P" put z "$WORK/z.v0" || die "put z"
   read -r -a za <<<"$(acting_set "$P" z)"
   X=${za[0]}; ZPG=$(pg_of "$P" z)
+  [[ -z $ISO || $X == "$ISO" ]] || die "z's primary is osd.$X, not the iso osd.$ISO"
   note part_a "{\"pool\": $PID, \"x\": $X, \"pg\": \"$ZPG\"}"
   ceph osd set noout >/dev/null
   stop_x "$X"; start_faked "$X"
@@ -161,7 +182,8 @@ EOF
   log "part A: $parta"
   # rc_scan restarted X with lib.sh restart_osd (host clock); from here X runs plain on ow
   partb='{"skipped": "ow: no vault clock"}'
-  if $RC; then
+  [[ -z $ISO ]] || partb='{"skipped": "iso run: part A only"}'
+  if $RC && [[ -z $ISO ]]; then
     Q=r03q-$TS-$run
     QID=$(rc_new_pool "$Q" 8)
     printf '[global]\nversion = 1\n[default]\nwindows = 3650d 3650d 0\n[pool %s]\nwindows = 1800s 1800s 0\n' "$QID" > "$WORK/policy.conf"
@@ -242,6 +264,6 @@ EOF
     "$WORK/periods.json" "$SAMPLES" "$UPLOG" "$WORK"/check-*-$run-*.json
   rc_run_end "$(python3 -c 'import json,sys
 a, b, rc = json.loads(sys.argv[1]), json.loads(sys.argv[2]), sys.argv[3] == "true"
-print(json.dumps({"rc": rc, "part_a": a, "part_b": b, "pass": bool(a["pass"] and (b.get("pass") if rc else True))}))' "$parta" "$partb" "$RC")"
+print(json.dumps({"rc": rc, "part_a": a, "part_b": b, "pass": bool(a["pass"] and (b.get("pass") if rc and "skipped" not in b else True))}))' "$parta" "$partb" "$RC")"
 done
 rc_finish

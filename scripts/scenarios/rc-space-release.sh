@@ -9,7 +9,9 @@
 #
 # dryrun: every OSD stopped in turn and scanned (all pools, list only, quick fsck); for
 # each candidate policy rcdryrun.py lists the items it makes due that the installed policy
-# does not. Scans and lists stay in /data/rc-space/<ts>/ for the apply step.
+# does not. Scans and lists stay in /data/rc-space/<ts>/ for the apply step. Newly due items
+# must be in FILL_IDS and of a kind in RC_DRY_KINDS (default stray; empty: any kind; 11-21,
+# the release of the earlier scenario pools' vault, every kind).
 # apply: install POLICY, record each OSD's vault time (the due floor), wait RC_BOUND + 60 s,
 # scan again, rc_check against the dry-run scan (nothing released early, nothing late), and
 # compare the released set with the dry run's list. statfs and ceph df before and after.
@@ -30,7 +32,7 @@ if [[ $STEP == dryrun ]]; then
   for n in $(osd_ids); do
     for c in A B; do
       python3 "$RCS/rcdryrun.py" --current "$D/policy-current.conf" --candidate "$D/policy-$c.conf" \
-        --scan "$D/scan-dry0-$n.jsonl" --pools "$FILL" --kinds stray --list "$D/due-$c-$n.jsonl" \
+        --scan "$D/scan-dry0-$n.jsonl" --pools "$FILL" --kinds "${RC_DRY_KINDS-stray}" --list "$D/due-$c-$n.jsonl" \
         > "$D/dry-$c-$n.json" || true
     done
   done

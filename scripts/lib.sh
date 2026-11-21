@@ -62,8 +62,24 @@ rv_build() {
   if [[ -s $f ]]; then cut -d' ' -f1 "$f"; else echo unknown; fi
 }
 
+# OSDs added by scripts/rc-iso-osd.sh, in their own CRUSH root and running their own
+# build: one "ID BUILD" line each. osd_ids leaves them out, so the cluster-wide helpers
+# (scans, fsck, binary checks, use-build.sh) never touch them; scenarios name them.
+RV_ISO_FILE=$CEPH_BUILD/iso-osds
+
 osd_ids() {
-  ceph osd ls
+  if [[ -s $RV_ISO_FILE ]]; then
+    ceph osd ls | grep -vxF -f <(cut -d' ' -f1 "$RV_ISO_FILE")
+  else
+    ceph osd ls
+  fi
+}
+
+# osd_bin N -> the binary osd.N runs, relative to $CEPH_BUILD
+osd_bin() {
+  local b
+  b=$(awk -v n="$1" '$1 == n {print $2}' "$RV_ISO_FILE" 2>/dev/null)
+  if [[ -n $b ]]; then echo "bin/ceph-osd.$b"; else echo bin/ceph-osd; fi
 }
 
 # True iff every running ceph-osd was started from the currently installed binary
@@ -117,7 +133,7 @@ kill_osd() {
 restart_osd() {
   local n=$1 i
   if osd_pid "$n" >/dev/null; then die "osd.$n already running"; fi
-  (cd "$CEPH_BUILD" && bin/ceph-osd -i "$n" -c "$CEPH_CONF" >/dev/null 2>&1) \
+  (cd "$CEPH_BUILD" && "$(osd_bin "$n")" -i "$n" -c "$CEPH_CONF" >/dev/null 2>&1) \
     || die "ceph-osd -i $n failed to start; see $CEPH_BUILD/out/osd.$n.log"
   for i in $(seq 1 180); do
     [[ $(_osd_up "$n") == 1 ]] && { log "osd.$n up (pid $(osd_pid "$n"))"; return 0; }

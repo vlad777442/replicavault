@@ -215,6 +215,15 @@ Root may shorten windows. On each load the OSD compares the new tuple per pool w
 `replicavault: policy shortened pool=N T1 30d->7d ...` to the cluster log and the OSD log. Lengthening is logged
 too. Both apply to existing entries at the next pass, because expiry is computed every time (hook 1).
 
+**Added 2026-11-21 (r04 finding, Vlad's decision (a)).** As first built, "the previous one" was only the policy in
+memory (`OSD.cc:5547-5549`, verified at b58dd6c), so a window shortened while an OSD was down, or while it had
+failed closed since it started, took effect with only a `loaded` line. The OSD now stores the last valid policy it
+applied, as canonical text (`encode_policy`), in the omap key `policy` of a control object `rvctl_policy` in the meta
+collection's vault namespace (ground rule 3: a new omap key there; no new prefix or encoding). The reclaimer reads it
+once at start and compares the first load with it; it writes it again whenever a valid policy differs. It is only
+for the change log: the windows applied are always the file's, and a missing or unreadable stored copy changes
+nothing but the log (the `loaded` line then says "no earlier valid policy on this OSD").
+
 ---
 
 ## 3. Vault clock

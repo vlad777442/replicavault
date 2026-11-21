@@ -1300,3 +1300,53 @@ so the RC_EPOCH_ROOM fix in rc_wait_new_epoch did what it was meant to. Batch de
 181, 182 set to 300s 300s 0 in the base, base installed, pools removed; no pool above 175
 is live. Health: only the old POOL_NO_REDUNDANCY of g06i-20261116T225404-r1 (size 1, from
 g06; pre-existing). r04 is still at its STOP.
+
+## 2026-11-21 — Vlad: r04 (a), libfaketime installed, release the earlier scenario pools' vault
+
+Decisions (Vlad, verbatim): "r04 a, i installed libflaketime on node5, release the vault data of earlier scenario".
+
+1. **r04 (a): persist the last valid policy, then rerun r04.**
+   - Ceph (`replicavault-rc`, on b58dd6c): `encode_policy()` (os/RVPolicy.cc) writes a policy as canonical
+     text that `parse_policy` reads back to the same windows, freezes and warn ratio. `policy_oid()`,
+     `read_policy_text()`, `store_policy_text()` (os/RVCounters.cc) keep it in the omap key `policy` of the
+     control object `rvctl_policy`, meta collection, vault namespace (ground rule 3: a new omap key there).
+   - Reclaimer (osd/OSD.cc, `rv_reclaim_entry`): reads it once at start into `last_good`, so the first
+     load after a restart is diffed against it (`policy_changes`, unchanged). It writes it again whenever a
+     valid policy is loaded whose text differs from the stored one, and retries at the next check if the
+     write fails. The `loaded` line now ends "compared with the last valid policy" or "no earlier valid
+     policy on this OSD". A freeze change is also logged across a restart. The windows applied are still
+     only the file's; the stored copy only feeds the log.
+   - Unit test `RVReclaimTest.PolicyStored`: the encoding round-trips (same policy_changes against a third
+     policy), read gives -ENOENT before the first store, the copy survives a remount, and the name keeps the
+     `rvctl_` rule. It passed with PolicyParse; the full suite is running.
+   - design.md §2.6 has an "Added 2026-11-21" paragraph.
+2. **libfaketime** is at /usr/lib/x86_64-linux-gnu/faketime/libfaketimeMT.so.1. Checked with python under
+   LD_PRELOAD, a timestamp file "+3d" and FAKETIME_DONT_FAKE_MONOTONIC=1: time.ctime() was 3 days ahead, and
+   CLOCK_MONOTONIC and CLOCK_MONOTONIC_RAW matched an unfaked process.
+   - `scripts/rc-iso-osd.sh create|destroy|recreate BUILD [GIB]` (new): one extra OSD on a freshly
+     created store, made by mkfs with `bin/ceph-osd.BUILD`, in CRUSH root `rv-iso` (host `node5-iso`, rule
+     `rv-iso`, failure domain osd). It has its own [osd.N] section in ceph.conf, between two tag comments
+     that destroy removes, and its line in `$CEPH_BUILD/iso-osds`.
+   - lib.sh: `osd_ids` leaves the iso OSD out, and `restart_osd` starts it from its own build (`osd_bin`).
+   - r03: `R03_ISO=1` runs part A only, on the iso OSD (size-1 pool on rule rv-iso). The mode comes from the
+     iso OSD's build.
+   - Plan: (i) r03 on rc, on the cluster (parts A and B); (ii) iso create ow, r03 ow part A (the
+     reproduction); (iii) recreate ow, r11's destructive ow parts; (iv) recreate rc, r07 real-full in a pool on
+     rv-iso; (v) destroy.
+3. **Release of the earlier scenario pools' vault** (as decision 1: dry run, then apply, then log).
+   - Policy C = the installed base plus `[pool N] windows = 300s 300s 0` for every ID still at 3650 d except
+     1 (.mgr) and 2 (rvtest): 146 IDs from 3 to 173 (/data/policy-C.conf, IDs in /data/old-ids.txt).
+   - The pools themselves stay; only their vault is released. Vlad did not ask for the pools to be deleted.
+   - rc-space-release.sh: `RC_DRY_KINDS` (default stray, as before; empty means any kind), since all kinds
+     are expected here.
+   - Dry run started 08:47 (`RC_DRY_KINDS= rc-space-release.sh dryrun policy-C policy-C IDS`, log
+     /data/rc-space-dryrunC.log).
+- **09:15 — Ceph commit `c4c5720`** on `replicavault-rc` ("store the last valid policy for the change
+  log"). Binary saved as `/data/zc/bin/ceph-osd.rc-c4c5720` (+ `.commit`), not installed yet.
+  - Unit tests: `results/rc/unit/RVReclaimTest-RVOverwriteTest-RVMoveTest-c4c5720-20261121.gtest.txt`,
+    42/42 (41 before plus PolicyStored), 465 s.
+  - The first full run (/data/rc-unit/full.gtest.txt) failed RVMoveTest.CompressionForced and
+    RVOverwriteTest.RelocationByCompressedBlobGC. That was my invocation, not the code: run from
+    /data/rc-unit, the test looked for compressor plugins in /usr/local/lib/ceph ("load failed dlopen()
+    … libceph_snappy.so"), so nothing was compressed. With `--plugin_dir /data/ceph/build/lib` both pass,
+    and so does the full run above.
