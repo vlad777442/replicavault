@@ -1350,3 +1350,35 @@ Decisions (Vlad, verbatim): "r04 a, i installed libflaketime on node5, release t
     /data/rc-unit, the test looked for compressor plugins in /usr/local/lib/ceph ("load failed dlopen()
     … libceph_snappy.so"), so nothing was compressed. With `--plugin_dir /data/ceph/build/lib` both pass,
     and so does the full run above.
+- **Dry run C** (`results/rc/rc-space-dryrun-20261121T084751.json`): pass. 448,461 items become newly due
+  (148.6 GiB logical), all in the listed IDs (67 of the 146 hold anything), and none is due under the current
+  policy. Quick fsck: success on all six OSDs.
+  - By kind and role: stray 214,962 (100.4 GiB); records 9,327 primary (24.0 GiB), 9,304 retainer
+    (23.9 GiB) and 213,599 creation records (0 B); deletes 402 primary and 402 retainer (0.14 GiB each);
+    recovery 2; retired objects 463 (0.03 GiB).
+  - Still held under policy C: pool 1 (.mgr) 44 items (0.03 GiB), pool 2 (rvtest) 2,552 items (0.41 GiB).
+- **Apply C**, policy installed 09:30 (node5 time; node0's clock is two hours ahead).
+  - Bound plus 60 s (660 s) waited; allocated was stable 1,639 s after that (10:09).
+  - The check scan sC ran from 10:09 to 10:17.
+  - **The apply's own comparison crashed**: it read the dry run's list as `due-<apply tag>`, and the C dry run
+    wrote `due-A`/`due-B`; this worked on 11-20 only because that apply's tag was A. Fixed: the list is
+    always `due-A`, and a new `report` step redoes the check and the comparison from the kept scans.
+    `results/rc/rc-space-apply-C-20261121T101720.json` is that report.
+  - **No early release:** `early_count` 0 on every OSD, and nothing was released that was not on the dry
+    run's list. Quick fsck: success on all six OSDs.
+  - **Not all released by the check scan:** osd.2 and osd.5 had released everything. osd.0, 1, 3 and 4 still
+    held 6,654, 4,035, 19,531 and 9,930 due items (strays, creation records, a few records and retired
+    collections), counted as late by the release bound, so the report's pass is false.
+  - **Why:** release throughput, not a fault.
+    - Each pass releases at most `rv_reclaim_max_per_pass` = 10,000 objects. On osd.3 a pass took about
+      5.7 min (09:36, 09:41, … 10:10), so about 29 objects/s per OSD with the default throttle.
+    - osd.3 had 92,021 due at once, so it needs about 9 passes (52 min). The design's bound is 10 min for up
+      to 10,000 due objects per OSD (design.md §11.10), so a 9× load is outside it.
+    - Release continued after each OSD's scan restart: osd.0's pass at 10:14 released 6,651 of the 6,654,
+      osd.1's at 10:13 4,029 of 4,035, osd.4's at 10:20 9,923 of 9,930.
+  - Allocated (BlueStore statfs, sum of the six OSDs): 141.2 GiB before, 104.6 GiB at bound + 60 s, and
+    42.7 GiB at the check scan. `ceph df` raw used: 177 GiB on 11-20, 131 GiB at 10:00.
+  - **For the report:** throughput about 29 objects/s per OSD; a 75k-92k backlog per OSD takes about 50 min;
+    the bound holds only up to the 10,000 objects per OSD it was stated for.
+  - Next: once osd.3 has drained, a fresh scan (`report … C2`, RC_RESCAN_FLOOR=C) to confirm from the disk
+    that nothing due is left.
