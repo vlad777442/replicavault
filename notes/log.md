@@ -1256,3 +1256,37 @@ Ceph commits, on node5 `/data/ceph`, branch `replicavault-rc` from `7eb31e3`; no
     is not in the remaining plan. r04's deliberately broken files are installed directly, unmerged, as before.
   - Still held at 3650 d: the earlier scenario pools (live rc scenario pools, e.g. r10i 3 × 12 GiB, and the
     deleted ones' vault). Releasing those is a separate decision (Vlad).
+- **r04 on rc (16:04-18:50): fail, `results/rc/r04-policy-20261120T160414.json`, on `lengthen_logged` alone.**
+  Every other condition passed: config set of the 10 rv_* options changed no running value; no release while the
+  policy was missing, malformed, 0666, owned by vlad777, or under a vlad777-owned directory (each with its
+  fail-closed cluster error); P released after the valid policy, Q held after lengthening (Q's items at s2 = s1),
+  Q released after shortening; shortening logged (`policy shortened pool=178 T1 7200s->120s`, WRN, all six OSDs).
+  - Why no "lengthened" line: on each reload the OSD diffs the new policy against `policy`, else `last_good`
+    (src/osd/OSD.cc:5547-5549, verified), both in memory only. The s1 scan restarts every OSD while the policy
+    is broken, so each comes up with neither; when good2 is installed (17:26) it logs only `policy … loaded:
+    default windows 172800s …, 178 pool sections` (cluster log, all six) and nothing to diff against.
+  - **Finding (design gap, report):** the same holds for shortening. A window root shortens while an OSD is down,
+    or while it has been fail closed since its start, is applied but never logged as "shortened" — only the
+    generic "loaded" line, which gives the default windows and the section count, not the pool windows. Design
+    §2.6 says shortening is logged; it is, except across a restart.
+  - Possible fix (not built; OSD code, so Vlad's call): persist a digest of the last valid policy's windows in
+    the meta collection's vault namespace (an omap key there is allowed by ground rule 3) and diff against it
+    at the first valid load after start; or log every pool's windows at that first load.
+  - r04 harness: the lengthen expectation is wrong across a restart. Not changed yet: whether to accept "logged
+    as loaded after a restart", rerun with a fix, or build the OSD fix first is Vlad's call. **STOP for r04.**
+- **r09 on rc (18:50-20:43): fail, `results/rc/r09-counters-20261120T185014.json`, on pool 179 overwrite bytes:
+  2,523,136 counted, 2,129,920 modelled (28 extra records; 160 modelled, 188 counted). Batch deep fsck clean on
+  all six OSDs.** Delete, stray, recovery, retire match exactly.
+  - Cause, from the OSDs' `replicavault: retained pool=179` lines (log, as supplement; the pool is gone): the 40
+    records created in the ops epoch carry exactly 2,129,920 bytes; six more were created in the *next* epoch, all
+    on osd.4 at 18:57:27-28 (m1, m2, m5, m6, m8, m9: the second overwrites), carrying exactly the extra 393,216
+    bytes. osd.4 entered its next epoch between the first and second overwrite.
+  - The harness model assumed one epoch per OSD for the whole op sequence. `rc_wait_new_epoch` waits until every
+    OSD has *entered* a new epoch, but every OSD's vault clock (and so its epoch phase) is its own: osd.4 had a
+    few seconds left. The run's own note says so: `epoch_left_after_ops: -34`.
+  - The counters are right; the expectation was not. Fix: `rc_wait_new_epoch` also waits until every OSD has at
+    least RC_EPOCH_ROOM s (default 60) left in its epoch, and dies if the phases leave no such moment (needs a gap
+    of 60 s between consecutive OSD phases on the 300 s circle). Also used by r01, r03, r06.
+  - r09 rerun started 20:5x (`rc-rc-runs.sh r09`, with the batch deep fsck).
+- **Housekeeping:** `rc_finish` gave 177-180 (r04's and r09's pools) 300 s windows in the base and deleted the
+  live ones, as intended.

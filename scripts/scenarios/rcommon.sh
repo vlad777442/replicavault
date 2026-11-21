@@ -93,8 +93,9 @@ rc_clocks() {
   echo "${res%,}}" > "$1"
 }
 
-# rc_wait_new_epoch -> JSON {"osd": epoch, ..., "_es": epoch_seconds}, 2 s after every
-# OSD entered a new record epoch. On ow: the wall-clock epoch, the same for all.
+# rc_wait_new_epoch -> JSON {"osd": epoch, ..., "_es": epoch_seconds}, at least 2 s after
+# every OSD entered a new record epoch, with RC_EPOCH_ROOM s left in each. On ow: the
+# wall-clock epoch, the same for all.
 rc_wait_new_epoch() {
   local c=$WORK/clock-wait.json w
   if ! $RC; then
@@ -106,11 +107,22 @@ rc_wait_new_epoch() {
     return
   fi
   rc_clocks "$c"
-  # the longest wait over the OSDs, each by its own vault clock (0.999 x real time)
+  # the longest wait over the OSDs, each by its own vault clock (0.999 x real time); then,
+  # since each OSD's clock (and so its epoch phase) is its own, further until every OSD has
+  # at least RC_EPOCH_ROOM s (default 60) left in its epoch (11-20: r09's ops ran into
+  # osd.4's next epoch 5 s after the wait). Dies if the phases leave no such moment.
   w=$(python3 -c 'import json,sys,math
-c = json.load(open(sys.argv[1]))
-print(max(math.ceil(((v["epoch"] + 1) * v["epoch_seconds"] - v["vt_ns"] / 1e9) / 0.999) for v in c.values()))' "$c")
-  sleep $(( w + 2 ))
+c = json.load(open(sys.argv[1])); room = int(sys.argv[2])
+left = [((v["epoch"] + 1) * v["epoch_seconds"] - v["vt_ns"] / 1e9) for v in c.values()]
+es = list(c.values())[0]["epoch_seconds"]
+t0 = max(math.ceil(l / 0.999) for l in left) + 2
+for t in range(t0, t0 + 2 * es):
+    if all(es - ((es - l) + 0.999 * t) % es >= room for l in left):
+        print(t); break
+else:
+    print(-1)' "$c" "${RC_EPOCH_ROOM:-60}")
+  [[ $w -ge 0 ]] || die "no moment with ${RC_EPOCH_ROOM:-60} s left in every OSD's epoch"
+  sleep "$w"
   rc_clocks "$c"
   python3 -c 'import json,sys
 c = json.load(open(sys.argv[1]))
