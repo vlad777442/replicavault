@@ -1584,3 +1584,25 @@ Decisions (Vlad, verbatim): "r04 a, i installed libflaketime on node5, release t
 - Seen: `ceph config dump` keeps `osd.6 osd_mclock_max_capacity_iops_hdd 247.9` across
   destroy/recreate — the OSD's own first-boot mClock benchmark (vanilla), same disk; harmless.
   r11's own MON values were all removed.
+
+### 2026-11-21 20:56 (node5) — r11 on ow (baseline): ran through; what Ceph credentials reach on ow
+
+`results/rc/r11-locks-20261121T204246.json` (iso osd.6, fresh store, `bin/ceph-osd.ow`
+7eb31e3; pass on ow = every step ran):
+- **Locked options (32):** every `tell config set` and `injectargs` accepted (44/44 exit 0); 22
+  options change the running value at once (the other 10 are startup-only or path options).
+  Through the MON (`config set osd.6`): **all 32** effective after restart, and osd.6 did not
+  come up with all of them set (up=0); MON values removed, restarted, clean.
+- **Guarded commands:** truncobj, setomapval, rmomapkey, setomapheader, injectdataerr,
+  injectmdataerr, trim stale osdmaps, bench, bluefs debug_inject_read_zeros: all exit 0 on ow.
+  assert and abort: the OSD died (exit 6, down after).
+- **Chain:** MON `config set osd.6 rv_overwrite_retention false` exit 22; assert_abort set 0;
+  abort crashed the OSD; after restart rv_overwrite_retention still true.
+- **Retention still on:** c's new record and d0's entry present; nothing missing (26 → 28
+  entries); 6 + 7 restores exact; quick fsck and deep fsck success; rcexpiry --baseline pass.
+- `changed_n 1`: o0's record for epoch E grew from 16 KiB (the overwritten range) to 64 KiB,
+  because `truncobj o0 0` ran while E was still open, so ow retained the rest of o0's
+  epoch-start bytes into the same record (scan s1: d_bytes 65536; o0 restores exactly to E's
+  start). Retention behaving as designed, not damage. Live o0 differs from the client copy
+  (truncated), as expected on ow. On rc truncobj must be refused, so the record must not change.
+- Next: `rc-iso-osd.sh recreate rc`, r11 on rc (gate).
