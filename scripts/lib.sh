@@ -17,7 +17,20 @@ export LD_LIBRARY_PATH=$CEPH_BUILD/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 
 # Wrappers: explicit -c so /etc/ceph/ceph.conf (the node0 cluster) is never used.
 # stderr carries only vstart's developer-mode banners unless something fails.
-ceph()  { "$CEPH_BUILD/bin/ceph"  -c "$CEPH_CONF" "$@" 2>/dev/null; }
+ceph()  {
+  # `ceph daemon` is bounded and retried (11-21: one hung 4 h 45 min in its ceph-conf child,
+  # blocked on a futex, and r03 waited on it). Its hung child is left behind, holding no fd of ours.
+  if [[ ${1:-} == daemon ]]; then
+    local i rc=0
+    for i in 1 2 3; do
+      rc=0; timeout -k 5 60 "$CEPH_BUILD/bin/ceph" -c "$CEPH_CONF" "$@" 2>/dev/null || rc=$?
+      [[ $rc == 124 || $rc == 137 ]] || return $rc
+      log "ceph $1 $2 timed out after 60 s (try $i)"
+    done
+    return $rc
+  fi
+  "$CEPH_BUILD/bin/ceph"  -c "$CEPH_CONF" "$@" 2>/dev/null
+}
 rados() { "$CEPH_BUILD/bin/rados" -c "$CEPH_CONF" "$@" 2>/dev/null; }
 
 log() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" >&2; }

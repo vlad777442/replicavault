@@ -1450,3 +1450,19 @@ Decisions (Vlad, verbatim): "r04 a, i installed libflaketime on node5, release t
     changes.
 - **13:50: r03 on rc started** (`rc-rc-runs.sh r03`, R03_FAKED_BUILD=rc-libc, batch deep fsck). X = osd.3,
   up under libfaketime at 13:51:02.
+
+### 2026-11-21 18:45 (node5) — r03 on rc: first attempt hung, rerun started
+
+- The 13:50 attempt (X = osd.3, `bin/ceph-osd.rc-libc` under libfaketime) stalled at its first
+  part A write: `ceph daemon osd.3 rv clock dump` waited 4 h 45 min. The OSD was fine (its socket
+  answered at once from another shell); the CLI's child `ceph-conf --show-config-value admin_socket`
+  sat in `futex_wait`, not under libfaketime (no LD_PRELOAD in its environment). No gdb on node5,
+  so no backtrace. Cause not determined; it is the CLI's helper, not the OSD or the reclaimer.
+- Stopped `ceph-conf` with SIGTERM (it reads config only, no store); r03 died at the JSON decode
+  (exit 1, no result file). Restarted osd.3 plainly (`bin/ceph-osd`, no faketime); clean after 62 s.
+  The part A pool `r03p-…-1` is left in place (rc_finish of the next run drops pools as usual? no —
+  it is an rc_new_pool pool of the dead run; I will drop it with the next rc_finish base update).
+- Fix in `scripts/lib.sh`: `ceph daemon …` runs under `timeout -k 5 60`, up to 3 tries, logging
+  "timed out". Every `ceph daemon` use in scripts/ is an `rv clock dump` read, so a retry is safe.
+- Rerun launched 18:45 (X = osd.5 this time), batch deep fsck as before. Waiter also reports a
+  log silent for 20 min.
