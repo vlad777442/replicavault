@@ -1606,3 +1606,50 @@ Decisions (Vlad, verbatim): "r04 a, i installed libflaketime on node5, release t
   start). Retention behaving as designed, not damage. Live o0 differs from the client copy
   (truncated), as expected on ow. On rc truncobj must be refused, so the record must not change.
 - Next: `rc-iso-osd.sh recreate rc`, r11 on rc (gate).
+
+### 2026-11-21 21:10 (node5) — r11 on rc: FAIL on `tell assert` / `tell abort` — STOP, waiting for Vlad
+
+`results/rc/r11-locks-20261121T205735.json` (iso osd.6, fresh store, `bin/ceph-osd.rc`
+c4c5720): pass_rc **false**, for one reason only:
+- `guard_not_refused: [assert, abort]`: `tell osd.6 assert` (21:04:09) and `tell osd.6 abort`
+  (21:04:22) each crashed the OSD (exit 6, down after; harness restarted it). The chain's
+  `abort` (21:04:35) crashed it too, although its `config set debug_asok_assert_abort true`
+  had just been refused (EPERM).
+Everything else holds on rc: 39 locked options, 0 accepted, 0 changed (tell, injectargs);
+MON values ignored after restart (up=1, mon_changed []); the other 9 guarded commands refused
+with EPERM ("refused by the ReplicaVault command guard"), OSD up after each; chain: MON set
+EINVAL (unrecognized option), retention still true; vault: 0 missing, 0 changed, c's record
+and d0's entry present; 6 + 7 restores exact; live objects match; rcexpiry --baseline pass;
+quick and deep fsck success.
+
+Cause (code verified on c4c5720):
+- `/data/zc/ceph.conf:23` `[global] debug asok assert abort = true` (vstart's default). The
+  lock keeps the startup value, so it is true for the OSD's lifetime (locked.tsv: current
+  `true`). With it true, `CephContext::_do_command` asserts / aborts
+  (src/common/ceph_context.cc:524–530, verified).
+- The guard lists `abort` and `assert` (src/os/RVGuard.h:26) but is only checked in the OSD's
+  own command paths (src/osd/OSD.cc:2714, :3599, verified). `assert`/`abort` are registered on
+  CephContext's admin-socket hook (src/common/ceph_context.cc:749–750, verified), so the OSD's
+  check never sees them (inferred from the registration; the run confirms they were not
+  refused). design.md §9 table and 11.9 counted on "also refused by the locked
+  debug_asok_assert_abort=false" — true only if the local ceph.conf has it false.
+- With the option false, `abort` returns EPERM (ceph_context.cc:526–529, verified); `assert`
+  passes the ceph_assert_always and falls through — return code not checked yet.
+
+Options:
+1. Deployment rule only: local ceph.conf must not set `debug_asok_assert_abort` (vstart sets it
+   true). Put `false` in the OSDs' local conf and rerun r11. abort → EPERM; assert does not
+   crash but may not return an error, so r11's "refused with an error" may still fail for it.
+2. rc build pins `debug_asok_assert_abort` to false whatever the local conf says (in the lock
+   code in src/common/config.cc, already part of the rc changes), **and** refuses `assert` /
+   `abort` with the guard message in `CephContext::_do_command` (two checks in
+   src/common/ceph_context.cc — common code outside CLAUDE.md's listed areas, hence asking).
+   Alternative to the ceph_context.cc change: the OSD re-registers those two commands on its
+   own hook at start-up; AdminSocket only has `unregister_commands(hook)` for a whole hook
+   (src/common/admin_socket.h:146), so this means more code, not less.
+3. Both 2 and the deployment rule.
+Recommendation: 2 (with 1 written as a deployment rule anyway). A crash-on-demand switch has
+no production use, root can still kill the process, and the build should not depend on the
+conf for a guard the criteria require.
+A new rc build means r11 rc reruns (iso recreated), and the regression and r07 run on the
+new build. State now: iso osd.6 (rc) up, its pool dropped; cluster clean; nothing running.
