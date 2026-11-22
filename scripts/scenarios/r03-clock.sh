@@ -79,7 +79,46 @@ start_faked() {  # start_faked N: as lib.sh restart_osd, under libfaketime
   done
   log "WARNING: osd.$n not marked up after 180 s under libfaketime (offset $(cat "$FT"))"
 }
-stop_x() { echo "stop $(date +%s.%N)" >> "$UPLOG"; kill_osd "$1" TERM; }
+KILLS=$WORK/kills.jsonl  # stops that needed SIGKILL
+# stop_x N: SIGTERM; SIGKILL if not down and exited after 120 s (11-21: after the -STEP step
+# X's mClock queue holds a request tagged up to 2 x STEP ahead (dmclock tags by
+# CLOCK_REALTIME, dmclock_util.h:39), and OSD::shutdown's op-pool drain spins until the
+# wall clock gets there: a stopping _process returns without dequeuing (OSD.cc:11326),
+# drain waits for empty shards (WorkQueue.cc:293). Vanilla Ceph; killed as r06 kills.)
+stop_x() {
+  local n=$1 pid i t
+  echo "stop $(date +%s.%N)" >> "$UPLOG"
+  pid=$(osd_pid "$n") || die "osd.$n is not running"
+  kill -TERM "$pid"
+  for i in $(seq 1 120); do
+    if [[ $(_osd_up "$n") == 0 ]] && ! kill -0 "$pid" 2>/dev/null; then
+      log "osd.$n (pid $pid) down and exited"; return 0
+    fi
+    sleep 1
+  done
+  t=$(date +%s)
+  log "osd.$n did not exit 120 s after SIGTERM; SIGKILL"
+  kill -KILL "$pid" 2>/dev/null || true
+  for i in $(seq 1 120); do
+    if [[ $(_osd_up "$n") == 0 ]] && ! kill -0 "$pid" 2>/dev/null; then break; fi
+    sleep 1
+  done
+  kill -0 "$pid" 2>/dev/null && die "osd.$n (pid $pid) still running after SIGKILL"
+  # mid-release: release lines in X's log in the 30 s before the kill
+  python3 - "$CEPH_BUILD/out/osd.$n.log" "$t" "$(cat "$FT")" >> "$KILLS" <<'EOF'
+import json, os, sys, datetime
+p, t, off = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+f = open(p, "rb"); f.seek(max(0, os.path.getsize(p) - (8 << 20)))
+n = 0
+for l in f.read().decode(errors="replace").splitlines():
+    if "path=release_" not in l: continue
+    try: ts = datetime.datetime.strptime(l[:23], "%Y-%m-%dT%H:%M:%S.%f").timestamp()
+    except ValueError: continue
+    if t - 30 <= ts <= t + 1: n += 1
+print(json.dumps({"t": t, "offset": off, "release_lines_30s": n, "mid_release": n > 0}))
+EOF
+  log "osd.$n (pid $pid) killed and down"
+}
 set_offset() { echo "$1" > "$FT"; sleep 3; log "osd.$X clock offset $1"; }
 # X's record epoch now: rc from its vault clock, ow from its (faked) wall clock
 x_epoch() {
@@ -98,7 +137,7 @@ sample() {  # sample TAG: X's V and H from the local admin socket
 
 for run in $(seq 1 "$RUNS"); do
   run_begin "$run" "{\"step_s\": $STEP, \"lease_s\": $LEASE, \"faketime\": \"$FTLIB\", \"iso\": ${ISO:-null}, \"iso_build\": \"${ISO_BUILD:-}\", \"faked_bin\": \"${FAKED_BIN:-}\"}"
-  : > "$UPLOG"; : > "$SAMPLES"; echo "+0" > "$FT"
+  : > "$UPLOG"; : > "$SAMPLES"; : > "$KILLS"; echo "+0" > "$FT"
   P=r03p-$TS-$run
   if [[ -n $ISO ]]; then
     ceph osd pool create "$P" 8 8 replicated rv-iso >/dev/null || die "create $P"
@@ -272,6 +311,7 @@ out["pass"] = bool(len(S) >= 7 and not bad and down and down["pass"] and scans a
 print(json.dumps(out))
 EOF
 )
+    partb=$(python3 -c 'import json,sys; o = json.loads(sys.argv[1]); o["stops_killed"] = [json.loads(l) for l in open(sys.argv[2])]; print(json.dumps(o))' "$partb" "$KILLS")
   fi
   rc_keep "r03-$TS-r$run" "$WORK"/scan-*-$run-*.jsonl "$WORK"/restore-a-$run-*.jsonl "$WORK/writes.jsonl" \
     "$WORK/periods.json" "$SAMPLES" "$UPLOG" "$WORK"/check-*-$run-*.json

@@ -1484,3 +1484,39 @@ Decisions (Vlad, verbatim): "r04 a, i installed libflaketime on node5, release t
   init-ceph). The timeout/retry from 18:45 stays as a backstop. 5 of 5 calls correct after.
 - osd.5 restarted plainly after the probe (no faketime in its environment); clean after 37 s.
 - r03 relaunched 18:58; X = osd.1 this time, up under libfaketime, clean after 31 s.
+
+### 2026-11-21 19:32 (node5) — r03 on rc, third attempt: part A pass, part B stop hung (vanilla mClock); r03 restarted
+
+- 18:58 attempt (X = osd.1): **part A pass** (periods_ok [true], 4 restores; the run's result
+  file was not written, since the run died later). Part B: after the +3 d / -3 d / +0 steps,
+  `stop_x` (SIGTERM) waited 120 s and died: "osd.1 not down and exited after 120 s".
+- osd.1 told the MON it was down (19:10:06 "prepare_to_stop … shutdown") and then never left
+  `OSD::shutdown`. Evidence, no gdb (stack scan of /proc/PID/mem, symbolised with addr2line):
+  - the SIGTERM thread: `OSD::shutdown` (osd/OSD.cc:4744) → `ShardedThreadPool::drain()`
+    (common/WorkQueue.cc:405), waiting — **verified** (stack + source);
+  - all five `tp_osd_tp` threads spinning (~6 min CPU each): once stopping, `_process` returns
+    without dequeuing (osd/OSD.cc:11326, **verified**), and a worker counts as drained only on
+    an empty shard (common/WorkQueue.cc:293, **verified**);
+  - shard 0 was not empty: `dump_op_pq_state` showed one mClock request, class 1, limit tag
+    l:572518.8 — mClock tags by `CLOCK_REALTIME` (src/dmclock/src/dmclock_util.h:39,
+    **verified**). So a request tagged while X's wall clock was 3 d ahead (and limit-throttled)
+    sits in the future after the steps back, and the drain cannot finish until the wall clock
+    gets there. Inferred: the same happens to a vanilla OSD on a real backward step of the
+    host clock; not ReplicaVault code.
+  - also seen: RocksDB's `rocksdb::Timer` thread (rocksdb/util/timer.h:200) waiting on an
+    absolute CLOCK_REALTIME futex deadline 517,880 s (~2 × 3 d) ahead, i.e. libfaketime's
+    conversion of a deadline taken under +3 d; not what blocked shutdown.
+- Recovery: fsid checked; SIGKILL osd.1 (an OSD, as in r06 — not the objectstore tool or a
+  FuseStore); quick fsck `fsck success` (8 s); restarted plainly (no faketime in environ); clean
+  after 16 s. osd.1 had been down 19 min and marked out after 10 min, so its PGs moved and came
+  back (stray entries will exist on the OSDs that held them meanwhile).
+- `r03-clock.sh` `stop_x`: SIGTERM, and SIGKILL if X is not down and exited after 120 s; each
+  kill goes to `kills.jsonl` with the offset and whether it landed mid-release (release lines
+  in X's log in the 30 s before), and part B's result carries them as `stops_killed`. The pass
+  logic is unchanged: part B's checks (V never decreases, never runs ahead of running time +
+  lease, downtime not counted, no early release) are what r03 asks for, and a SIGKILL restart
+  is the harder case for "resume from the persisted value". Only the first stop after the steps
+  should need it (the next process starts with fresh tags).
+- Dead runs left pools `r03p-…` (13:50, 18:45, 18:58 runs) and `r03q-…` (18:58); to be dropped
+  after this run with its own pools.
+- Relaunched 19:32; X = osd.0.
