@@ -14,6 +14,10 @@ RV_EXPECTED_FSID=${RV_EXPECTED_FSID:-0fabc9ec-5fd4-4483-a1f3-6adeeba9278e}
 RV_ROOT=${RV_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 export CEPH_CONF=$CEPH_BUILD/ceph.conf
 export LD_LIBRARY_PATH=$CEPH_BUILD/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+# The dev binaries first, to match those libraries (11-21): `ceph daemon` runs `ceph-conf`
+# from PATH, and node5's /usr/bin/ceph-conf (distro ceph-common 19.2.3) on the dev
+# libceph-common hangs on a futex or aborts.
+export PATH=$CEPH_BUILD/bin:$PATH
 
 # Wrappers: explicit -c so /etc/ceph/ceph.conf (the node0 cluster) is never used.
 # stderr carries only vstart's developer-mode banners unless something fails.

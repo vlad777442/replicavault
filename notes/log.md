@@ -1466,3 +1466,21 @@ Decisions (Vlad, verbatim): "r04 a, i installed libflaketime on node5, release t
   "timed out". Every `ceph daemon` use in scripts/ is an `rv clock dump` read, so a retry is safe.
 - Rerun launched 18:45 (X = osd.5 this time), batch deep fsck as before. Waiter also reports a
   log silent for 20 min.
+
+### 2026-11-21 19:00 (node5) — the ceph-conf hang found: wrong ceph-conf on PATH; r03 restarted
+
+- The 18:45 rerun (X = osd.5) died at 18:52 the same way (empty `rv clock dump`, quickly this
+  time, so no "timed out" line). Cause, reproduced: the `ceph` CLI runs `ceph-conf` from PATH,
+  which was `/usr/bin/ceph-conf` (distro ceph-common 19.2.3-0ubuntu0.24.04.3, installed
+  2026-10-21), loaded with lib.sh's `LD_LIBRARY_PATH=/data/zc/lib`, i.e. the dev
+  libceph-common. 6 of 6 tries: hang in futex_wait (rc 124 under timeout) or abort (rc 134).
+  The dev `/data/zc/bin/ceph-conf` with the same libraries: 3 of 3 correct. From root's own
+  shell (no LD_LIBRARY_PATH) the system ceph-conf matched the system library, which is why the
+  18:42 check answered. Not libfaketime, not the OSD.
+- Only `ceph daemon` goes through ceph-conf; `ceph tell` (rc_clocks and all other clock reads)
+  does not. Every `ceph daemon` use is in r03 (x_epoch, sample) and r11 (x_epoch), none of
+  which has produced a result before, so no committed result is affected.
+- Fix in `scripts/lib.sh`: `PATH=$CEPH_BUILD/bin:$PATH` (only other non-ceph name there is
+  init-ceph). The timeout/retry from 18:45 stays as a backstop. 5 of 5 calls correct after.
+- osd.5 restarted plainly after the probe (no faketime in its environment); clean after 37 s.
+- r03 relaunched 18:58; X = osd.1 this time, up under libfaketime, clean after 31 s.
