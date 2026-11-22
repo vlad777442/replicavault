@@ -1538,3 +1538,18 @@ Decisions (Vlad, verbatim): "r04 a, i installed libflaketime on node5, release t
   (earlier base kept as /data/rc-space/base-before-r03-leftovers.conf), base installed as the
   policy, pools removed. fsid checked.
 - Next: iso OSD `create ow-libc`, then `R03_ISO=1 r03-clock.sh` (the ow reproduction).
+
+### 2026-11-21 20:27 (node5) — r03 ow reproduction on the iso OSD: reproduced
+
+- iso osd.6 created 20:22 on a fresh 20 GiB store, mkfs and every start with
+  `bin/ceph-osd.ow-libc` (7eb31e3, libc allocator); root rv-iso, size-1 pool 192. No rc binary
+  or rc tool opened this store (scan and fsck used the `.ow` tools).
+- `results/rc/r03-clock-20261121T202225.json`: part A **reproduced** the ow loss under a
+  wall-clock step: offset +900 s then back to +0 → v2 was written in epoch 5984393, the
+  epoch v0 already had, so no epoch start restores v2 (periods_ok [true, true, false],
+  v2_restorable_at_some_epoch_start false, reproduced true; 9 restores). The rc run of the
+  same part (19:32, X = osd.0, +3 d steps) restored every period.
+- Deep fsck of osd.6 with the .ow tool: `fsck success`
+  (results/rc/logs/r03-20261121T202225-r1/fsck-deep-6.txt). The summary line's "batch deep
+  fsck None" is the cluster batch, skipped on purpose for iso runs.
+- Next: `rc-iso-osd.sh recreate ow`, then r11 on ow (first run of r11: the baseline).
