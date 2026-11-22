@@ -1571,3 +1571,16 @@ Decisions (Vlad, verbatim): "r04 a, i installed libflaketime on node5, release t
   the OSD.
 - Dead run's pool 193 `r11p-20261121T202834-1` dropped (300 s in the base, base installed,
   pool removed; fsid checked). iso store recreated on ow (20:33). r11 relaunched 20:34.
+
+### 2026-11-21 20:43 (node5) — r11 on ow: second attempt died at rc_check (no policy set); relaunched
+
+- 20:34 attempt ran steps 1–4 on ow (32 locked options; "restart with every MON value set:
+  up=0" — on ow osd.6 did not start with all locked options set through the MON; MON values
+  removed, restarted, clean) and died at step 5's `rc_check`: `RC_POLICY_CUR: unbound
+  variable` (rcommon.sh:184). r11 never installed a policy; it relied on the base default
+  `windows = 2d 2d 0`. Fix: r11 installs an explicit policy right after creating P
+  (`[default]` and `[pool P]` 2d 2d 0) through rc_policy_set, which also sets RC_POLICY_CUR.
+- Pool 194 dropped as before; iso store recreated on ow (20:42); relaunched 20:43.
+- Seen: `ceph config dump` keeps `osd.6 osd_mclock_max_capacity_iops_hdd 247.9` across
+  destroy/recreate — the OSD's own first-boot mClock benchmark (vanilla), same disk; harmless.
+  r11's own MON values were all removed.

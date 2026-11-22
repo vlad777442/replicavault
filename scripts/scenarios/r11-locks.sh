@@ -89,6 +89,9 @@ for run in $(seq 1 "$RUNS"); do
   ceph osd pool application enable "$P" rados >/dev/null
   wait_clean 600 >/dev/null || die "pool $P not clean"
   PID=$(pool_id_of "$P")
+  # 2-day windows for P, explicit (and the policy rc_check reads)
+  printf '[global]\nversion = 1\n[default]\nwindows = 2d 2d 0\n[pool %s]\nwindows = 2d 2d 0\n' "$PID" > "$WORK/policy.conf"
+  rc_policy_set "$WORK/policy.conf"
 
   # 1. workload
   for o in o0 o1 o2 o3 o4 o5 o6 o7 o8 o9 o10 o11 c d0; do
