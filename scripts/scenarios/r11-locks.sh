@@ -40,7 +40,14 @@ read -r ISO ISO_BUILD < "$RV_ISO_FILE" 2>/dev/null || die "r11 runs on the iso O
 case $ISO_BUILD in ow|ow-*) RC=false ;; rc|rc-*) RC=true ;; *) die "iso build $ISO_BUILD" ;; esac
 X=$ISO
 log "iso osd.$X, build $ISO_BUILD, rc=$RC"
-cx() { timeout 60 "$CEPH_BUILD/bin/ceph" -c "$CEPH_CONF" "$@" 2>&1; }   # with stderr
+# stdout, then stderr minus the dev build's banner lines (11-21: stderr mixed into stdout put
+# a "<timestamp> WARNING: all dangerous" line onto config show's JSON); status is the CLI's
+cx() {
+  local e=$WORK/cx.err rc=0
+  timeout 60 "$CEPH_BUILD/bin/ceph" -c "$CEPH_CONF" "$@" 2> "$e" || rc=$?
+  grep -v -e '\*\*\* DEVELOPER MODE: setting PATH' -e 'WARNING: all dangerous and experimental features are enabled' "$e" || true
+  return $rc
+}
 ATT=$WORK/attempts.jsonl
 att() {  # att JSON: one attempt record
   echo "$1" >> "$ATT"

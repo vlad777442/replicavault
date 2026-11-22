@@ -1553,3 +1553,21 @@ Decisions (Vlad, verbatim): "r04 a, i installed libflaketime on node5, release t
   (results/rc/logs/r03-20261121T202225-r1/fsck-deep-6.txt). The summary line's "batch deep
   fsck None" is the cluster batch, skipped on purpose for iso runs.
 - Next: `rc-iso-osd.sh recreate ow`, then r11 on ow (first run of r11: the baseline).
+
+### 2026-11-21 20:35 (node5) — r11 on ow: first attempt died at config show; my probe crashed the iso OSD
+
+- 20:28 r11 on ow (iso osd.6, `bin/ceph-osd.ow`): died after the workload at `json.load` of
+  `tell config show`: r11's `cx` merged stderr into stdout, and the dev CLI's
+  "<timestamp> WARNING: all dangerous and experimental features are enabled" landed on the
+  JSON line. Fix: `cx` prints stdout, then stderr minus the two banner lines; the status is
+  the CLI's. Tested read-only on osd.6 (config show parses, 32 locked options; config get).
+- **My error:** while checking the first fix I sent `tell osd.6 truncobj 1 o0 0` as a probe
+  (a guarded command, pool 1 having no PG on osd.6). On ow the test-ops hook queued it and
+  osd.6 aborted (20:31:57, thread admin_socket: `TestOpsSocketHook::test_ops` →
+  `ObjectStore::queue_transaction` → `BlueStore::_txc_add_transaction` → abort; backtrace in
+  out/osd.6.log). Only the iso store (ow, about to be recreated) was involved. I should not
+  have sent a guarded command outside the scenario. For the audit (inferred from this one
+  crash, vanilla code path on ow): with Ceph credentials alone, a malformed `truncobj` aborts
+  the OSD.
+- Dead run's pool 193 `r11p-20261121T202834-1` dropped (300 s in the base, base installed,
+  pool removed; fsid checked). iso store recreated on ow (20:33). r11 relaunched 20:34.
