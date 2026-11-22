@@ -1460,8 +1460,8 @@ Decisions (Vlad, verbatim): "r04 a, i installed libflaketime on node5, release t
   so no backtrace. Cause not determined; it is the CLI's helper, not the OSD or the reclaimer.
 - Stopped `ceph-conf` with SIGTERM (it reads config only, no store); r03 died at the JSON decode
   (exit 1, no result file). Restarted osd.3 plainly (`bin/ceph-osd`, no faketime); clean after 62 s.
-  The part A pool `r03p-…-1` is left in place (rc_finish of the next run drops pools as usual? no —
-  it is an rc_new_pool pool of the dead run; I will drop it with the next rc_finish base update).
+  The dead run's part A pool `r03p-…-1` is still there (the exit trap does not drop pools); I will
+  drop it together with the rerun's pools at its rc_finish, or by hand afterwards.
 - Fix in `scripts/lib.sh`: `ceph daemon …` runs under `timeout -k 5 60`, up to 3 tries, logging
   "timed out". Every `ceph daemon` use in scripts/ is an `rv clock dump` read, so a retry is safe.
 - Rerun launched 18:45 (X = osd.5 this time), batch deep fsck as before. Waiter also reports a
