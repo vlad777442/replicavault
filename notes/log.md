@@ -1520,3 +1520,21 @@ Decisions (Vlad, verbatim): "r04 a, i installed libflaketime on node5, release t
 - Dead runs left pools `r03p-…` (13:50, 18:45, 18:58 runs) and `r03q-…` (18:58); to be dropped
   after this run with its own pools.
 - Relaunched 19:32; X = osd.0.
+
+### 2026-11-21 20:20 (node5) — r03 on rc: pass
+
+- `results/rc/r03-clock-20261121T193216.json` (X = osd.0, faked starts from
+  `bin/ceph-osd.rc-libc`, c4c5720): 1/1 runs pass.
+  - part A: periods_ok [true], 4 restores.
+  - part B: bad_pairs [] (V never decreased, never ran ahead of running time + lease);
+    +3 d step: V advanced 59.5 s over the 60 s sleep; downtime 194 s real → V +11.2 s against
+    9.9 s running + 10 s lease (pass); scans h non-decreasing; no early release (rc_check pass).
+    `stops_killed` [] — every stop exited on SIGTERM this time; the mClock drain hang
+    (19:32 entry) needs a throttled request queued at the moment of the stop.
+  - batch deep fsck: pass on all six OSDs, 179–382 s each (was ~1.5 h per OSD before the
+    vault release; for RC_REPORT's deep-fsck-time item).
+- Leftover pools of the dead attempts (185 r03p-…111754 from the 11:17 tcmalloc segfault,
+  186–189 from 13:50/18:45/18:58) dropped as rc_drop_pools does: 300 s 300 s 0 in the base
+  (earlier base kept as /data/rc-space/base-before-r03-leftovers.conf), base installed as the
+  policy, pools removed. fsid checked.
+- Next: iso OSD `create ow-libc`, then `R03_ISO=1 r03-clock.sh` (the ow reproduction).
