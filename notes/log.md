@@ -1725,3 +1725,28 @@ Vlad: "go ahead with r07".
   `ceph-osd.rc-54e25ff` = `ceph-osd.rc` (88ce75b021efb3f7), `ceph-osd.rc-libc` (e0e780754edc0454, build-libc
   at 54e25ff). 21:43: `use-build.sh rc`, then `rc-iso-osd.sh recreate ow 8`, then r07 real-full on ow
   (log /data/zc/r07r-ow.log).
+
+### 2026-11-22 22:30 (node5) — r07 real-full, first ow run (script fix needed); both builds rerunning
+First ow run: `results/rc/r07-realfull-20261122T214938.partial.jsonl` (the script died before rc_finish;
+logs in `results/rc/logs/r07r-20261122T214938-r1/`, osd.6's crash lines in `osd6-crash-lines.txt`).
+- A: V fill to 0.851 and deleted, live fill to FULL at 0.962; only the four iso pools were FULL. A plain
+  write was held (124); 32 deletes admitted with 0 bytes allocated; 16 creates ENOSPC. FULL_TRY non-growing
+  overwrites, 16 batches of 16 MiB, all admitted, 0.962 → 0.990. X logged "full status failsafe engaged,
+  dropping updates, now 99% full" (22:05:21), although osd df showed X above 0.97 from batch 6: X's failsafe
+  state lags osd df by about 90 s here (cause not examined). X up 60 s later, restarted for s1; s0 → s1 and
+  s1 → s2 nothing released (ow), still FULL after 300 s (expected on ow).
+- **Script bug:** the engagement came in the last batch (all 256 objects used), so no batch ran after it;
+  `fulltry_admitted_after_failsafe = 0` and `failsafe_drops_all_writes = true` were vacuous.
+- B (still FULL, no fills): 5 batches of FULL_TRY overwrites admitted 0.990 → 0.999; in the 6th, BlueStore
+  `_do_alloc_write failed … (28) No space left on device` and "ENOSPC from bluestore, misconfigured
+  cluster": X stopped. Offline scan s4: nothing released (4344 → 4430 items, the new records). X restarted
+  once (up), s5 nothing released.
+- **Then the store wedged:** the deep fsck at the end aborted (`BlueRocksEnv.cc:30`, "unrecognized error
+  code", RocksDB compaction out of space), and X no longer starts (`_open_db`, the same abort at 22:26:56).
+  So on ow, FULL_TRY non-growing overwrites take a retaining OSD to ENOSPC and then to a store that cannot
+  start. The vault is intact (s4), but nothing in Ceph can free it. On rc the reclaimer needs X running.
+- The failing `restart_osd` after the fsck was outside a subshell, so `die` skipped rc_finish: the four
+  pools (198–201) were dropped by hand through the site base (300 s, base installed, pools deleted).
+- Fixes in r07-realfull.sh: 384 o-objects; push wraps around past N (up to 2N) and stops one batch after the
+  engagement, recording X's message; the restart after the deep fsck runs in a subshell.
+- 22:30: `recreate ow 8` + r07 real-full, then `recreate rc 8` + r07 real-full (log /data/zc/r07r-both.log).

@@ -7,7 +7,7 @@
 # real. The mode is X's build; on ow nothing is released (the baseline).
 #
 # Pools on rule rv-iso, size 1 (X is primary and only holder): V and W (deleted fills:
-# vault bytes), L (live: o0..o255 and d0..d31 of 1 MiB, then the live fill f*), M
+# vault bytes), L (live: o0..o383 and d0..d31 of 1 MiB, then the live fill f*), M
 # (m0..m511 of 1 MiB). Windows 1 d. All writes after the start use FULL_TRY
 # (r07ops.py) unless said otherwise.
 #  A1. V filled with 4 MiB objects to R07R_VFRAC (0.85) of X and deleted (vault entries),
@@ -114,25 +114,31 @@ wait_not_full() {  # wait_not_full POOL TIMEOUT -> seconds, or -1
   echo $((SECONDS - t0))
 }
 # push POOL PREFIX N MODE: 1 MiB overwrites at 0 (no growth) of PREFIX0..N-1 in batches
-# of 16. MODE failsafe: stop one batch after X logs "failsafe engaged"; MODE enospc: stop
-# when X is down. -> {"batches": [...], "engaged_at_batch", "stopped"}
+# of 16; past N the names wrap around (overwritten again: admission is still measured),
+# up to 2N. MODE failsafe: stop one batch after X logs "failsafe engaged" (X's state lags
+# osd df: 11-22 ow, engaged at 99 %); MODE enospc: stop when X is down.
+# -> {"batches": [...], "engaged_at_batch", "engaged_msg", "stopped"}
 push() {
-  local pool=$1 pre=$2 n=$3 mode=$4 i=0 r k=0 eng=-1 l0 stopped=false out="["
+  local pool=$1 pre=$2 n=$3 mode=$4 i=0 j r k=0 eng=-1 l0 stopped=false out="[" msg=null
   l0=$(wc -l < "$XLOG")
-  while (( i < n )); do
-    r=$(rop overwrite "$pool" "$(names "$pre" "$i" $((i + 16)))" 1048576 60)
+  while (( i < 2 * n )); do
+    j=$(( i % n ))
+    r=$(rop overwrite "$pool" "$(names "$pre" "$j" $((j + 16)))" 1048576 60)
     i=$((i + 16)); k=$((k + 1))
     sleep 6
     local up=0; xup && up=1
-    out+="{\"batch\": $k, \"r\": $r, \"frac\": $( (( up )) && xfrac || echo null), \"up\": $up},"
+    out+="{\"batch\": $k, \"first\": $j, \"r\": $r, \"frac\": $( (( up )) && xfrac || echo null), \"up\": $up},"
     if (( eng < 0 )) && log_since "$l0" | grep -q "full status failsafe engaged"; then
       eng=$k
+      msg=$(log_since "$l0" | grep -m1 "full status failsafe engaged" | sed 's/.*full status/full status/' \
+            | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().strip()))')
     elif [[ $mode == failsafe ]] && (( eng >= 0 )); then
       break   # one batch after the engagement
     fi
     if (( ! up )); then stopped=true; break; fi
+    [[ $mode == enospc ]] && (( i >= n )) && break
   done
-  echo "{\"batches\": ${out%,}], \"engaged_at_batch\": $eng, \"stopped\": $stopped}"
+  echo "{\"batches\": ${out%,}], \"engaged_at_batch\": $eng, \"engaged_msg\": $msg, \"stopped\": $stopped}"
 }
 
 for run in $(seq 1 "$RUNS"); do
@@ -158,7 +164,7 @@ for run in $(seq 1 "$RUNS"); do
   ALL="$VID,$WID,$LID,$MID"
 
   # A1
-  for i in $(seq 0 255); do put_obj "o$i" 1048576 "" "" "$L"; done
+  for i in $(seq 0 383); do put_obj "o$i" 1048576 "" "" "$L"; done
   for i in $(seq 0 31); do put_obj "d$i" 1048576 "" "" "$L"; done
   for i in $(seq 0 511); do put_obj "m$i" 1048576 "" "" "$M"; done
   note start "{\"frac\": $(xfrac)}"
@@ -176,7 +182,7 @@ for run in $(seq 1 "$RUNS"); do
   note a_ops "{\"plain_put_exit\": $a_plain, \"delete\": $a_del, \"delete_alloc_delta\": $((a1 - a0)), \"create\": $a_new}"
 
   # A3
-  a_push=$(push "$L" o 256 failsafe); note a_push "$a_push"
+  a_push=$(push "$L" o 384 failsafe); note a_push "$a_push"
   sleep 60
   a_survived=$(xup && echo true || echo false)
   note a_after_failsafe "{\"up_60s\": $a_survived, \"frac\": $(xfrac)}"
@@ -256,7 +262,7 @@ r = {"rc": rc,
      "a": {"plain_write_held": plain == 124,
            "deletes_admitted_zero_copy": dl["ok"] == 32 and dl_alloc <= 4 << 20,
            "creates_refused": new["ok"] == 0 and new["enospc"] == 16,
-           "failsafe_engaged": eng >= 0,
+           "failsafe_engaged": eng >= 0, "failsafe_msg": push.get("engaged_msg"),
            "fulltry_admitted_after_failsafe": sum(x["ok"] for x in after),
            "survived_failsafe": survived and up_after_scan,
            "no_release_s1": c1, "left_full_s": a_out, "plain_write_after": a_resume, "check_s2": c2},
@@ -286,6 +292,6 @@ BT=$CEPH_BUILD/bin/ceph-bluestore-tool; $RC || BT=$BT.ow
 "$BT" --path "$CEPH_BUILD/dev/osd$X" --command fsck --deep 1 > "$WORK/fsck-deep-$X.txt" 2>&1 || true
 log "deep fsck osd.$X: $(grep -E 'fsck (success|status)' "$WORK/fsck-deep-$X.txt" | tail -1 || true)"
 rc_keep "r07r-$TS-r1" "$WORK/fsck-deep-$X.txt"
-if $x_was_up; then restart_osd "$X" >/dev/null 2>&1 || log "osd.$X did not restart after the deep fsck"; fi
+if $x_was_up; then ( restart_osd "$X" ) >/dev/null 2>&1 || log "osd.$X did not restart after the deep fsck"; fi
 MODE="$ISO_BUILD (iso osd.$X)"
 RV_DEEP_FSCK_BATCH=0 rc_finish
