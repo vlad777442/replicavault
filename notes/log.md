@@ -1689,3 +1689,39 @@ Building `build` (ceph-osd, ceph_test_objectstore) and `build-libc` (ceph-osd). 
   is true, `/data/zc/ceph.conf:23`); the rc build pins it anyway.
 - Next: recreate iso osd.6 on rc for r07 real-full (script to write), then destroy the iso OSD, o07 rerun,
   full regression on 07649e6, report.
+
+### 2026-11-22 21:40 (node5) — r07 real-full started; iso osd.6 crash found on 07649e6
+Vlad: "go ahead with r07".
+- **osd.6 (iso, rc 07649e6) crashed at 20:02:08**, after r11 ended: `LogClient.cc:241 FAILED
+  ceph_assert(num_unsent <= log_queue.size())` in `MonClient::tick → send_log` (osd.6.log; crash
+  `2026-11-23T03:02:08.244237Z_8b3aca2b…`). Not seen in any other OSD log of this project (searched /data/zc/out).
+  - Cause (code verified, causation **inferred**): `rv_reclaim_start()` ran before `monc->init()` and
+    `update_log_config()` (`src/osd/OSD.cc:3996`, `:4033`, `:4049` at 07649e6). The reclaimer's first policy
+    load logged to the cluster log at 20:01:37.175, before the channel's `update_config … to_monitors: true`
+    (same ms, main thread, in the crash dump). With `log_to_monitors` still false, `LogChannel::do_log` takes
+    a seq from `get_next_seq()` without queueing (`LogClient.cc:181–185`), so `last_log` runs one ahead of the
+    queue. `_get_mon_log_message` returns early on an empty queue (`:219`), so nothing fails until the next
+    queued entry: here the policy-shortened warning at 20:02:07 (rc_finish's pool drop), then the next tick
+    asserts (unsent 2, queue 1).
+  - Any later cluster-log entry triggers it once the race was lost at start: a policy change, the vault
+    warning, or a guard refusal (`OSD.cc` clog->warn on refusal; reachable with Ceph credentials). Availability
+    only; the vault is untouched.
+  - Not reproduced on the old binary in 6 restart + `tell bench` (refusal → clog WRN) tries: the window is
+    the few ms of `monc->init()`.
+  - Fix (uncommitted, building): `rv_reclaim_start()` moved to right after `update_log_config()`. That is also
+    past every `goto out` of `OSD::init` (`out:` umounts the store and never joined the thread).
+- **FULL_TRY and the failsafe** (code verified): `PrimaryLogPG.cc:2110–2111` drops a write at the failsafe
+  only without FULL_TRY, and the pool-FULL check (`:8906–8916`) refuses only growth. So a FULL_TRY client's
+  non-growing overwrites pass both and, under retention, allocate past the failsafe ratio. design.md §5 and
+  the frozen criterion say "until the failsafe ratio drops all writes". r07 real-full measures it
+  (`fulltry_admitted_after_failsafe`, and part B pushes to ENOSPC). FULL_TRY is a client-side librados flag
+  (`set_osdmap_full_try`); no OSD-side cap check: `src/osd` reads FULL_TRY/FULL_FORCE only at
+  `PrimaryLogPG.cc:2100–2111` and `:8911–8916` (verified, grep).
+- New script `scripts/scenarios/r07-realfull.sh` (header has the steps). Order: install the fix build;
+  `rc-iso-osd.sh recreate ow 8` + ow baseline; `recreate rc 8` + rc run; then r11 again on a fresh rc store
+  (the final build); destroy.
+- **Ceph commit `54e25ff`** ("start the reclaimer after the cluster log is set up"). Unit tests 42/42, 448 s
+  (`results/rc/unit/RVReclaimTest-RVOverwriteTest-RVMoveTest-54e25ff-20261122.gtest.txt`). Binaries
+  `ceph-osd.rc-54e25ff` = `ceph-osd.rc` (88ce75b021efb3f7), `ceph-osd.rc-libc` (e0e780754edc0454, build-libc
+  at 54e25ff). 21:43: `use-build.sh rc`, then `rc-iso-osd.sh recreate ow 8`, then r07 real-full on ow
+  (log /data/zc/r07r-ow.log).
