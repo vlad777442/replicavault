@@ -1,0 +1,476 @@
+From 01d1398f30b9ffab1540651fd2ec323f17258171 Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Fri, 30 Oct 2026 13:22:25 -0600
+Subject: [PATCH 10/21] replicavault: vault strays on PG removal; recovery
+ deletes on every holder
+
+g06 (notes/pgd/g06.md) showed admin commands alone can make stray removal
+(size 1 + osd lost + force-create-pg) destroy the only copy of an object,
+and that the F1 recovery-delete hook covers a LOST_DELETE only when the
+sole holder is the primary or the retainer.
+
+Stray retention (fail-safe): PG::do_delete_work, removing a PG whose pool
+still exists (a stray after a remap, or size reduction), stages every object
+(heads and clones; not pgmeta, temp or generation objects) into the vault
+before removing it, path=pgremove, rv.reason=stray, rv.snap, rv.version from
+the object. A rename goes into the removal transaction (the sole-owner
+unshare applies); otherwise a copy in its own txc queued ahead of it. An
+object refused for a rename is copied only as the first object of a batch,
+so a head whose clones were removed earlier in the batch can move once
+those removes commit. Batches also end at 4096 omap keys or 64 MiB copied.
+snap_mapper.remove_oid is kept. Pool deletion still retires the collection.
+
+Recovery deletes (remove_missing_object): vault on every OSD that still
+holds the object, not only the retainer and the primary.
+
+Vault entry names stay rv1_ with eight fields; their time is now strictly
+increasing per OSD, so a head and a clone with equal versions cannot collide.
+vault_object and vault_stray_object share one staging function.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZKUFdo5TQ5k7y3DaZa
+---
+ src/osd/PG.cc           |  58 ++++++++++++++++-
+ src/osd/PrimaryLogPG.cc |  28 ++++----
+ src/osd/ReplicaVault.cc | 137 ++++++++++++++++++++++++++++++++++------
+ src/osd/ReplicaVault.h  |  41 +++++++++++-
+ 4 files changed, 227 insertions(+), 37 deletions(-)
+
+diff --git a/src/osd/PG.cc b/src/osd/PG.cc
+index d2ad571..6023498 100644
+--- a/src/osd/PG.cc
++++ b/src/osd/PG.cc
+@@ -2713,7 +2713,11 @@ std::pair<ghobject_t, bool> PG::do_delete_work(
+   // reused) is retired, not removed. The batches below still drop each
+   // object's SnapMapper keys, as vanilla does, but leave the objects, and
+   // the last transaction marks the collection retired instead of removing
+-  // it (notes/pgd/design.md). Strays and size reduction remove as before.
++  // it (notes/pgd/design.md). A PG whose pool still exists (a stray after a
++  // remap, or size reduction) is removed as vanilla does, but each object
++  // is first staged into the vault (path=pgremove, reason=stray): a
++  // fail-safe, since this OSD cannot tell whether the acting set has its
++  // contents (notes/pgd/g06.md).
+   const bool retire = !get_osdmap()->have_pg_pool(info.pgid.pool());
+   if (_next == ghobject_t()) {
+     rv_retire_objects = 0;
+@@ -2759,6 +2763,16 @@ std::pair<ghobject_t, bool> PG::do_delete_work(
+ 
+   OSDriver::OSTransaction _t(osdriver.get_transaction(&t));
+   int64_t num = 0;
++  // Stray retention: a rename goes into t itself (it must commit with the
++  // removes); copies go into their own txc, queued on ch ahead of t (meta
++  // pool accounting), as remove_missing_object does.
++  vector<int> rv_acting;
++  if (!retire) {
++    replicavault::retainer_osd(*get_osdmap(), info.pgid.pgid, &rv_acting);
++  }
++  ObjectStore::Transaction rv_copy_t;
++  uint64_t rv_omap_keys = 0, rv_copy_bytes = 0;
++  unsigned rv_renamed = 0, rv_copied = 0;
+   for (auto& oid : olist) {
+     if (oid == pgmeta_oid) {
+       continue;
+@@ -2767,15 +2781,55 @@ std::pair<ghobject_t, bool> PG::do_delete_work(
+       osd->clog->warn() << info.pgid << " found stray pgmeta-like " << oid
+ 			<< " during PG removal";
+     }
++    bool moved = false;
++    if (!retire && !oid.is_pgmeta() && !oid.hobj.is_temp() &&
++	oid.is_no_gen()) {
++      if (num > 0 &&
++	  (rv_omap_keys >= replicavault::STRAY_BATCH_OMAP_KEYS ||
++	   rv_copy_bytes >= replicavault::STRAY_BATCH_COPY_BYTES)) {
++	next = oid;  // batch full: resume here
++	break;
++      }
++      // Copy only as the first object of a batch: an object refused here
++      // may become a sole owner (and move) once the removes of its clones,
++      // earlier in this batch, commit.
++      replicavault::StrayStaged ss;
++      int r = replicavault::vault_stray_object(
++	cct, osd->store, ch, info.pgid, oid, pg_whoami.osd, rv_acting,
++	num == 0, {&rv_copy_t, &t}, &ss);
++      if (r == -EXDEV) {
++	next = oid;
++	break;
++      }
++      if (r == 0) {
++	moved = ss.mode == replicavault::Mode::RENAME;
++	++(moved ? rv_renamed : rv_copied);
++	rv_omap_keys += ss.omap_keys;
++	rv_copy_bytes += ss.copy_bytes;
++      } else if (r < 0 && r != -ENOENT) {
++	osd->clog->error() << info.pgid << " PG removal could not vault "
++			   << oid << ": " << cpp_strerror(r)
++			   << "; removing it unretained";
++      }
++    }
+     int r = snap_mapper.remove_oid(oid.hobj, &_t);
+     if (r != 0 && r != -ENOENT) {
+       ceph_abort();
+     }
+-    if (!retire) {
++    if (!retire && !moved) {
+       t.remove(coll, oid);
+     }
+     ++num;
+   }
++  if (!rv_copy_t.empty()) {
++    int r = osd->store->queue_transaction(ch, std::move(rv_copy_t), nullptr);
++    ceph_assert(r == 0);
++  }
++  if (rv_renamed + rv_copied) {
++    dout(10) << __func__ << " vaulted " << rv_renamed << " renamed, "
++	     << rv_copied << " copied, " << rv_omap_keys << " omap keys, "
++	     << rv_copy_bytes << " bytes copied" << dendl;
++  }
+   rv_retire_objects += num;
+   bool running = true;
+   if (num) {
+diff --git a/src/osd/PrimaryLogPG.cc b/src/osd/PrimaryLogPG.cc
+index 7817acd..f04dadf 100644
+--- a/src/osd/PrimaryLogPG.cc
++++ b/src/osd/PrimaryLogPG.cc
+@@ -12412,23 +12412,23 @@ void PrimaryLogPG::remove_missing_object(const hobject_t &soid,
+   // delete locally
+   ObjectStore::Transaction t;
+   // ReplicaVault: a delete learned through recovery (this OSD missed the live
+-  // one) is vaulted by the retainer and by the primary, as on the live path
+-  // (b1-design.md section 6, F1). A rename is staged into t itself, ahead of
+-  // the remove, so both commit together; a copy has its own txc (meta-pool
++  // one, or the delete is a LOST_DELETE from mark_unfound_lost) is vaulted by
++  // every OSD that still holds the object when it applies it, not only the
++  // retainer and the primary: the object's only surviving copy may be on any
++  // of them (notes/pgd/g06.md, sequence ii'). vault_object skips an OSD that
++  // does not have the object. A rename is staged into t itself, ahead of the
++  // remove, so both commit together; a copy has its own txc (meta-pool
+   // accounting) on the same sequencer, queued first.
+   if (!soid.is_snap()) {
+     vector<int> acting;
+-    if (replicavault::retainer_osd(*get_osdmap(), info.pgid.pgid,
+-				   &acting) == osd->whoami ||
+-	is_primary()) {
+-      ObjectStore::Transaction vt;
+-      replicavault::vault_object(
+-	cct, osd->store, ch, info.pgid, soid, v, osd->whoami, acting,
+-	replicavault::Path::RECOVERY, true, {&vt, &t});
+-      if (!vt.empty()) {
+-	int r = osd->store->queue_transaction(ch, std::move(vt), nullptr);
+-	ceph_assert(r == 0);
+-      }
++    replicavault::retainer_osd(*get_osdmap(), info.pgid.pgid, &acting);
++    ObjectStore::Transaction vt;
++    replicavault::vault_object(
++      cct, osd->store, ch, info.pgid, soid, v, osd->whoami, acting,
++      replicavault::Path::RECOVERY, true, {&vt, &t});
++    if (!vt.empty()) {
++      int r = osd->store->queue_transaction(ch, std::move(vt), nullptr);
++      ceph_assert(r == 0);
+     }
+   }
+   remove_snap_mapped_object(t, soid);
+diff --git a/src/osd/ReplicaVault.cc b/src/osd/ReplicaVault.cc
+index f86abb6..a8a6b1c 100644
+--- a/src/osd/ReplicaVault.cc
++++ b/src/osd/ReplicaVault.cc
+@@ -4,11 +4,13 @@
+ #include "osd/ReplicaVault.h"
+ 
+ #include <map>
++#include <mutex>
+ #include <sstream>
+ 
+ #include <fmt/format.h>
+ 
+ #include "common/ceph_crypto.h"
++#include "common/ceph_mutex.h"
+ #include "common/debug.h"
+ #include "common/errno.h"
+ #include "include/Context.h"
+@@ -71,6 +73,7 @@ string path_str(Path p)
+   case Path::RECOVERY: return "recovery";
+   case Path::FALLBACK: return "fallback";
+   case Path::PRIMARY: return "primary";
++  case Path::PGREMOVE: return "pgremove";
+   }
+   return "unknown";
+ }
+@@ -222,13 +225,45 @@ bool remove_is_first_use(ObjectStore::Transaction &t, const coll_t &coll,
+   return false;
+ }
+ 
+-int vault_object(CephContext *cct, ObjectStore *store,
+-		 ObjectStore::CollectionHandle &ch, spg_t pgid,
+-		 const hobject_t &soid, eversion_t version, int whoami,
+-		 const vector<int> &acting, Path path, bool renamable,
+-		 const Staging &stg, Mode *mode_out)
++namespace {
++
++// Vault entry names carry the staging time; keep it strictly increasing on
++// this OSD so that two entries of one object and version (a head and a clone
++// whose object_info versions match, staged in one PG-removal batch) can never
++// get the same name in the meta collection.
++utime_t unique_now()
+ {
+-  const ghobject_t goid(soid, ghobject_t::NO_GEN, shard_id_t::NO_SHARD);
++  static ceph::mutex lock = ceph::make_mutex("replicavault::unique_now");
++  static utime_t last;
++  std::lock_guard l{lock};
++  utime_t now = ceph_clock_now();
++  if (now <= last) {
++    now = last;
++    now += utime_t(0, 1);
++  }
++  last = now;
++  return now;
++}
++
++struct EntryArgs {
++  Path path;
++  const char *reason;	///< rv.reason, or nullptr for none
++  bool strict_oi;	///< an undecodable object_info is an error (else ignored)
++  bool renamable;	///< the caller allows a rename
++  bool copy_ok;		///< the caller allows a copy
++  bool count_omap;	///< count a renamed object's omap keys (batch limits)
++};
++
++// The common body of vault_object and vault_stray_object: stage one object
++// of `ch` into the vault, rename or copy.
++int stage_entry(CephContext *cct, ObjectStore *store,
++		ObjectStore::CollectionHandle &ch, spg_t pgid,
++		const ghobject_t &goid, eversion_t version, int whoami,
++		const vector<int> &acting, const EntryArgs &a,
++		const Staging &stg, StrayStaged *out)
++{
++  const hobject_t &soid = goid.hobj;
++  const Path path = a.path;
+   const coll_t meta = coll_t::meta();
+ 
+   struct stat st;
+@@ -250,40 +285,52 @@ int vault_object(CephContext *cct, ObjectStore *store,
+   }
+   if (auto p = attrs.find(OI_ATTR); p != attrs.end()) {
+     object_info_t oi;
++    bool decoded = true;
+     try {
+       auto bp = p->second.cbegin();
+       oi.decode(bp);
+     } catch (ceph::buffer::error &) {
++      decoded = false;
++    }
++    if (!decoded) {
+       lderr(cct) << "error pool=" << soid.pool << " pg=" << pgid
+ 		 << " oid=" << soid << ": undecodable object_info" << dendl;
+-      return -EIO;
+-    }
+-    if (oi.is_whiteout()) {
++      if (a.strict_oi) {
++	return -EIO;
++      }
++    } else if (oi.is_whiteout()) {
+       ldout(cct, VAULT_LOG_LEVEL) << "skip pool=" << soid.pool << " pg=" << pgid
+ 			    << " oid=" << soid << " v=" << version
+ 			    << " osd=" << whoami << " path=" << path_str(path)
+ 			    << ": already a whiteout" << dendl;
+       return 1;
++    } else if (path == Path::PGREMOVE) {
++      version = oi.version;
+     }
+   }
+ 
+   // Rename if allowed and the store can move this object without copying
+-  // (BlueStore: no shared blobs). The PG lock is held by every caller, so
+-  // nothing else changes this PG's objects before the move is queued.
++  // (BlueStore: no shared blobs, or the sole owner of those it has). The PG
++  // lock is held by every caller, so nothing else changes this PG's objects
++  // before the move is queued.
+   Mode mode = Mode::COPY;
+   int can_move = -EOPNOTSUPP;
+-  if (RENAME_ENABLED && renamable) {
++  if (RENAME_ENABLED && a.renamable) {
+     can_move = store->can_move_to_collection(ch, goid, meta);
+     if (can_move == 0) {
+       mode = Mode::RENAME;
+     }
+   }
++  if (mode == Mode::COPY && !a.copy_ok) {
++    return -EXDEV;
++  }
+ 
+   bufferlist data;
+   bufferlist omap_header;
+   map<string, bufferlist> omap;
+   string sha = "lazy";
+   uint64_t size = st.st_size;
++  uint64_t omap_keys = 0;
+   if (mode == Mode::COPY) {
+     if (st.st_size > 0) {
+       r = store->read(ch, goid, 0, st.st_size, data);
+@@ -301,9 +348,17 @@ int vault_object(CephContext *cct, ObjectStore *store,
+     }
+     sha = ceph::crypto::digest<ceph::crypto::SHA256>(data).to_str();
+     size = data.length();
++    omap_keys = omap.size();
++  } else if (a.count_omap) {
++    auto it = store->get_omap_iterator(ch, goid);
++    if (it) {
++      for (it->seek_to_first(); it->valid(); it->next()) {
++	++omap_keys;
++      }
++    }
+   }
+ 
+-  const utime_t now = ceph_clock_now();
++  const utime_t now = unique_now();
+   const string vname = vault_name(pgid, soid, version, now);
+   const ghobject_t vobj(hobject_t(object_t(vname), "", CEPH_NOSNAP,
+ 				  soid.get_hash(), hobject_t::POOL_META,
+@@ -329,6 +384,11 @@ int vault_object(CephContext *cct, ObjectStore *store,
+   put("rv.path", path_str(path));
+   put("rv.acting", stringify(acting));
+   put("rv.mode", mode_str(mode));
++  if (a.reason) {
++    put("rv.reason", a.reason);
++    put("rv.snap", soid.snap == CEPH_NOSNAP ? string("head")
++					     : stringify(soid.snap));
++  }
+ 
+   ObjectStore::Transaction *vt;
+   if (mode == Mode::RENAME) {
+@@ -367,27 +427,68 @@ int vault_object(CephContext *cct, ObjectStore *store,
+        << " acting=" << acting
+        << " size=" << size
+        << " omap_keys=";
+-  if (mode == Mode::COPY) {
+-    line << omap.size();
++  if (mode == Mode::COPY || a.count_omap) {
++    line << omap_keys;
+   } else {
+     line << "-";
+   }
+   line << " sha256=" << sha
+        << " vname=" << vname;
++  if (a.reason) {
++    line << " reason=" << a.reason << " snap=";
++    if (soid.snap == CEPH_NOSNAP) {
++      line << "head";
++    } else {
++      line << soid.snap;
++    }
++  }
+   ldout(cct, VAULT_LOG_LEVEL + 9) << "staged " << vname << " mode="
+ 				  << mode_str(mode) << " renamable="
+-				  << renamable << " can_move=" << can_move
++				  << a.renamable << " can_move=" << can_move
+ 				  << dendl;
+   vt->register_on_commit(new LambdaContext(
+     [cct, msg = line.str()](int r) {
+       ldout(cct, VAULT_LOG_LEVEL) << msg << " r=" << r << dendl;
+     }));
+-  if (mode_out) {
+-    *mode_out = mode;
++  if (out) {
++    out->mode = mode;
++    out->omap_keys = omap_keys;
++    out->copy_bytes = mode == Mode::COPY ? data.length() : 0;
+   }
+   return 0;
+ }
+ 
++} // anonymous namespace
++
++int vault_object(CephContext *cct, ObjectStore *store,
++		 ObjectStore::CollectionHandle &ch, spg_t pgid,
++		 const hobject_t &soid, eversion_t version, int whoami,
++		 const vector<int> &acting, Path path, bool renamable,
++		 const Staging &stg, Mode *mode_out)
++{
++  const ghobject_t goid(soid, ghobject_t::NO_GEN, shard_id_t::NO_SHARD);
++  StrayStaged out;
++  int r = stage_entry(cct, store, ch, pgid, goid, version, whoami, acting,
++		      EntryArgs{path, nullptr, true, renamable, true, false},
++		      stg, &out);
++  if (r == 0 && mode_out) {
++    *mode_out = out.mode;
++  }
++  return r;
++}
++
++int vault_stray_object(CephContext *cct, ObjectStore *store,
++		       ObjectStore::CollectionHandle &ch, spg_t pgid,
++		       const ghobject_t &goid, int whoami,
++		       const vector<int> &acting, bool copy_ok,
++		       const Staging &st, StrayStaged *out)
++{
++  return stage_entry(cct, store, ch, pgid, goid, eversion_t(), whoami, acting,
++		     EntryArgs{Path::PGREMOVE, "stray", false, true, copy_ok,
++			       true},
++		     st, out);
++}
++
+ int vault_deleted_heads(CephContext *cct, ObjectStore *store,
+ 			ObjectStore::CollectionHandle &ch, const coll_t &coll,
+ 			spg_t pgid, ObjectStore::Transaction &t,
+diff --git a/src/osd/ReplicaVault.h b/src/osd/ReplicaVault.h
+index e8d16c9..1d3d459 100644
+--- a/src/osd/ReplicaVault.h
++++ b/src/osd/ReplicaVault.h
+@@ -43,10 +43,11 @@ extern const std::string VAULT_NSPACE;
+ 
+ /// Which local code path applied the delete: a replica applying a shipped
+ /// transaction, any OSD applying a delete learned through log recovery, the
+-/// primary vaulting because no replica is the retainer, or the primary's
++/// primary vaulting because no replica is the retainer, the primary's
+ /// second copy (every delete is vaulted on the primary as well as on the
+-/// retainer, so the loss of either leaves one; b1-design.md section 6, F1).
+-enum class Path { REPOP, RECOVERY, FALLBACK, PRIMARY };
++/// retainer, so the loss of either leaves one; b1-design.md section 6, F1),
++/// or PG removal (PG::do_delete_work) of a PG whose pool still exists.
++enum class Path { REPOP, RECOVERY, FALLBACK, PRIMARY, PGREMOVE };
+ 
+ /// The OSD that retains deletes for `pgid` in `osdmap`: element RETAIN_RANK
+ /// of the acting set reordered primary-first, or the primary itself when the
+@@ -112,6 +113,40 @@ int vault_deleted_heads(CephContext *cct, ObjectStore *store,
+ 			const std::vector<int> &acting, Path path,
+ 			const Staging &st);
+ 
++/// Batch limits for PG removal that vaults (vault_stray_object): besides
++/// vanilla's object count, a batch ends once it has staged this many omap
++/// keys (a rename rewrites each key under the meta pool, a copy holds them
++/// in memory) or copied this many data bytes. A batch always takes at least
++/// one object.
++constexpr uint64_t STRAY_BATCH_OMAP_KEYS = 4096;
++constexpr uint64_t STRAY_BATCH_COPY_BYTES = 64ull << 20;
++
++/// What vault_stray_object staged.
++struct StrayStaged {
++  Mode mode = Mode::COPY;
++  uint64_t omap_keys = 0;	///< omap keys moved or copied
++  uint64_t copy_bytes = 0;	///< data bytes copied (0 for a rename)
++};
++
++/// Stray retention (fail-safe): PG::do_delete_work, removing a PG whose pool
++/// still exists (a stray after a remap, or size reduction), stages each
++/// object of the collection into the vault before removing it: head or
++/// clone, rv.path=pgremove, rv.reason=stray, rv.version and rv.snap from the
++/// object itself. A rename (into st.move_t) when the store can move the
++/// object without copying, including a sole owner of shared blobs, which the
++/// move unshares; otherwise a copy (into st.copy_t), unless `copy_ok` is
++/// false: then nothing is staged and -EXDEV is returned, so the caller can
++/// retry the object in a later batch, after removes of its clones commit.
++/// The caller skips pgmeta and temp objects and objects with a generation.
++/// Returns 0 if staged (rename: the object is gone from `ch` once
++/// st.move_t applies; copy: the caller still removes it), 1 if there is
++/// nothing to keep (a whiteout head), or a negative error.
++int vault_stray_object(CephContext *cct, ObjectStore *store,
++		       ObjectStore::CollectionHandle &ch, spg_t pgid,
++		       const ghobject_t &goid, int whoami,
++		       const std::vector<int> &acting, bool copy_ok,
++		       const Staging &st, StrayStaged *out);
++
+ /// Pool deletion retires a PG collection instead of removing it: its objects
+ /// stay where they are, and its pgmeta object carries this omap key. The
+ /// value is plain text, "key=value" per line (retire_marker). The PG log
+-- 
+2.43.0
+

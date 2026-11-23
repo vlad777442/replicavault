@@ -1,0 +1,115 @@
+From 07649e697b2409c0f007735d7fdeaf02976b30bc Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Sun, 22 Nov 2026 19:43:24 -0700
+Subject: [PATCH 19/21] replicavault: refuse tell assert / abort in an OSD
+ (r11)
+
+CephContext registers assert and abort itself, so the OSD command guard
+never saw them, and with debug_asok_assert_abort set in the local
+ceph.conf (vstart sets it) they crashed the OSD on demand. In an OSD,
+CephContext::_do_command now refuses every guarded command with the guard
+message, and the config pins debug_asok_assert_abort to false whatever
+its source. RVReclaimTest.LockedOptionsAndGuard covers both.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZKUFdo5TQ5k7y3DaZa
+---
+ src/common/ceph_context.cc         |  9 +++++++++
+ src/common/config.cc               |  7 +++++++
+ src/test/objectstore/store_test.cc | 21 ++++++++++++++++++++-
+ 3 files changed, 36 insertions(+), 1 deletion(-)
+
+diff --git a/src/common/ceph_context.cc b/src/common/ceph_context.cc
+index 1126616..aab85b8 100644
+--- a/src/common/ceph_context.cc
++++ b/src/common/ceph_context.cc
+@@ -46,6 +46,7 @@
+ #include "common/config.h"
+ #include "common/config_obs.h"
+ #include "common/PluginRegistry.h"
++#include "os/RVGuard.h"
+ #include "common/valgrind.h"
+ #include "include/spinlock.h"
+ #if !(defined(WITH_SEASTAR) && !defined(WITH_ALIEN))
+@@ -521,6 +522,14 @@ int CephContext::_do_command(
+   int r = 0;
+   lgeneric_dout(this, 1) << "do_command '" << command << "' '" << cmdmap << "'"
+ 			 << dendl;
++  // ReplicaVault command guard (os/RVGuard.h): no crash on demand in an OSD,
++  // whatever debug_asok_assert_abort says. These commands are registered
++  // here, so the OSD's own guard never sees them.
++  if (get_module_type() == CEPH_ENTITY_TYPE_OSD &&
++      replicavault::command_guarded(command)) {
++    ss << command << ": " << replicavault::GUARD_REFUSAL;
++    return -EPERM;
++  }
+   ceph_assert_always(!(command == "assert" && _conf->debug_asok_assert_abort));
+   if (command == "abort") {
+     if (_conf->debug_asok_assert_abort) {
+diff --git a/src/common/config.cc b/src/common/config.cc
+index 16a3762..df5e184 100644
+--- a/src/common/config.cc
++++ b/src/common/config.cc
+@@ -1451,6 +1451,13 @@ int md_config_t::_set_val(
+     return r;
+   }
+ 
++  // ReplicaVault: an OSD keeps debug_asok_assert_abort off, whatever the
++  // local ceph.conf says (CephContext::_do_command refuses the commands too)
++  if (opt.name == "debug_asok_assert_abort" &&
++      rv_locked_option(is_daemon, values, opt.name)) {
++    new_value = false;
++  }
++
+   if (rv_locked_option(is_daemon, values, opt.name) &&
+       (level == CONF_MON || (level == CONF_OVERRIDE && safe_to_start_threads))) {
+     *error_message = string("Configuration option '") + opt.name +
+diff --git a/src/test/objectstore/store_test.cc b/src/test/objectstore/store_test.cc
+index a9e4bec..2d93c1d 100644
+--- a/src/test/objectstore/store_test.cc
++++ b/src/test/objectstore/store_test.cc
+@@ -9167,7 +9167,8 @@ TEST_P(RVReclaimTest, FreezeAndFailClosed) {
+ // Locked options (notes/rc/design.md section 11.9): in an OSD, a MON value
+ // of a locked option is ignored, and once the daemon runs, a runtime change
+ // is refused even when something observes the option; other options and
+-// other daemon types are unaffected. The command guard's list.
++// other daemon types are unaffected; debug_asok_assert_abort stays off in an
++// OSD. The command guard's list, and its CephContext commands.
+ TEST_P(RVReclaimTest, LockedOptionsAndGuard) {
+   struct Tracks : public ConfigTracker {
+     bool is_tracking(const std::string&) const override { return true; }
+@@ -9178,6 +9179,11 @@ TEST_P(RVReclaimTest, LockedOptionsAndGuard) {
+     md_config_t conf(values, tracker, true);
+     // start-up: the command line (allowed; an override outranks the MON)
+     ASSERT_EQ(0, conf.set_val(values, tracker, "log_file", "/var/log/ceph/osd.0.log"));
++    // the local ceph.conf cannot turn tell assert / abort on in an OSD
++    conf.set_val(values, tracker, "debug_asok_assert_abort", "true");
++    string a;
++    conf.get_val(values, "debug_asok_assert_abort", &a);
++    ASSERT_EQ(locked ? "false" : "true", a);
+     // MON values, at start-up and later; the locked ones stay at their
+     // defaults (false) in an OSD
+     ASSERT_EQ(0, conf.set_mon_vals(g_ceph_context, values, tracker,
+@@ -9230,6 +9236,19 @@ TEST_P(RVReclaimTest, LockedOptionsAndGuard) {
+                         "mark_unfound_lost", "config show", "injectfull"}) {
+     ASSERT_FALSE(replicavault::command_guarded(c)) << c;
+   }
++  // CephContext refuses assert and abort in an OSD even with
++  // debug_asok_assert_abort on (a utility context, so the option is not
++  // pinned here)
++  CephContext *occt = (new CephContext(CEPH_ENTITY_TYPE_OSD))->get();
++  ASSERT_EQ(0, occt->_conf.set_val("debug_asok_assert_abort", "true"));
++  ASSERT_TRUE(occt->_conf->debug_asok_assert_abort);
++  for (const char* c : {"assert", "abort"}) {
++    std::ostringstream ss;
++    bufferlist out;
++    ASSERT_EQ(-EPERM, occt->do_command(c, cmdmap_t(), nullptr, ss, &out)) << c;
++    ASSERT_NE(string::npos, ss.str().find("ReplicaVault command guard")) << ss.str();
++  }
++  occt->put();
+ }
+ 
+ // Deletion counters (rc design section 8): overwrites counted where a record
+-- 
+2.43.0
+

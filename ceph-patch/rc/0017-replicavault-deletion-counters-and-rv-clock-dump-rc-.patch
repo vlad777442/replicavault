@@ -1,0 +1,1189 @@
+From b58dd6c100f73274e25de821c238dde5176b9526 Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Mon, 16 Nov 2026 08:38:11 -0700
+Subject: [PATCH 17/21] replicavault: deletion counters and rv clock dump (rc
+ step 6)
+
+Deletion counters per pool, per vault-clock hour and by kind (delete,
+overwrite, retire, stray, recovery), counted at commit on retaining OSDs
+only (notes/rc/design.md section 8). os/RVCounters accumulates them, the
+OSD's reclaimer thread flushes them every 60 s into omap keys of the
+vault-namespace object rvctl_counters, and the flush trims hours older
+than rv_counter_hours (startup, locked). Exposed as perf counters of the
+current hour (logger replicavault, with rv_policy_state) and as the
+read-only asok command "rv counters dump [pool]" (per-pool totals).
+
+Also a read-only asok command "rv clock dump" (vault time, epoch), which
+scenario harnesses need now that record epochs follow per-OSD vault
+clocks rather than the wall clock.
+
+Test: RVReclaimTest.DeletionCounters.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZKUFdo5TQ5k7y3DaZa
+---
+ src/common/options/global.yaml.in  |  10 +
+ src/os/CMakeLists.txt              |   1 +
+ src/os/ObjectStore.h               |   9 +
+ src/os/RVCounters.cc               | 438 +++++++++++++++++++++++++++++
+ src/os/RVCounters.h                | 113 ++++++++
+ src/os/bluestore/BlueStore.cc      |  27 +-
+ src/os/bluestore/BlueStore.h       |   7 +
+ src/osd/OSD.cc                     |  72 ++++-
+ src/osd/PG.cc                      |  11 +-
+ src/osd/PG.h                       |   1 +
+ src/osd/ReplicaVault.cc            |  20 +-
+ src/osd/ReplicaVault.h             |   9 +-
+ src/test/objectstore/store_test.cc | 115 ++++++++
+ 13 files changed, 822 insertions(+), 11 deletions(-)
+ create mode 100644 src/os/RVCounters.cc
+ create mode 100644 src/os/RVCounters.h
+
+diff --git a/src/common/options/global.yaml.in b/src/common/options/global.yaml.in
+index c53b89d..f0f5bb2 100644
+--- a/src/common/options/global.yaml.in
++++ b/src/common/options/global.yaml.in
+@@ -5084,6 +5084,16 @@ options:
+   flags:
+   - startup
+   with_legacy: false
++- name: rv_counter_hours
++  type: uint
++  level: dev
++  desc: ReplicaVault - vault-clock hours of deletion counters kept
++  long_desc: Older hours are trimmed when the counters are flushed. Read once at OSD start.
++  default: 720
++  min: 1
++  flags:
++  - startup
++  with_legacy: false
+ - name: rv_policy_check_interval
+   type: uint
+   level: dev
+diff --git a/src/os/CMakeLists.txt b/src/os/CMakeLists.txt
+index 405e72f..9ec9772 100644
+--- a/src/os/CMakeLists.txt
++++ b/src/os/CMakeLists.txt
+@@ -1,6 +1,7 @@
+ set(libos_srcs
+   ObjectStore.cc
+   Transaction.cc
++  RVCounters.cc
+   RVPolicy.cc
+   RVReclaim.cc
+   DBObjectMap.cc
+diff --git a/src/os/ObjectStore.h b/src/os/ObjectStore.h
+index ad6e5d3..b40a879 100644
+--- a/src/os/ObjectStore.h
++++ b/src/os/ObjectStore.h
+@@ -61,6 +61,8 @@ typedef uint32_t osflagbits_t;
+ const int SKIP_JOURNAL_REPLAY = 1 << 0;
+ const int SKIP_MOUNT_OMAP = 1 << 1;
+ 
++namespace replicavault { class Counters; }
++
+ class ObjectStore {
+ protected:
+   std::string path;
+@@ -504,6 +506,13 @@ public:
+     uint64_t epoch_min = 0;	///< lowest epoch a new record may use
+   };
+   virtual int rv_clock_info(rv_clock_info_t *info) { return -EOPNOTSUPP; }
++
++  /**
++   * rv_counters -- the ReplicaVault deletion counters (os/RVCounters.h,
++   * notes/rc/design.md section 8), or nullptr if this store keeps none.
++   * Valid while the store is mounted.
++   */
++  virtual replicavault::Counters *rv_counters() { return nullptr; }
+   /**
+    * set_collection_opts -- std::set pool options for a collectioninformation for an object
+    *
+diff --git a/src/os/RVCounters.cc b/src/os/RVCounters.cc
+new file mode 100644
+index 0000000..5146ac2
+--- /dev/null
++++ b/src/os/RVCounters.cc
+@@ -0,0 +1,438 @@
++// -*- mode:C++; tab-width:8; c-basic-offset:2; indent-tabs-mode:t -*-
++// vim: ts=8 sw=2 smarttab
++
++#include "os/RVCounters.h"
++
++#include <cinttypes>
++#include <cstdio>
++#include <iterator>
++#include <set>
++#include <sstream>
++
++#include "common/Cond.h"
++#include "common/debug.h"
++#include "common/errno.h"
++#include "include/Context.h"
++
++#define dout_context cct
++#define dout_subsys ceph_subsys_osd
++#undef dout_prefix
++#define dout_prefix *_dout << "replicavault: counters: "
++
++using std::map;
++using std::string;
++using ceph::bufferlist;
++
++namespace replicavault {
++
++namespace {
++
++enum {
++  l_rv_first = 940000,
++  l_rv_obj_first,
++  l_rv_obj_last = l_rv_obj_first + CK_MAX - 1,
++  l_rv_bytes_first,
++  l_rv_bytes_last = l_rv_bytes_first + CK_MAX - 1,
++  l_rv_hour,
++  l_rv_policy_state,
++  l_rv_last,
++};
++
++const char *const KIND_NAMES[CK_MAX] = {
++  "delete", "overwrite", "retire", "stray", "recovery"
++};
++
++} // anonymous namespace
++
++const char *count_kind_name(CountKind k)
++{
++  return k < CK_MAX ? KIND_NAMES[k] : "?";
++}
++
++CountKind count_kind_of(const string &rv_kind)
++{
++  if (rv_kind == "recovery") {
++    return CK_RECOVERY;
++  }
++  if (rv_kind == "stray") {
++    return CK_STRAY;
++  }
++  return CK_DELETE;
++}
++
++ghobject_t counters_oid()
++{
++  // the vault rule for control objects: "rvctl_", never "osdmap."
++  return ghobject_t(hobject_t(object_t("rvctl_counters"), "", CEPH_NOSNAP, 0,
++			      hobject_t::POOL_META, "replicavault"));
++}
++
++bool CountRow::empty() const
++{
++  for (int k = 0; k < CK_MAX; ++k) {
++    if (objects[k] || bytes[k]) {
++      return false;
++    }
++  }
++  return true;
++}
++
++void CountRow::add(const CountRow &o)
++{
++  for (int k = 0; k < CK_MAX; ++k) {
++    objects[k] += o.objects[k];
++    bytes[k] += o.bytes[k];
++  }
++}
++
++string encode_row(const CountRow &r)
++{
++  std::ostringstream o;
++  bool first = true;
++  for (int k = 0; k < CK_MAX; ++k) {
++    if (!r.objects[k] && !r.bytes[k]) {
++      continue;
++    }
++    if (!first) {
++      o << ' ';
++    }
++    first = false;
++    o << KIND_NAMES[k] << '=' << r.objects[k] << ',' << r.bytes[k];
++  }
++  return o.str();
++}
++
++bool decode_row(const string &s, CountRow *r)
++{
++  CountRow out;
++  std::istringstream in(s);
++  string f;
++  while (in >> f) {
++    auto eq = f.find('=');
++    auto comma = f.find(',', eq == string::npos ? 0 : eq);
++    if (eq == string::npos || comma == string::npos) {
++      return false;
++    }
++    string name = f.substr(0, eq);
++    int k = 0;
++    while (k < CK_MAX && name != KIND_NAMES[k]) {
++      ++k;
++    }
++    if (k == CK_MAX) {
++      return false;
++    }
++    char *end = nullptr;
++    string os = f.substr(eq + 1, comma - eq - 1), bs = f.substr(comma + 1);
++    uint64_t ov = strtoull(os.c_str(), &end, 10);
++    if (os.empty() || *end) {
++      return false;
++    }
++    uint64_t bv = strtoull(bs.c_str(), &end, 10);
++    if (bs.empty() || *end) {
++      return false;
++    }
++    out.objects[k] += ov;
++    out.bytes[k] += bv;
++  }
++  *r = out;
++  return true;
++}
++
++string counter_key(int64_t pool, uint64_t hour)
++{
++  char buf[64];
++  snprintf(buf, sizeof(buf), "c.%" PRId64 ".%016" PRIx64, pool, hour);
++  return buf;
++}
++
++bool parse_counter_key(const string &k, int64_t *pool, uint64_t *hour)
++{
++  if (k.compare(0, 2, "c.") != 0) {
++    return false;
++  }
++  auto dot = k.find('.', 2);
++  if (dot == string::npos || dot == 2 || k.size() != dot + 17) {
++    return false;
++  }
++  char *end = nullptr;
++  string ps = k.substr(2, dot - 2);
++  long long p = strtoll(ps.c_str(), &end, 10);
++  if (*end) {
++    return false;
++  }
++  string hs = k.substr(dot + 1);
++  uint64_t h = strtoull(hs.c_str(), &end, 16);
++  if (*end) {
++    return false;
++  }
++  *pool = p;
++  *hour = h;
++  return true;
++}
++
++Counters::Counters(CephContext *cct) : cct(cct)
++{
++  PerfCountersBuilder b(cct, "replicavault", l_rv_first, l_rv_last);
++  // the current vault-clock hour, summed over pools (design section 8)
++  static const char *const obj_names[CK_MAX] = {
++    "rv_deleted_objects_delete", "rv_deleted_objects_overwrite",
++    "rv_deleted_objects_retire", "rv_deleted_objects_stray",
++    "rv_deleted_objects_recovery"
++  };
++  static const char *const byte_names[CK_MAX] = {
++    "rv_deleted_bytes_delete", "rv_deleted_bytes_overwrite",
++    "rv_deleted_bytes_retire", "rv_deleted_bytes_stray",
++    "rv_deleted_bytes_recovery"
++  };
++  for (int k = 0; k < CK_MAX; ++k) {
++    b.add_u64(l_rv_obj_first + k, obj_names[k],
++	      "Objects retained when destroyed, this vault hour");
++    b.add_u64(l_rv_bytes_first + k, byte_names[k],
++	      "Bytes retained when destroyed, this vault hour", nullptr, 0,
++	      unit_t(UNIT_BYTES));
++  }
++  b.add_u64(l_rv_hour, "rv_counter_hour", "Vault-clock hour of the counters");
++  b.add_u64(l_rv_policy_state, "rv_policy_state",
++	    "Reclaimer policy: 0 loaded, 1 fail closed");
++  logger = b.create_perf_counters();
++  // fail closed until the reclaimer has loaded a policy
++  logger->set(l_rv_policy_state, 1);
++  cct->get_perfcounters_collection()->add(logger);
++}
++
++Counters::~Counters()
++{
++  cct->get_perfcounters_collection()->remove(logger);
++  delete logger;
++}
++
++void Counters::set_policy_state(int s)
++{
++  logger->set(l_rv_policy_state, s);
++}
++
++void Counters::update_perf()
++{
++  for (int k = 0; k < CK_MAX; ++k) {
++    logger->set(l_rv_obj_first + k, cur.objects[k]);
++    logger->set(l_rv_bytes_first + k, cur.bytes[k]);
++  }
++  logger->set(l_rv_hour, cur_hour);
++}
++
++void Counters::add(int64_t pool, uint64_t vt, CountKind k, uint64_t objects,
++		   uint64_t bytes)
++{
++  if (!vt || k >= CK_MAX) {
++    ldout(cct, 10) << "not counted: pool=" << pool << " kind="
++		   << count_kind_name(k) << " (no vault time)" << dendl;
++    return;
++  }
++  const uint64_t hour = vt / COUNTER_HOUR_NS;
++  std::lock_guard l(lock);
++  auto &r = pend[{pool, hour}];
++  r.objects[k] += objects;
++  r.bytes[k] += bytes;
++  if (hour > cur_hour) {
++    cur_hour = hour;
++    cur = CountRow();
++  }
++  if (hour == cur_hour) {
++    cur.objects[k] += objects;
++    cur.bytes[k] += bytes;
++  }
++  update_perf();
++}
++
++map<std::pair<int64_t, uint64_t>, CountRow> Counters::pending()
++{
++  std::lock_guard l(lock);
++  return pend;
++}
++
++int Counters::read_stored(ObjectStore *store, map<string, bufferlist> *out)
++{
++  auto ch = store->open_collection(coll_t::meta());
++  if (!ch) {
++    return -ENOENT;
++  }
++  auto it = store->get_omap_iterator(ch, counters_oid());
++  if (!it) {
++    return 0;	// no counters yet
++  }
++  for (it->seek_to_first(); it->valid(); it->next()) {
++    (*out)[it->key()] = it->value();
++  }
++  return 0;
++}
++
++int Counters::flush(ObjectStore *store, uint64_t now_vt, uint64_t keep_hours)
++{
++  std::lock_guard fl(flush_lock);
++  map<std::pair<int64_t, uint64_t>, CountRow> take;
++  {
++    std::lock_guard l(lock);
++    take.swap(pend);
++    if (now_vt && now_vt / COUNTER_HOUR_NS > cur_hour) {
++      // a new hour with nothing counted yet
++      cur_hour = now_vt / COUNTER_HOUR_NS;
++      cur = CountRow();
++      update_perf();
++    }
++  }
++  const uint64_t now_hour = now_vt / COUNTER_HOUR_NS;
++  const bool can_trim = now_vt && keep_hours && now_hour >= keep_hours;
++  const uint64_t cutoff = can_trim ? now_hour - keep_hours + 1 : 0;  // oldest kept
++  const bool trim = can_trim && now_hour != trimmed_hour;
++  for (auto p = take.begin(); p != take.end(); ) {
++    // counted under an hour already past the kept range
++    p = p->first.second < cutoff ? take.erase(p) : std::next(p);
++  }
++  if (take.empty() && !trim) {
++    return 0;
++  }
++  auto restore = [&] {
++    std::lock_guard l(lock);
++    for (auto &[k, r] : take) {
++      pend[k].add(r);
++    }
++  };
++  auto ch = store->open_collection(coll_t::meta());
++  if (!ch) {
++    restore();
++    return -ENOENT;
++  }
++  const ghobject_t oid = counters_oid();
++  std::set<string> keys;
++  for (auto &[k, r] : take) {
++    keys.insert(counter_key(k.first, k.second));
++  }
++  map<string, bufferlist> old;
++  if (!keys.empty()) {
++    int r = store->omap_get_values(ch, oid, keys, &old);
++    if (r < 0 && r != -ENOENT) {
++      lderr(cct) << "read " << oid << ": " << cpp_strerror(r) << dendl;
++      restore();
++      return r;
++    }
++  }
++  map<string, bufferlist> upd;
++  for (auto &[k, r] : take) {
++    string key = counter_key(k.first, k.second);
++    CountRow row = r;
++    if (auto p = old.find(key); p != old.end()) {
++      CountRow prev;
++      if (decode_row(p->second.to_str(), &prev)) {
++	row.add(prev);
++      } else {
++	lderr(cct) << "undecodable " << key << " '" << p->second.to_str()
++		   << "', replaced" << dendl;
++      }
++    }
++    upd[key].append(encode_row(row));
++  }
++  std::set<string> rm;
++  if (trim) {
++    map<string, bufferlist> stored;
++    if (read_stored(store, &stored) == 0) {
++      for (auto &[key, v] : stored) {
++	int64_t p;
++	uint64_t h;
++	if (parse_counter_key(key, &p, &h) && h < cutoff && !upd.count(key)) {
++	  rm.insert(key);
++	}
++      }
++    }
++  }
++  ObjectStore::Transaction t;
++  t.touch(coll_t::meta(), oid);
++  if (!upd.empty()) {
++    t.omap_setkeys(coll_t::meta(), oid, upd);
++  }
++  if (!rm.empty()) {
++    t.omap_rmkeys(coll_t::meta(), oid, rm);
++  }
++  C_SaferCond done;
++  t.register_on_commit(&done);
++  int r = store->queue_transaction(ch, std::move(t));
++  if (r < 0) {
++    lderr(cct) << "queue flush: " << cpp_strerror(r) << dendl;
++    restore();
++    return r;
++  }
++  r = done.wait();
++  if (trim) {
++    trimmed_hour = now_hour;
++  }
++  ldout(cct, 10) << "flushed " << upd.size() << " keys, trimmed " << rm.size()
++		 << dendl;
++  return r;
++}
++
++int Counters::dump(ObjectStore *store, int64_t pool, ceph::Formatter *f)
++{
++  std::lock_guard fl(flush_lock);
++  map<string, bufferlist> stored;
++  int r = read_stored(store, &stored);
++  if (r < 0) {
++    return r;
++  }
++  // per pool: totals and the hours covered
++  struct Tot {
++    CountRow row;
++    uint64_t first = UINT64_MAX, last = 0, hours = 0;
++  };
++  map<int64_t, Tot> tot;
++  auto fold = [&](int64_t p, uint64_t h, const CountRow &row) {
++    if (pool >= 0 && p != pool) {
++      return;
++    }
++    auto &t = tot[p];
++    t.row.add(row);
++    t.first = std::min(t.first, h);
++    t.last = std::max(t.last, h);
++  };
++  std::set<std::pair<int64_t, uint64_t>> seen;
++  for (auto &[key, v] : stored) {
++    int64_t p;
++    uint64_t h;
++    CountRow row;
++    if (parse_counter_key(key, &p, &h) && decode_row(v.to_str(), &row)) {
++      fold(p, h, row);
++      seen.insert({p, h});
++    }
++  }
++  {
++    std::lock_guard l(lock);
++    for (auto &[k, row] : pend) {
++      fold(k.first, k.second, row);
++      seen.insert(k);
++    }
++  }
++  for (auto &[p, h] : seen) {
++    if (auto t = tot.find(p); t != tot.end()) {
++      ++t->second.hours;
++    }
++  }
++  f->open_object_section("rv_counters");
++  f->open_array_section("pools");
++  for (auto &[p, t] : tot) {
++    f->open_object_section("pool");
++    f->dump_int("pool", p);
++    f->dump_unsigned("first_hour", t.first);
++    f->dump_unsigned("last_hour", t.last);
++    f->dump_unsigned("hours", t.hours);
++    for (int k = 0; k < CK_MAX; ++k) {
++      f->open_object_section(KIND_NAMES[k]);
++      f->dump_unsigned("objects", t.row.objects[k]);
++      f->dump_unsigned("bytes", t.row.bytes[k]);
++      f->close_section();
++    }
++    f->close_section();
++  }
++  f->close_section();
++  f->close_section();
++  return 0;
++}
++
++} // namespace replicavault
+diff --git a/src/os/RVCounters.h b/src/os/RVCounters.h
+new file mode 100644
+index 0000000..cd5eb62
+--- /dev/null
++++ b/src/os/RVCounters.h
+@@ -0,0 +1,113 @@
++// -*- mode:C++; tab-width:8; c-basic-offset:2; indent-tabs-mode:t -*-
++// vim: ts=8 sw=2 smarttab
++/*
++ * ReplicaVault deletion counters (notes/rc/design.md section 8, hook 3).
++ *
++ * Per pool, per vault-clock hour (floor(vt / 3600 s)), by kind: objects and
++ * bytes this OSD retained when they were destroyed. Counted only where the
++ * vault keeps something, so on retaining OSDs only:
++ *  - delete, recovery, stray: one object per entry, its logical size, at the
++ *    commit of the transaction that carries the entry;
++ *  - overwrite: per record, one object when the record is created, and the
++ *    bytes first changed in its epoch (zero-copy, copied, referenced, or
++ *    holes at the epoch start), at commit;
++ *  - retire: the objects and logical bytes of a retired collection, at the
++ *    commit of its marker.
++ *
++ * Accumulated in memory and flushed by the reclaimer thread into omap keys of
++ * the meta object rvctl_counters (vault namespace): key
++ * "c.<pool>.<hour, 16 hex digits>", value "<kind>=<objects>,<bytes> ...".
++ * A crash loses at most one flush interval, which only ever means less
++ * extension for a later dynamic rule, never less than the fixed window.
++ * Keys older than rv_counter_hours are trimmed at flush.
++ */
++
++#pragma once
++
++#include <array>
++#include <cstdint>
++#include <map>
++#include <string>
++
++#include "common/ceph_context.h"
++#include "common/ceph_mutex.h"
++#include "common/Formatter.h"
++#include "common/perf_counters.h"
++#include "os/ObjectStore.h"
++
++namespace replicavault {
++
++enum CountKind {
++  CK_DELETE,
++  CK_OVERWRITE,
++  CK_RETIRE,
++  CK_STRAY,
++  CK_RECOVERY,
++  CK_MAX
++};
++const char *count_kind_name(CountKind k);
++/// the kind of a deleted-object entry's rv.kind ("delete", "recovery",
++/// "stray"); CK_DELETE for anything else
++CountKind count_kind_of(const std::string &rv_kind);
++
++constexpr uint64_t COUNTER_HOUR_NS = 3600ull * 1000000000ull;
++
++/// one (pool, hour)'s figures, by kind
++struct CountRow {
++  std::array<uint64_t, CK_MAX> objects{}, bytes{};
++  bool empty() const;
++  void add(const CountRow &o);
++};
++std::string encode_row(const CountRow &r);
++/// false if `s` is not an encoded row (the key is then left alone)
++bool decode_row(const std::string &s, CountRow *r);
++std::string counter_key(int64_t pool, uint64_t hour);
++bool parse_counter_key(const std::string &k, int64_t *pool, uint64_t *hour);
++
++class Counters {
++public:
++  explicit Counters(CephContext *cct);
++  ~Counters();
++
++  /// count one destruction at vault time `vt` (ns). vt 0 (no vault clock)
++  /// is not counted: there is no hour to put it in.
++  void add(int64_t pool, uint64_t vt, CountKind k, uint64_t objects,
++	   uint64_t bytes);
++
++  /// write what was counted since the last flush into rvctl_counters, and
++  /// trim keys of hours before now_vt's hour - keep_hours + 1. Waits for the
++  /// commit. On error the figures stay pending for the next flush.
++  int flush(ObjectStore *store, uint64_t now_vt, uint64_t keep_hours);
++
++  /// per-pool totals by kind over the kept hours, stored plus pending;
++  /// pool -1: every pool. Also the first and last hour covered.
++  int dump(ObjectStore *store, int64_t pool, ceph::Formatter *f);
++
++  /// the reclaimer's policy state (perf counter policy_state): 0 a valid
++  /// policy is loaded, 1 fail closed
++  void set_policy_state(int s);
++
++  /// pending (not yet flushed) figures, for tests
++  std::map<std::pair<int64_t, uint64_t>, CountRow> pending();
++
++private:
++  CephContext *cct;
++  PerfCounters *logger = nullptr;
++  ceph::mutex lock = ceph::make_mutex("replicavault::Counters::lock");
++  /// held across a flush, and by dump, so that dump never sees figures
++  /// taken from pending but not yet committed
++  ceph::mutex flush_lock = ceph::make_mutex("replicavault::Counters::flush");
++  std::map<std::pair<int64_t, uint64_t>, CountRow> pend;	///< under lock
++  uint64_t cur_hour = 0;		///< of the perf counters, under lock
++  CountRow cur;				///< current hour, all pools, under lock
++  uint64_t trimmed_hour = 0;		///< under flush_lock
++
++  void update_perf();			///< lock held
++  int read_stored(ObjectStore *store,
++		  std::map<std::string, ceph::buffer::list> *out);
++};
++
++/// the control object holding the stored counters
++ghobject_t counters_oid();
++
++} // namespace replicavault
+diff --git a/src/os/bluestore/BlueStore.cc b/src/os/bluestore/BlueStore.cc
+index 07b145c..f16fd40 100644
+--- a/src/os/bluestore/BlueStore.cc
++++ b/src/os/bluestore/BlueStore.cc
+@@ -9471,6 +9471,7 @@ int BlueStore::_mount()
+ 	 << cpp_strerror(r) << dendl;
+   }
+   rv_clock_thread = std::thread([this] { _rv_clock_thread_entry(); });
++  rv_counters_.reset(new replicavault::Counters(cct));
+   return 0;
+ }
+ 
+@@ -9480,6 +9481,11 @@ int BlueStore::umount()
+   ceph_assert(_kv_only || mounted);
+   _rv_clock_shutdown();
+   _osr_drain_all();
++  if (rv_counters_) {
++    // what committed since the reclaimer's last flush (the OSD flushes at
++    // its stop too; this covers stores mounted without an OSD)
++    rv_counters_->flush(this, 0, 0);
++  }
+ 
+   mounted = false;
+ 
+@@ -9489,6 +9495,7 @@ int BlueStore::umount()
+     mempool_thread.shutdown();
+     dout(20) << __func__ << " stopping kv thread" << dendl;
+     _kv_stop();
++    rv_counters_.reset();
+     // skip cache cleanup step on fast shutdown
+     if (likely(!m_fast_shutdown)) {
+       _shutdown_cache();
+@@ -15681,11 +15688,28 @@ int BlueStore::queue_transactions(
+ 	logger->inc(l_bluestore_rv_records);
+       }
+     }
++    // deletion counters (notes/rc/design.md section 8): per record, its
++    // creation and the bytes first changed in its epoch
++    std::map<int64_t, std::pair<uint64_t, uint64_t>> counts;
++    for (auto& [vo, st] : txc->rv->stats) {
++      auto& c = counts[st.pool];
++      c.first += st.created ? 1 : 0;
++      c.second += st.release + st.inplace + st.copy + st.ref + st.holes;
++    }
+     txc->oncommits.push_back(new LambdaContext(
+-      [this, lines = std::move(lines)](int r) {
++      [this, lines = std::move(lines), counts = std::move(counts)](int r) {
+ 	for (auto& l : lines) {
+ 	  dout(1) << "replicavault: " << l << " r=" << r << dendl;
+ 	}
++	if (r == 0 && rv_counters_) {
++	  const uint64_t vt = rv_vault_time();
++	  for (auto& [pool, c] : counts) {
++	    if (c.first || c.second) {
++	      rv_counters_->add(pool, vt, replicavault::CK_OVERWRITE, c.first,
++				c.second);
++	    }
++	  }
++	}
+       }));
+   }
+   _txc_calc_cost(txc);
+@@ -18820,6 +18844,7 @@ BlueStore::RVRecord *BlueStore::_rv_record(TransContext *txc,
+     txc->write_onode(vo);
+   }
+   auto& st = txc->rv->stats[void_];
++  st.pool = o->oid.hobj.pool;
+   if (st.desc.empty()) {
+     std::ostringstream d;
+     d << "pool=" << o->oid.hobj.pool << " cid=" << o->c->cid
+diff --git a/src/os/bluestore/BlueStore.h b/src/os/bluestore/BlueStore.h
+index e99888e..35a56bb 100644
+--- a/src/os/bluestore/BlueStore.h
++++ b/src/os/bluestore/BlueStore.h
+@@ -56,6 +56,7 @@
+ #include "bluestore_types.h"
+ #include "bluestore_common.h"
+ #include "rv_clock.h"
++#include "os/RVCounters.h"
+ #include "BlueFS.h"
+ #include "common/EventTrace.h"
+ 
+@@ -1880,6 +1881,7 @@ private:
+     uint64_t planerr = 0;    ///< planned zero-copy AUs not released
+     uint64_t ref = 0;        ///< bytes recorded as reference ranges
+     bool created = false;    ///< record created by this transaction
++    int64_t pool = -1;       ///< the source object's pool (counters)
+   };
+   struct RVTxc {
+     std::map<uint64_t, RVZeroCopy> zc;   ///< by physical offset, one per AU
+@@ -3189,6 +3191,9 @@ public:
+   void set_rv_role(CollectionHandle& c, uint8_t role) override;
+   uint64_t rv_vault_time() override;
+   int rv_clock_info(rv_clock_info_t *info) override;
++  replicavault::Counters *rv_counters() override {
++    return rv_counters_.get();
++  }
+   int set_collection_opts(
+     CollectionHandle& c,
+     const pool_opts_t& opts) override;
+@@ -3909,6 +3914,8 @@ private:
+   bool rv_clock_stop = false;        ///< under rv_clock_lock
+   uint64_t rv_clock_lease_cfg = 10000000000ull; ///< rv_clock_lease, at mount
+   std::thread rv_clock_thread;
++  /// deletion counters (os/RVCounters.h), from mount to umount
++  std::unique_ptr<replicavault::Counters> rv_counters_;
+   /// read or initialise the persisted clock and start it; -ENOENT while
+   /// there is no meta collection
+   int _rv_clock_start();
+diff --git a/src/osd/OSD.cc b/src/osd/OSD.cc
+index a5d486c..550719e 100644
+--- a/src/osd/OSD.cc
++++ b/src/osd/OSD.cc
+@@ -158,6 +158,7 @@
+ #include "osd/ReplicaVault.h"
+ #include "os/RVPolicy.h"
+ #include "os/RVReclaim.h"
++#include "os/RVCounters.h"
+ #include "os/RVGuard.h"
+ 
+ 
+@@ -2985,6 +2986,35 @@ will start to track new ops received afterwards.";
+     f->close_section();
+   } else if (prefix == "dump_objectstore_kv_stats") {
+     store->get_db_statistics(f);
++  } else if (prefix == "rv clock dump") {
++    // read-only: the vault clock and the record epoch (design section 3);
++    // scenario harnesses need each OSD's epoch, which the wall clock no
++    // longer gives
++    ObjectStore::rv_clock_info_t ci;
++    ret = store->rv_clock_info(&ci);
++    if (ret == 0) {
++      f->open_object_section("rv_clock");
++      f->dump_bool("started", ci.started);
++      f->dump_unsigned("vt_ns", ci.v);
++      f->dump_unsigned("high_water_ns", ci.h);
++      f->dump_unsigned("legacy_vt_ns", ci.legacy_vt);
++      f->dump_unsigned("lease_ns", ci.lease);
++      f->dump_unsigned("epoch", ci.epoch);
++      f->dump_unsigned("epoch_seconds", ci.epoch_seconds);
++      f->dump_unsigned("epoch_min", ci.epoch_min);
++      f->close_section();
++    } else {
++      ss << "this store has no vault clock";
++    }
++  } else if (prefix == "rv counters dump") {
++    // read-only: per-pool totals over the kept hours (design section 8)
++    int64_t pool = cmd_getval_or<int64_t>(cmdmap, "pool", -1);
++    if (auto *c = store->rv_counters()) {
++      ret = c->dump(store.get(), pool, f);
++    } else {
++      ss << "this store keeps no deletion counters";
++      ret = -EOPNOTSUPP;
++    }
+   } else if (prefix == "dump_scrubs") {
+     service.get_scrub_services().dump_scrubs(f);
+   } else if (prefix == "calc_objectstore_db_histogram") {
+@@ -4246,6 +4276,18 @@ void OSD::final_init()
+ 				     "print statistics of kvdb which used by bluestore");
+   ceph_assert(r == 0);
+ 
++  r = admin_socket->register_command(
++    "rv clock dump",
++    asok_hook,
++    "ReplicaVault vault clock and record epoch");
++  ceph_assert(r == 0);
++
++  r = admin_socket->register_command(
++    "rv counters dump name=pool,type=CephInt,req=false",
++    asok_hook,
++    "ReplicaVault deletion counters: per-pool totals by kind");
++  ceph_assert(r == 0);
++
+   r = admin_socket->register_command("dump_scrubs",
+ 				     asok_hook,
+ 				     "print scheduled scrubs");
+@@ -5114,7 +5156,7 @@ void OSD::recursive_remove_collection(CephContext* cct,
+   vector<ghobject_t> objects;
+   objects.reserve(max);
+   const ghobject_t pgmeta_oid(pgid.make_pgmeta_oid());
+-  uint64_t num = 0;
++  uint64_t num = 0, bytes = 0;
+   while (true) {
+     objects.clear();
+     store->collection_list(ch, next, ghobject_t::get_max(),
+@@ -5132,6 +5174,11 @@ void OSD::recursive_remove_collection(CephContext* cct,
+         ceph_abort();
+       if (!retire) {
+ 	t.remove(tmp, p);
++      } else {
++	struct stat st;
++	if (store->stat(ch, p, &st) == 0) {
++	  bytes += st.st_size;
++	}
+       }
+       ++num;
+     }
+@@ -5140,7 +5187,9 @@ void OSD::recursive_remove_collection(CephContext* cct,
+     t = ObjectStore::Transaction();
+   }
+   if (retire) {
+-    replicavault::stage_retire(cct, t, pgid, *retire, num);
++    replicavault::RetireInfo ri = *retire;
++    ri.bytes = bytes;
++    replicavault::stage_retire(cct, store, t, pgid, ri, num);
+   } else {
+     t.remove_collection(tmp);
+   }
+@@ -5460,12 +5509,15 @@ void OSD::rv_reclaim_entry()
+     1, cct->_conf.get_val<uint64_t>("rv_policy_check_interval"));
+   constexpr uint64_t NS = 1000000000ull;
+   constexpr uint64_t FAIL_LOG_S = 600;	// repeat the fail-closed error
++  constexpr uint64_t FLUSH_S = 60;	// deletion counters (design section 8)
++  const uint64_t keep_hours = cct->_conf.get_val<uint64_t>("rv_counter_hours");
+   Reclaimer rc(cct, store.get(), cfg);
+   std::optional<Policy> policy, last_good;
+   PolicyStamp stamp;
+   string fail_err;
+   auto mono = [] { return uint64_t(ceph::mono_clock::now().time_since_epoch().count()); };
+   uint64_t fail_logged = 0, next_pass = 0, warn_logged = 0;
++  uint64_t flushed = mono();
+   uint64_t next_due = VT_NEVER;
+   dout(1) << "replicavault: reclaimer started, policy " << policy_path()
+ 	  << ", pass interval " << interval_s << " s, policy check " << check_s
+@@ -5488,6 +5540,9 @@ void OSD::rv_reclaim_entry()
+       }
+       fail_err = err;
+       policy.reset();
++      if (auto *c = store->rv_counters()) {
++	c->set_policy_state(1);
++      }
+     } else {
+       if (!policy || !(ns == stamp)) {
+ 	const Policy &prev = policy ? *policy : (last_good ? *last_good : np);
+@@ -5518,6 +5573,16 @@ void OSD::rv_reclaim_entry()
+       last_good = np;
+       stamp = ns;
+       fail_err.clear();
++      if (auto *c = store->rv_counters()) {
++	c->set_policy_state(0);
++      }
++    }
++    if (auto *c = store->rv_counters(); c && mono() - flushed >= FLUSH_S * NS) {
++      int r = c->flush(store.get(), store->rv_vault_time(), keep_hours);
++      if (r < 0) {
++	derr << "replicavault: counters flush: " << cpp_strerror(r) << dendl;
++      }
++      flushed = mono();
+     }
+     const uint64_t vt = store->rv_vault_time();
+     if (mono() >= next_pass || changed || (vt && vt >= next_due)) {
+@@ -5565,6 +5630,9 @@ void OSD::rv_reclaim_entry()
+     rv_reclaim_cond.wait_for(l, std::chrono::seconds(wait_s),
+ 			     [this] { return rv_reclaim_stopping.load(); });
+   }
++  if (auto *c = store->rv_counters()) {
++    c->flush(store.get(), store->rv_vault_time(), keep_hours);
++  }
+   dout(1) << "replicavault: reclaimer stopped" << dendl;
+ }
+ 
+diff --git a/src/osd/PG.cc b/src/osd/PG.cc
+index 66bde99..5a0715c 100644
+--- a/src/osd/PG.cc
++++ b/src/osd/PG.cc
+@@ -2721,6 +2721,7 @@ std::pair<ghobject_t, bool> PG::do_delete_work(
+   const bool retire = !get_osdmap()->have_pg_pool(info.pgid.pool());
+   if (_next == ghobject_t()) {
+     rv_retire_objects = 0;
++    rv_retire_bytes = 0;
+   }
+ 
+   ghobject_t next;
+@@ -2822,6 +2823,12 @@ std::pair<ghobject_t, bool> PG::do_delete_work(
+     if (!retire && !moved) {
+       t.remove(coll, oid);
+     }
++    if (retire) {
++      struct stat st;
++      if (osd->store->stat(ch, oid, &st) == 0) {
++	rv_retire_bytes += st.st_size;
++      }
++    }
+     ++num;
+   }
+   if (!rv_copy_t.empty()) {
+@@ -2855,7 +2862,9 @@ std::pair<ghobject_t, bool> PG::do_delete_work(
+ 	ri.epoch = get_osdmap_epoch();
+ 	ri.whoami = pg_whoami.osd;
+ 	ri.vt = osd->store->rv_vault_time();
+-	replicavault::stage_retire(cct, t, info.pgid, ri, rv_retire_objects);
++	ri.bytes = rv_retire_bytes;
++	replicavault::stage_retire(cct, osd->store, t, info.pgid, ri,
++				   rv_retire_objects);
+       } else {
+ 	PGLog::clear_info_log(info.pgid, &t);
+ 	t.remove_collection(coll);
+diff --git a/src/osd/PG.h b/src/osd/PG.h
+index b48729f..ae45df4 100644
+--- a/src/osd/PG.h
++++ b/src/osd/PG.h
+@@ -1297,6 +1297,7 @@ protected:
+   /// ReplicaVault: objects counted so far by a do_delete_work that retires
+   /// this PG's collection (pool deletion) instead of removing it.
+   uint64_t rv_retire_objects = 0;
++  uint64_t rv_retire_bytes = 0;		///< their logical bytes (counters)
+ 
+ protected:
+   bool state_test(uint64_t m) const { return recovery_state.state_test(m); }
+diff --git a/src/osd/ReplicaVault.cc b/src/osd/ReplicaVault.cc
+index 721f69e..a4969a1 100644
+--- a/src/osd/ReplicaVault.cc
++++ b/src/osd/ReplicaVault.cc
+@@ -15,6 +15,7 @@
+ #include "common/errno.h"
+ #include "include/Context.h"
+ #include "include/stringify.h"
++#include "os/RVCounters.h"
+ 
+ #define dout_context cct
+ #define dout_subsys ceph_subsys_osd
+@@ -496,8 +497,14 @@ int stage_entry(CephContext *cct, ObjectStore *store,
+ 				  << a.renamable << " can_move=" << can_move
+ 				  << dendl;
+   vt->register_on_commit(new LambdaContext(
+-    [cct, msg = line.str()](int r) {
++    [cct, store, msg = line.str(), pool = soid.pool, vtime, size,
++     ck = count_kind_of(kind_str(path))](int r) {
+       ldout(cct, VAULT_LOG_LEVEL) << msg << " r=" << r << dendl;
++      // deletion counters (notes/rc/design.md section 8): only a retaining
++      // OSD stages entries, so only it counts
++      if (r == 0 && store->rv_counters()) {
++	store->rv_counters()->add(pool, vtime, ck, 1, size);
++      }
+     }));
+   if (out) {
+     out->mode = mode;
+@@ -616,8 +623,9 @@ bool is_retired(ObjectStore *store, spg_t pgid, string *value)
+   return true;
+ }
+ 
+-void stage_retire(CephContext *cct, ObjectStore::Transaction &t, spg_t pgid,
+-		  const RetireInfo &ri, uint64_t objects)
++void stage_retire(CephContext *cct, ObjectStore *store,
++		  ObjectStore::Transaction &t, spg_t pgid, const RetireInfo &ri,
++		  uint64_t objects)
+ {
+   const utime_t now = ceph_clock_now();
+   map<string, bufferlist> km;
+@@ -637,8 +645,12 @@ void stage_retire(CephContext *cct, ObjectStore::Transaction &t, spg_t pgid,
+   line << " epoch=" << ri.epoch << " objects=" << objects
+        << " pool_name=" << hex(ri.pool_name) << " vt=" << vt_str(ri.vt);
+   t.register_on_commit(new LambdaContext(
+-    [cct, msg = line.str()](int r) {
++    [cct, store, msg = line.str(), pool = ri.pool, vt = ri.vt, objects,
++     bytes = ri.bytes](int r) {
+       ldout(cct, VAULT_LOG_LEVEL) << msg << " r=" << r << dendl;
++      if (r == 0 && store->rv_counters()) {
++	store->rv_counters()->add(pool, vt, CK_RETIRE, objects, bytes);
++      }
+     }));
+ }
+ 
+diff --git a/src/osd/ReplicaVault.h b/src/osd/ReplicaVault.h
+index f9a3999..08ca513 100644
+--- a/src/osd/ReplicaVault.h
++++ b/src/osd/ReplicaVault.h
+@@ -182,6 +182,7 @@ struct RetireInfo {
+   const char *loop = "A";	///< "A": PG::do_delete_work, "B": OSD::recursive_remove_collection
+   std::string trigger;		///< Loop B: why load_pgs was removing the collection
+   uint64_t vt = 0;		///< vault time (ns) at retirement; 0 = unknown
++  uint64_t bytes = 0;		///< logical bytes of its objects (counters)
+ };
+ 
+ /// The RETIRED_KEY value for `pgid`.
+@@ -192,8 +193,10 @@ std::string retire_marker(const RetireInfo &ri, spg_t pgid, uint64_t objects,
+ bool is_retired(ObjectStore *store, spg_t pgid, std::string *value = nullptr);
+ 
+ /// Stage the marker for `pgid` into `t` (omap key on its pgmeta object) and
+-/// log "retired pool=... path=pgremove ..." once `t` commits.
+-void stage_retire(CephContext *cct, ObjectStore::Transaction &t, spg_t pgid,
+-		  const RetireInfo &ri, uint64_t objects);
++/// log "retired pool=... path=pgremove ..." once `t` commits; the deletion
++/// counters count the retirement then too.
++void stage_retire(CephContext *cct, ObjectStore *store,
++		  ObjectStore::Transaction &t, spg_t pgid, const RetireInfo &ri,
++		  uint64_t objects);
+ 
+ } // namespace replicavault
+diff --git a/src/test/objectstore/store_test.cc b/src/test/objectstore/store_test.cc
+index ec1aa39..ac6df25 100644
+--- a/src/test/objectstore/store_test.cc
++++ b/src/test/objectstore/store_test.cc
+@@ -31,6 +31,7 @@
+ #if defined(WITH_BLUESTORE)
+ #include "os/bluestore/BlueStore.h"
+ #include "os/bluestore/BlueFS.h"
++#include "os/RVCounters.h"
+ #include "os/RVPolicy.h"
+ #include "os/RVReclaim.h"
+ #include "os/RVGuard.h"
+@@ -9195,6 +9196,120 @@ TEST_P(RVReclaimTest, LockedOptionsAndGuard) {
+   }
+ }
+ 
++// Deletion counters (rc design section 8): overwrites counted where a record
++// retains them (not under NONE), first-change bytes only; adds merge into the
++// stored hour keys; nothing without a vault time; old hours trimmed; the
++// dump totals per pool; pending figures survive an umount; a reclaimer pass
++// leaves the control object alone.
++TEST_P(RVReclaimTest, DeletionCounters) {
++  OW_BLUESTORE_ONLY();
++  ow_setup();
++  ghobject_t a = ow_obj("cnta", 0x2101), b = ow_obj("cntb", 0x2102);
++  for (auto& g : {a, b}) {
++    ow_put(g, 0, rv_bytes(256 << 10, 71));
++  }
++  ow_begin(600);
++  const int64_t pool = a.hobj.pool;
++  const uint64_t e = ow_epoch();
++  using replicavault::CK_OVERWRITE;
++  auto ow_pending = [&](uint64_t objects, uint64_t bytes) {
++    // the counts are added from the commit callbacks
++    for (int i = 0; i < 500; ++i) {
++      uint64_t o = 0, by = 0;
++      for (auto& [k, r] : store->rv_counters()->pending()) {
++        if (k.first == pool) {
++          o += r.objects[CK_OVERWRITE];
++          by += r.bytes[CK_OVERWRITE];
++        }
++      }
++      if (o == objects && by == bytes) {
++        return true;
++      }
++      usleep(10000);
++    }
++    return false;
++  };
++  ASSERT_TRUE(store->rv_counters());
++  store->set_rv_role(pch, ObjectStore::RV_ROLE_PRIMARY);
++  ow_put(a, 0, rv_bytes(64 << 10, 72));
++  ASSERT_TRUE(ow_pending(1, 64 << 10));
++  ow_put(a, 0, rv_bytes(64 << 10, 73));		// covered: nothing new
++  ow_put(a, 128 << 10, rv_bytes(64 << 10, 74));	// same record, new bytes
++  ASSERT_TRUE(ow_pending(1, 128 << 10));
++  store->set_rv_role(pch, ObjectStore::RV_ROLE_NONE);
++  ow_put(b, 0, rv_bytes(64 << 10, 75));		// not retained, not counted
++  pch->flush();
++  mch->flush();
++  ASSERT_TRUE(ow_pending(1, 128 << 10));
++  ASSERT_EQ(e, ow_epoch()) << "epoch rolled during the test";
++
++  auto* c = store->rv_counters();
++  const uint64_t vt = store->rv_vault_time();
++  ASSERT_GT(vt, 0u);
++  const uint64_t hour = vt / replicavault::COUNTER_HOUR_NS;
++  c->add(pool, vt, replicavault::CK_DELETE, 2, 1000);
++  c->add(pool, vt, replicavault::CK_STRAY, 1, 10);
++  c->add(pool + 1, vt, replicavault::CK_RETIRE, 30, 3000);
++  c->add(pool, vt, replicavault::CK_RECOVERY, 1, 5);
++  c->add(pool, 0, replicavault::CK_DELETE, 99, 99);	// no vault time
++  c->add(pool, vt - 900 * replicavault::COUNTER_HOUR_NS,
++         replicavault::CK_DELETE, 7, 70);		// will be trimmed
++  ASSERT_EQ(0, c->flush(store.get(), vt, 720));
++  ASSERT_TRUE(c->pending().empty());
++  auto stored = [&](int64_t p, uint64_t h) {
++    map<string, bufferlist> v;
++    string k = replicavault::counter_key(p, h);
++    store->omap_get_values(mch, replicavault::counters_oid(), {k}, &v);
++    return v.count(k) ? v[k].to_str() : string();
++  };
++  ASSERT_EQ("delete=2,1000 overwrite=1,131072 stray=1,10 recovery=1,5",
++            stored(pool, hour));
++  ASSERT_EQ("retire=30,3000", stored(pool + 1, hour));
++  ASSERT_EQ("", stored(pool, hour - 900)) << "an hour past rv_counter_hours kept";
++  ASSERT_EQ(string::npos, replicavault::counters_oid().hobj.oid.name.find("osdmap."));
++  // merge into the stored key
++  c->add(pool, vt, replicavault::CK_DELETE, 1, 24);
++  ASSERT_EQ(0, c->flush(store.get(), vt, 720));
++  ASSERT_EQ("delete=3,1024 overwrite=1,131072 stray=1,10 recovery=1,5",
++            stored(pool, hour));
++  // an old stored key goes at the next hour's trim
++  {
++    map<string, bufferlist> km;
++    km[replicavault::counter_key(pool, hour - 720)].append("delete=1,1");
++    km[replicavault::counter_key(pool, hour - 719)].append("delete=1,1");
++    ObjectStore::Transaction t;
++    t.omap_setkeys(meta, replicavault::counters_oid(), km);
++    ASSERT_EQ(0, queue_transaction(store, mch, std::move(t)));
++  }
++  ASSERT_EQ(0, c->flush(store.get(), vt + replicavault::COUNTER_HOUR_NS, 720));
++  ASSERT_EQ("", stored(pool, hour - 720));
++  ASSERT_EQ("", stored(pool, hour - 719));	// 720 hours back from hour + 1
++  ASSERT_NE("", stored(pool, hour));
++  // pending figures are flushed at umount
++  c->add(pool, vt, replicavault::CK_DELETE, 1, 1);
++  ow_remount();
++  ASSERT_EQ("delete=4,1025 overwrite=1,131072 stray=1,10 recovery=1,5",
++            stored(pool, hour));
++  // the dump: per-pool totals
++  {
++    JSONFormatter f;
++    ASSERT_EQ(0, store->rv_counters()->dump(store.get(), pool, &f));
++    std::ostringstream os;
++    f.flush(os);
++    string out = os.str();
++    ASSERT_NE(string::npos, out.find("\"pool\":" + stringify(pool))) << out;
++    ASSERT_EQ(string::npos, out.find("\"pool\":" + stringify(pool + 1))) << out;
++    ASSERT_NE(string::npos, out.find("\"delete\":{\"objects\":4,\"bytes\":1025}")) << out;
++    ASSERT_NE(string::npos, out.find("\"overwrite\":{\"objects\":1,\"bytes\":131072}")) << out;
++  }
++  // a reclaimer pass with zero windows leaves the control object alone
++  auto p = policy("0 0 0");
++  run(&p);
++  ASSERT_NE("", stored(pool, hour));
++  deep_fsck_remount();
++  ASSERT_NE("", stored(pool, hour));
++}
++
+ INSTANTIATE_TEST_SUITE_P(
+   ObjectStore,
+   RVOverwriteTest,
+-- 
+2.43.0
+

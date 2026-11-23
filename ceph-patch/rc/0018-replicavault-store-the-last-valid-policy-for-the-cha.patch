@@ -1,0 +1,269 @@
+From c4c57209f44a34b4500b60e85c9f0b54ff9e7520 Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Sat, 21 Nov 2026 09:03:53 -0700
+Subject: [PATCH 18/21] replicavault: store the last valid policy for the
+ change log (r04)
+
+The reclaimer compared a new policy only with the one in memory, so a window
+shortened while the OSD was down, or while it had failed closed since it
+started, took effect with only a loaded line. Keep the last valid policy, as
+canonical text (encode_policy), in the omap key policy of the control object
+rvctl_policy in the meta collection vault namespace; read it at reclaimer
+start and diff the first load against it. The windows applied are always the
+file ones; the stored copy only feeds the log. Test: RVReclaimTest.PolicyStored.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZKUFdo5TQ5k7y3DaZa
+---
+ src/os/RVCounters.cc               | 45 ++++++++++++++++++++++++++++++
+ src/os/RVCounters.h                | 13 +++++++++
+ src/os/RVPolicy.cc                 | 21 ++++++++++++++
+ src/os/RVPolicy.h                  |  7 +++++
+ src/osd/OSD.cc                     | 41 +++++++++++++++++++++++++--
+ src/test/objectstore/store_test.cc | 36 ++++++++++++++++++++++++
+ 6 files changed, 161 insertions(+), 2 deletions(-)
+
+diff --git a/src/os/RVCounters.cc b/src/os/RVCounters.cc
+index 5146ac2..25f52f8 100644
+--- a/src/os/RVCounters.cc
++++ b/src/os/RVCounters.cc
+@@ -67,6 +67,51 @@ ghobject_t counters_oid()
+ 			      hobject_t::POOL_META, "replicavault"));
+ }
+ 
++ghobject_t policy_oid()
++{
++  return ghobject_t(hobject_t(object_t("rvctl_policy"), "", CEPH_NOSNAP, 0,
++			      hobject_t::POOL_META, "replicavault"));
++}
++
++int read_policy_text(ObjectStore *store, string *text)
++{
++  auto ch = store->open_collection(coll_t::meta());
++  if (!ch) {
++    return -ENOENT;
++  }
++  map<string, bufferlist> v;
++  int r = store->omap_get_values(ch, policy_oid(), {"policy"}, &v);
++  if (r < 0) {
++    return r;
++  }
++  auto p = v.find("policy");
++  if (p == v.end()) {
++    return -ENOENT;
++  }
++  *text = p->second.to_str();
++  return 0;
++}
++
++int store_policy_text(ObjectStore *store, const string &text)
++{
++  auto ch = store->open_collection(coll_t::meta());
++  if (!ch) {
++    return -ENOENT;
++  }
++  map<string, bufferlist> upd;
++  upd["policy"].append(text);
++  ObjectStore::Transaction t;
++  t.touch(coll_t::meta(), policy_oid());
++  t.omap_setkeys(coll_t::meta(), policy_oid(), upd);
++  C_SaferCond done;
++  t.register_on_commit(&done);
++  int r = store->queue_transaction(ch, std::move(t));
++  if (r < 0) {
++    return r;
++  }
++  return done.wait();
++}
++
+ bool CountRow::empty() const
+ {
+   for (int k = 0; k < CK_MAX; ++k) {
+diff --git a/src/os/RVCounters.h b/src/os/RVCounters.h
+index cd5eb62..5149436 100644
+--- a/src/os/RVCounters.h
++++ b/src/os/RVCounters.h
+@@ -110,4 +110,17 @@ private:
+ /// the control object holding the stored counters
+ ghobject_t counters_oid();
+ 
++/// The last valid policy (design section 2.6): the control object
++/// rvctl_policy (vault namespace), omap key "policy", value
++/// encode_policy()'s text. Written by the reclaimer thread when a valid
++/// policy differs from the stored one, read once when it starts, so the
++/// first load after a restart is compared with the policy the OSD last
++/// applied. Only for the change log: the windows applied are always the
++/// file's.
++ghobject_t policy_oid();
++/// the stored text into *text; -ENOENT if none is stored
++int read_policy_text(ObjectStore *store, std::string *text);
++/// store `text`, waiting for the commit
++int store_policy_text(ObjectStore *store, const std::string &text);
++
+ } // namespace replicavault
+diff --git a/src/os/RVPolicy.cc b/src/os/RVPolicy.cc
+index 41b8ef4..f86d1c5 100644
+--- a/src/os/RVPolicy.cc
++++ b/src/os/RVPolicy.cc
+@@ -143,6 +143,27 @@ std::string windows_str(const Windows &w)
+   return o.str();
+ }
+ 
++std::string encode_policy(const Policy &p)
++{
++  std::ostringstream o;
++  o.precision(17);
++  o << "[global]\nversion = 1\nfreeze = " << (p.freeze ? "true" : "false")
++    << "\n";
++  if (p.vault_warn_ratio > 0) {
++    o << "vault_warn_ratio = " << p.vault_warn_ratio << "\n";
++  }
++  o << "[default]\nwindows = " << windows_str(p.def) << "\n";
++  for (auto &[id, pp] : p.pools) {
++    o << "[pool " << id << "]\n";
++    if (pp.has_windows) {
++      o << "windows = " << windows_str(pp.windows) << "\n";
++    }
++    // always a key, so that the section is never empty
++    o << "freeze = " << (pp.freeze ? "true" : "false") << "\n";
++  }
++  return o.str();
++}
++
+ int parse_policy(std::string_view text, Policy *out, std::string *err)
+ {
+   Policy p;
+diff --git a/src/os/RVPolicy.h b/src/os/RVPolicy.h
+index e90c70b..571c47b 100644
+--- a/src/os/RVPolicy.h
++++ b/src/os/RVPolicy.h
+@@ -93,4 +93,11 @@ std::string policy_changes(const Policy &a, const Policy &b);
+ 
+ std::string windows_str(const Windows &w);
+ 
++/// `p` as policy text that parse_policy reads back to the same windows,
++/// freezes and warn ratio (comments and section order are not kept). The
++/// reclaimer stores it as the last valid policy (RVCounters.h,
++/// store_policy_text), so that a change made while the OSD was down or
++/// failed closed is still logged as shortened or lengthened at the next load.
++std::string encode_policy(const Policy &p);
++
+ } // namespace replicavault
+diff --git a/src/osd/OSD.cc b/src/osd/OSD.cc
+index 550719e..2d3079e 100644
+--- a/src/osd/OSD.cc
++++ b/src/osd/OSD.cc
+@@ -5515,6 +5515,28 @@ void OSD::rv_reclaim_entry()
+   std::optional<Policy> policy, last_good;
+   PolicyStamp stamp;
+   string fail_err;
++  // the last valid policy this OSD applied, kept in the store across
++  // restarts (RVCounters.h, policy_oid): the first load is compared with it,
++  // so a window shortened while the OSD was down is logged as shortened
++  string stored_text;
++  bool store_due = false;
++  {
++    string err;
++    Policy sp;
++    int r = read_policy_text(store.get(), &stored_text);
++    if (r == 0 && parse_policy(stored_text, &sp, &err) == 0) {
++      last_good = sp;
++      dout(1) << "replicavault: last valid policy read from " << policy_oid()
++	      << dendl;
++    } else if (r == 0) {
++      derr << "replicavault: stored policy " << policy_oid() << ": " << err
++	   << "; first load not compared" << dendl;
++      stored_text.clear();
++    } else if (r != -ENOENT) {
++      derr << "replicavault: read " << policy_oid() << ": " << cpp_strerror(r)
++	   << "; first load not compared" << dendl;
++    }
++  }
+   auto mono = [] { return uint64_t(ceph::mono_clock::now().time_since_epoch().count()); };
+   uint64_t fail_logged = 0, next_pass = 0, warn_logged = 0;
+   uint64_t flushed = mono();
+@@ -5562,17 +5584,32 @@ void OSD::rv_reclaim_entry()
+ 	  clog->info() << "replicavault: policy " << policy_path()
+ 		       << " loaded: default windows " << windows_str(np.def)
+ 		       << ", " << np.pools.size() << " pool sections"
+-		       << (np.freeze ? ", frozen" : "");
++		       << (np.freeze ? ", frozen" : "")
++		       << (last_good ? ", compared with the last valid policy"
++			   : ", no earlier valid policy on this OSD");
+ 	}
+-	if (policy && policy->freeze != np.freeze) {
++	if ((policy || last_good) && prev.freeze != np.freeze) {
+ 	  clog->warn() << "replicavault: policy " << (np.freeze ? "frozen" : "unfrozen");
+ 	}
+ 	changed = true;
++	store_due = true;
+       }
+       policy = np;
+       last_good = np;
+       stamp = ns;
+       fail_err.clear();
++      if (store_due) {
++	// retried at the next check if the write fails
++	string text = encode_policy(np);
++	int r = text == stored_text ? 0 : store_policy_text(store.get(), text);
++	if (r < 0) {
++	  derr << "replicavault: store " << policy_oid() << ": " << cpp_strerror(r)
++	       << dendl;
++	} else {
++	  stored_text = text;
++	  store_due = false;
++	}
++      }
+       if (auto *c = store->rv_counters()) {
+ 	c->set_policy_state(0);
+       }
+diff --git a/src/test/objectstore/store_test.cc b/src/test/objectstore/store_test.cc
+index ac6df25..a9e4bec 100644
+--- a/src/test/objectstore/store_test.cc
++++ b/src/test/objectstore/store_test.cc
+@@ -8871,6 +8871,42 @@ TEST_P(RVReclaimTest, PolicyParse) {
+   ASSERT_EQ("", policy_changes(a, a));
+ }
+ 
++TEST_P(RVReclaimTest, PolicyStored) {
++  // the last valid policy, kept for the first load's change log (r04, 11-21)
++  OW_BLUESTORE_ONLY();
++  ow_setup();
++  using namespace replicavault;
++  Policy a, b, a2;
++  string err, text;
++  ASSERT_EQ(0, parse_policy("[global]\nversion = 1\nfreeze = true\nvault_warn_ratio = 0.3\n"
++                            "[default]\nwindows = 7d 1d 0\n[pool 3]\nwindows = 30d 12h 0\n"
++                            "[pool 4]\nfreeze = true\n[pool 5]\nwindows = 300s 300s 0\n",
++                            &a, &err)) << err;
++  ASSERT_EQ(0, parse_policy("[global]\nversion = 1\n[default]\nwindows = 2d 2d 0\n"
++                            "[pool 3]\nwindows = 30d 30d 0\n", &b, &err)) << err;
++  // the encoding reads back to the same policy
++  ASSERT_EQ(0, parse_policy(encode_policy(a), &a2, &err)) << err << "\n" << encode_policy(a);
++  ASSERT_EQ(encode_policy(a), encode_policy(a2));
++  ASSERT_EQ("", policy_changes(a, a2));
++  ASSERT_TRUE(a2.freeze);
++  ASSERT_DOUBLE_EQ(0.3, a2.vault_warn_ratio);
++  ASSERT_TRUE(a2.frozen(4));
++  ASSERT_FALSE(a2.pools.at(4).has_windows);
++  ASSERT_EQ(a.windows_for(4), a2.windows_for(4));
++  ASSERT_EQ(policy_changes(a, b), policy_changes(a2, b));
++  // stored across a remount, in a control object the vault scan skips
++  ASSERT_EQ(-ENOENT, read_policy_text(store.get(), &text));
++  ASSERT_EQ(0, store_policy_text(store.get(), encode_policy(a)));
++  ASSERT_EQ(0, read_policy_text(store.get(), &text));
++  ASSERT_EQ(encode_policy(a), text);
++  ASSERT_EQ(0, store_policy_text(store.get(), encode_policy(b)));
++  ow_remount();
++  ASSERT_EQ(0, read_policy_text(store.get(), &text));
++  ASSERT_EQ(encode_policy(b), text);
++  ASSERT_EQ(0, policy_oid().hobj.oid.name.compare(0, 6, "rvctl_"));
++  ASSERT_EQ(string::npos, policy_oid().hobj.oid.name.find("osdmap."));
++}
++
+ TEST_P(RVReclaimTest, PolicyFileChecks) {
+   using namespace replicavault;
+   char cwd[4096];
+-- 
+2.43.0
+

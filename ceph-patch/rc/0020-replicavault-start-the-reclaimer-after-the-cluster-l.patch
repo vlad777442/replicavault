@@ -1,0 +1,47 @@
+From 54e25ffa94ae200c58b2ac95a55ae046e947f34f Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Sun, 22 Nov 2026 21:43:25 -0700
+Subject: [PATCH 20/21] replicavault: start the reclaimer after the cluster log
+ is set up
+
+rv_reclaim_start() ran before monc->init() and update_log_config(). The
+reclaimer logs to the cluster log on its first pass; an entry logged while
+log_to_monitors was still false took a seq without being queued, and the
+next queued entry tripped LogClient num_unsent <= log_queue.size() (iso
+osd.6, 11-22 20:02). Started after update_log_config(), which is also past
+every init failure path (out: never joined the thread).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZKUFdo5TQ5k7y3DaZa
+---
+ src/osd/OSD.cc | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/src/osd/OSD.cc b/src/osd/OSD.cc
+index 2d3079e..32218f5 100644
+--- a/src/osd/OSD.cc
++++ b/src/osd/OSD.cc
+@@ -3993,7 +3993,6 @@ int OSD::init()
+ 
+   // load up pgs (as they previously existed)
+   load_pgs();
+-  rv_reclaim_start();
+ 
+   dout(2) << "superblock: I am osd." << superblock.whoami << dendl;
+ 
+@@ -4047,6 +4046,12 @@ int OSD::init()
+   // tell monc about log_client so it will know about mon session resets
+   monc->set_log_client(&log_client);
+   update_log_config();
++  // the reclaimer logs to the cluster log from its first pass: started
++  // before update_log_config(), an entry gets a seq without being queued
++  // (LogChannel::do_log, log_to_monitors still false), and the next queued
++  // entry trips LogClient's num_unsent <= log_queue.size() assert. Started
++  // here, it is also past every init failure path (out: does not join it).
++  rv_reclaim_start();
+ 
+   // i'm ready!
+   client_messenger->add_dispatcher_tail(&mgrc);
+-- 
+2.43.0
+

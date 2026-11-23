@@ -1,0 +1,1163 @@
+From 50de50a5b95dbc6fa1ee1e6571138b9d4ea432a5 Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Sun, 15 Nov 2026 08:17:33 -0700
+Subject: [PATCH 16/21] replicavault: clone zero-copy and reference ranges,
+ reclaimer tests (rc step 5)
+
+Snapshot clones (notes/rc/design.md section 7): a shared blob's AU whose
+ref_map count is 1 is retained zero-copy (_wctx_finish now diverts a
+shared blob's released extents too); an AU still held by a clone, or by a
+head that existed at the epoch start and has not changed it this epoch,
+is recorded as a reference range ("<len> s <head|snap>") instead of
+copied. A clone made in the current epoch keeps its content when removed
+(kind c), so a reference to it stays restorable. New counter
+rv_ref_bytes.
+
+Tests: RVReclaimTest PolicyParse, PolicyFileChecks,
+LockedOptionsAndGuard, ReleaseEachKind, ChainRoleChange, RetiredResume,
+FreezeAndFailClosed, CloneCowReference. RVOverwriteTest's restore helper
+resolves references; SharedBlobCopyFallback and CloneRemovalAtSnapTrim
+expect references instead of copies (restore checks unchanged).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZKUFdo5TQ5k7y3DaZa
+---
+ src/os/bluestore/BlueStore.cc      | 186 +++++++-
+ src/os/bluestore/BlueStore.h       |  11 +
+ src/test/objectstore/store_test.cc | 704 +++++++++++++++++++++++++++--
+ 3 files changed, 859 insertions(+), 42 deletions(-)
+
+diff --git a/src/os/bluestore/BlueStore.cc b/src/os/bluestore/BlueStore.cc
+index 30c6632..07b145c 100644
+--- a/src/os/bluestore/BlueStore.cc
++++ b/src/os/bluestore/BlueStore.cc
+@@ -6512,6 +6512,10 @@ void BlueStore::_init_logger()
+ 		    "ReplicaVault: planned zero-copy AUs not released");
+   b.add_u64_counter(l_bluestore_rv_records, "rv_records",
+ 		    "ReplicaVault: retention records created");
++  b.add_u64_counter(l_bluestore_rv_ref_bytes, "rv_ref_bytes",
++		    "ReplicaVault: bytes recorded as references to a clone or "
++		    "the head that still holds them",
++		    nullptr, 0, unit_t(UNIT_BYTES));
+   //****************************************
+   // misc
+   //****************************************
+@@ -15663,6 +15667,7 @@ int BlueStore::queue_transactions(
+ 	<< " path=release bytes=" << st.release
+ 	<< " path=inplace bytes=" << st.inplace
+ 	<< " path=copy bytes=" << st.copy
++	<< " path=ref bytes=" << st.ref
+ 	<< " holes=" << st.holes << " planerr=" << st.planerr
+ 	<< " created=" << (st.created ? 1 : 0);
+       lines.push_back(l.str());
+@@ -15671,6 +15676,7 @@ int BlueStore::queue_transactions(
+       logger->inc(l_bluestore_rv_copy_bytes, st.copy);
+       logger->inc(l_bluestore_rv_hole_bytes, st.holes);
+       logger->inc(l_bluestore_rv_planerr, st.planerr);
++      logger->inc(l_bluestore_rv_ref_bytes, st.ref);
+       if (st.created) {
+ 	logger->inc(l_bluestore_rv_records);
+       }
+@@ -17341,8 +17347,10 @@ void BlueStore::_wctx_finish(
+     // age out of the cache naturally).
+     b->discard_unallocated(c.get());
+     // ReplicaVault: AUs the pre-pass planned to retain zero-copy go into
+-    // their records instead of being freed (never shared or compressed)
+-    bool rv_divert = txc->rv && !txc->rv->zc.empty() && !blob.is_shared() &&
++    // their records instead of being freed (never compressed; a shared
++    // blob's AU only once its ref_map count reached 0, rc design 7.1: r is
++    // then put_ref's `final`)
++    bool rv_divert = txc->rv && !txc->rv->zc.empty() &&
+       !blob.is_compressed() && !c->cid.is_meta();
+     for (auto e : r) {
+       dout(20) << __func__ << "  release " << e << dendl;
+@@ -18643,6 +18651,33 @@ ghobject_t rv_clock_oid()
+ 
+ constexpr uint64_t RV_NS = 1000000000ull;
+ 
++// the references a shared blob's ref_map holds on [off, off+len): the
++// minimum over the range, 0 if any part of it is unreferenced
++uint32_t rv_sb_refs(const bluestore_extent_ref_map_t& m, uint64_t off,
++		    uint64_t len)
++{
++  uint32_t mn = UINT32_MAX;
++  uint64_t pos = off;
++  const uint64_t end = off + len;
++  auto p = m.ref_map.upper_bound(off);
++  if (p != m.ref_map.begin()) {
++    --p;
++  }
++  while (pos < end) {
++    if (p == m.ref_map.end() || p->first > pos) {
++      return 0;
++    }
++    if (p->first + p->second.length <= pos) {
++      ++p;
++      continue;
++    }
++    mn = std::min(mn, p->second.refs);
++    pos = p->first + p->second.length;
++    ++p;
++  }
++  return mn == UINT32_MAX ? 0 : mn;
++}
++
+ std::string rv_attr(const BlueStore::OnodeRef& vo, const char *k)
+ {
+   auto p = vo->onode.attrs.find(mempool::bluestore_cache_meta::string(k));
+@@ -18834,6 +18869,94 @@ void BlueStore::_rv_vault_write(TransContext *txc, CollectionRef& mc,
+   txc->write_onode(vo);
+ }
+ 
++bool BlueStore::_rv_find_coowner(TransContext *txc, CollectionRef& c,
++				 CollectionRef& mc, OnodeRef& o,
++				 SharedBlob *sb, uint64_t lx, uint64_t phys,
++				 uint64_t epoch, std::string *who)
++{
++  // o's head and clones are adjacent in the collection's key order
++  const hobject_t& h = o->oid.hobj;
++  ghobject_t first(hobject_t(h.oid, h.get_key(), 0, h.get_hash(), h.pool,
++			     h.nspace));
++  ghobject_t head(hobject_t(h.oid, h.get_key(), CEPH_NOSNAP, h.get_hash(),
++			    h.pool, h.nspace));
++  vector<ghobject_t> ls;
++  ghobject_t next;
++  int r = _collection_list(c.get(), first, head, 64, false, &ls, &next);
++  if (r < 0) {
++    return false;
++  }
++  ls.push_back(head);
++  // and those this txc made (a snapshot's copy-on-write clone, queued in the
++  // same transaction as the head's write), not yet in the DB
++  for (auto& to : txc->onodes) {
++    if (to->c == c.get() && to->oid.hobj.oid == h.oid &&
++	to->oid.hobj.get_hash() == h.get_hash() &&
++	std::find(ls.begin(), ls.end(), to->oid) == ls.end()) {
++      ls.push_back(to->oid);
++    }
++  }
++  for (auto& g : ls) {
++    if (g == o->oid || g.hobj.oid != h.oid || g.hobj.nspace != h.nspace ||
++	g.hobj.get_key() != h.get_key()) {
++      continue;
++    }
++    OnodeRef co = c->get_onode(g, false);
++    if (!co || !co->exists || co->onode.size < lx + min_alloc_size) {
++      continue;
++    }
++    co->extent_map.fault_range(db, lx, min_alloc_size);
++    auto ep = co->extent_map.seek_lextent(lx);
++    if (ep == co->extent_map.extent_map.end() || ep->logical_offset > lx ||
++	ep->logical_end() < lx + min_alloc_size ||
++	ep->blob->get_shared_blob().get() != sb) {
++      continue;
++    }
++    const bluestore_blob_t& cb = ep->blob->get_blob();
++    uint64_t cphys = 0;
++    int n = 0;
++    cb.map(ep->blob_offset + (lx - ep->logical_offset), min_alloc_size,
++	   [&](const bluestore_pextent_t& pe, uint64_t po, uint64_t pl) {
++	     if (pe.is_valid() && pl == min_alloc_size && ++n == 1) {
++	       cphys = po;
++	     } else {
++	       n = 2;
++	     }
++	     return 0;
++	   });
++    if (n != 1 || cphys != phys) {
++      continue;
++    }
++    if (g.hobj.snap == CEPH_NOSNAP) {
++      // the head may change later; its epoch-start state equals what it
++      // holds now only if it existed then and has not changed this AU yet
++      if (!_rv_eligible(c.get(), co)) {
++	continue;
++      }
++      ghobject_t hv = _rv_record_oid(g, co->onode.nid, epoch);
++      RVRecord tmp;
++      const RVRecord *hr = nullptr;
++      if (auto p = rv_records.find(hv); p != rv_records.end()) {
++	hr = &p->second;
++      } else if (OnodeRef hvo = mc->get_onode(hv, false);
++		 hvo && hvo->exists) {
++	_rv_load_record(hvo, &tmp);
++	hr = &tmp;
++      }
++      if (hr && (!hr->existed0 || hr->covered.intersects(lx, min_alloc_size))) {
++	continue;
++      }
++      *who = "head";
++    } else {
++      *who = stringify(uint64_t(g.hobj.snap));  // a clone never changes
++    }
++    dout(20) << __func__ << " " << o->oid << " 0x" << std::hex << lx
++	     << " phys 0x" << phys << std::dec << " held by " << g << dendl;
++    return true;
++  }
++  return false;
++}
++
+ void BlueStore::_rv_prepass(TransContext *txc, CollectionRef& c, OnodeRef& o,
+ 			    uint64_t off, uint64_t len, WriteContext *wctx)
+ {
+@@ -18849,8 +18972,13 @@ void BlueStore::_rv_prepass(TransContext *txc, CollectionRef& c, OnodeRef& o,
+   RVRecord *rec = _rv_record(txc, mc, o, true, &vo);
+   RVStats& st = txc->rv->stats[vo->oid];
+ 
+-  // U = D ∩ [0, size0) − covered (design section 3.2)
+-  uint64_t end = std::min(off + len, rec->size0);
++  // U = D ∩ [0, size0) − covered (design section 3.2). A clone made in
++  // this epoch (no epoch-start state) keeps its content when it is removed
++  // (kind 'c', rc design 7.2): a reference range may point at it
++  const bool clone_content = !rec->existed0 &&
++    o->oid.hobj.snap != CEPH_NOSNAP;
++  uint64_t end = std::min(off + len,
++			  clone_content ? o->onode.size : rec->size0);
+   if (off >= end) {
+     return;
+   }
+@@ -18902,19 +19030,27 @@ void BlueStore::_rv_prepass(TransContext *txc, CollectionRef& c, OnodeRef& o,
+   std::vector<std::pair<uint64_t, uint64_t>> data, holes;
+   interval_set<uint64_t> copies;
+   std::vector<std::pair<uint64_t, uint64_t>> zc_planned; // phys, loff
++  std::map<uint64_t, std::pair<uint64_t, std::string>> refs; // loff -> len, who
+   const uint64_t au = min_alloc_size;
++  const uint64_t rec_epoch = rv_epoch_cur;
+ 
+   auto piece = [&](const Extent& le, uint64_t p, uint64_t l) {
+     data.emplace_back(p, l);
+     const bluestore_blob_t& bb = le.blob->get_blob();
+     auto& t = le.blob->get_blob_use_tracker();
+-    bool plain = !bb.is_compressed() && !bb.is_shared() &&
++    // plain, or shared (a clone's): AU by AU below (rc design 7.1, 7.2)
++    bool fits = !bb.is_compressed() &&
+       (!bb.has_csum() || bb.get_csum_chunk_size() <= au) &&
+       (t.num_au ? t.au_size == au : true);
+-    if (!plain) {
++    if (!fits) {
+       copies.union_insert(p, l);
+       return;
+     }
++    SharedBlob *sb = nullptr;
++    if (bb.is_shared()) {
++      c->load_shared_blob(le.blob->get_shared_blob());
++      sb = le.blob->get_shared_blob().get();
++    }
+     auto& v = deref_of(le.blob.get());
+     bool whole = !t.num_au && t.total_bytes == v[0];
+     uint64_t bo = le.blob_offset + (p - le.logical_offset);
+@@ -18937,7 +19073,16 @@ void BlueStore::_rv_prepass(TransContext *txc, CollectionRef& c, OnodeRef& o,
+ 	}
+ 	return 0;
+       });
+-      if (certain && n == 1 && !txc->rv->zc.count(phys)) {
++      // a shared blob's AU: freed by this op only if no other blob holds it
++      uint32_t sb_refs = sb && certain && n == 1 ?
++	rv_sb_refs(sb->persistent->ref_map, phys, au) : 0;
++      std::string who;
++      if (sb && certain && n == 1 && sb_refs >= 2 &&
++	  _rv_find_coowner(txc, c, mc, o, sb, lx, phys, rec_epoch, &who)) {
++	// the bytes stay in another object of this name: record where
++	refs[lx] = {au, who};
++      } else if (certain && n == 1 && !txc->rv->zc.count(phys) &&
++		 (!sb || sb_refs == 1)) {
+ 	zc_planned.emplace_back(phys, lx);
+ 	RVZeroCopy& z = txc->rv->zc[phys];
+ 	z.vo = vo;
+@@ -18990,14 +19135,23 @@ void BlueStore::_rv_prepass(TransContext *txc, CollectionRef& c, OnodeRef& o,
+     }
+   }
+ 
+-  // the record: covered ranges and their kind, in omap ("r<off>" -> len kind)
++  // the record: covered ranges and their kind, in omap ("r<off>" -> len kind):
++  // d retained bytes, h hole, c an in-epoch clone's content, s a reference
++  // ("<len> s <head|snap>": these bytes are that object's, rc design 7.2)
++  interval_set<uint64_t> dset;
++  for (auto& [p, l] : data) {
++    dset.union_insert(p, l);
++  }
++  for (auto& [p, r] : refs) {
++    dset.erase(p, r.first);
++  }
+   bufferlist kb;
+-  encode((uint32_t)(data.size() + holes.size()), kb);
+-  auto add = [&](uint64_t p, uint64_t l, const char *kind) {
++  encode((uint32_t)(dset.num_intervals() + holes.size() + refs.size()), kb);
++  auto add = [&](uint64_t p, uint64_t l, const string& kind) {
+     char key[20];
+     snprintf(key, sizeof(key), "r%016llx", (unsigned long long)p);
+-    char val[32];
+-    snprintf(val, sizeof(val), "%llx %s", (unsigned long long)l, kind);
++    char val[64];
++    snprintf(val, sizeof(val), "%llx %s", (unsigned long long)l, kind.c_str());
+     bufferlist v;
+     // not v.append(val): the char-array overload appends all of val
+     // (buffer.h), stack bytes after the NUL included
+@@ -19006,8 +19160,12 @@ void BlueStore::_rv_prepass(TransContext *txc, CollectionRef& c, OnodeRef& o,
+     encode(v, kb);
+     rec->covered.union_insert(p, l);
+   };
+-  for (auto& [p, l] : data) {
+-    add(p, l, "d");
++  for (auto i = dset.begin(); i != dset.end(); ++i) {
++    add(i.get_start(), i.get_len(), clone_content ? "c" : "d");
++  }
++  for (auto& [p, r] : refs) {
++    add(p, r.first, "s " + r.second);
++    st.ref += r.first;
+   }
+   for (auto& [p, l] : holes) {
+     add(p, l, "h");
+diff --git a/src/os/bluestore/BlueStore.h b/src/os/bluestore/BlueStore.h
+index 8b0fb5d..e99888e 100644
+--- a/src/os/bluestore/BlueStore.h
++++ b/src/os/bluestore/BlueStore.h
+@@ -201,6 +201,7 @@ enum {
+   l_bluestore_rv_hole_bytes,
+   l_bluestore_rv_planerr,
+   l_bluestore_rv_records,
++  l_bluestore_rv_ref_bytes,
+   //****************************************
+ 
+   // misc
+@@ -1877,6 +1878,7 @@ private:
+     uint64_t copy = 0;       ///< bytes copied: shared, compressed, partial AU
+     uint64_t holes = 0;      ///< bytes that were holes at the epoch start
+     uint64_t planerr = 0;    ///< planned zero-copy AUs not released
++    uint64_t ref = 0;        ///< bytes recorded as reference ranges
+     bool created = false;    ///< record created by this transaction
+   };
+   struct RVTxc {
+@@ -3938,6 +3940,15 @@ private:
+   /// held there and is not yet covered (design section 3.2)
+   void _rv_prepass(TransContext *txc, CollectionRef& c, OnodeRef& o,
+ 		   uint64_t off, uint64_t len, WriteContext *wctx);
++  /// reference ranges (notes/rc/design.md section 7.2): another object of
++  /// o's name (a clone, or the head) that maps physical AU `phys` of shared
++  /// blob `sb` at logical offset `lx` and keeps the bytes restorable: a
++  /// clone (immutable), or the head if it existed at the epoch start and its
++  /// record does not cover the AU yet. *who: "head" or the clone's snap.
++  bool _rv_find_coowner(TransContext *txc, CollectionRef& c,
++			CollectionRef& mc, OnodeRef& o, SharedBlob *sb,
++			uint64_t lx, uint64_t phys, uint64_t epoch,
++			std::string *who);
+   /// after the op: planned zero-copy AUs it did not release
+   void _rv_postop(TransContext *txc, CollectionRef& c);
+   /// _wctx_finish: e is about to be released; planned AUs go to their
+diff --git a/src/test/objectstore/store_test.cc b/src/test/objectstore/store_test.cc
+index b110865..ec1aa39 100644
+--- a/src/test/objectstore/store_test.cc
++++ b/src/test/objectstore/store_test.cc
+@@ -31,6 +31,11 @@
+ #if defined(WITH_BLUESTORE)
+ #include "os/bluestore/BlueStore.h"
+ #include "os/bluestore/BlueFS.h"
++#include "os/RVPolicy.h"
++#include "os/RVReclaim.h"
++#include "os/RVGuard.h"
++#include "common/config.h"
++#include "common/config_tracker.h"
+ #endif
+ #include "include/Context.h"
+ #include "common/buffer_instrumentation.h"
+@@ -7584,7 +7589,12 @@ struct OwRec {
+   uint64_t epoch = 0, size0 = 0, nid = 0;
+   uint64_t start = 0;  // epoch start, seconds of vault time: epoch x epoch length
+   bool existed0 = true;
+-  std::vector<std::tuple<uint64_t, uint64_t, char>> ranges;  // off, len, d|h
++  struct Range {
++    uint64_t off, len;
++    char kind;   // d retained, h hole, c an in-epoch clone's content, s reference
++    string who;  // s: "head" or the clone's snap
++  };
++  std::vector<Range> ranges;
+ };
+ 
+ string ow_attr(map<string, bufferlist, std::less<>>& a, const char* k) {
+@@ -7630,12 +7640,18 @@ std::vector<OwRec> ow_records(ObjectStore* store, ObjectStore::CollectionHandle&
+       }
+       string vs = v.to_str();
+       auto sp = vs.find(' ');
+-      // exactly "<len hex> d|h"
+-      EXPECT_TRUE(sp != string::npos && vs.size() == sp + 2 &&
+-                  (vs[sp + 1] == 'd' || vs[sp + 1] == 'h'))
+-        << g << " " << k << " value of " << vs.size() << " bytes";
+-      r.ranges.emplace_back(std::stoull(k.substr(1), nullptr, 16),
+-                            std::stoull(vs.substr(0, sp), nullptr, 16), vs[sp + 1]);
++      // exactly "<len hex> d|h|c", or "<len hex> s <head|snap>"
++      bool ok = sp != string::npos && vs.size() >= sp + 2 &&
++        ((vs.size() == sp + 2 && (vs[sp + 1] == 'd' || vs[sp + 1] == 'h' ||
++                                  vs[sp + 1] == 'c')) ||
++         (vs[sp + 1] == 's' && vs.size() > sp + 3 && vs[sp + 2] == ' '));
++      EXPECT_TRUE(ok) << g << " " << k << " value of " << vs.size() << " bytes";
++      if (!ok) {
++        continue;
++      }
++      r.ranges.push_back({std::stoull(k.substr(1), nullptr, 16),
++                          std::stoull(vs.substr(0, sp), nullptr, 16), vs[sp + 1],
++                          vs[sp + 1] == 's' ? vs.substr(sp + 3) : string()});
+     }
+     out.push_back(std::move(r));
+   }
+@@ -7647,12 +7663,49 @@ std::vector<OwRec> ow_records(ObjectStore* store, ObjectStore::CollectionHandle&
+   return out;
+ }
+ 
++std::optional<string> ow_cur(ObjectStore* store, ObjectStore::CollectionHandle& ch,
++                             const ghobject_t& g);
++string ow_coowner(ObjectStore* store, ObjectStore::CollectionHandle& mch,
++                  ObjectStore::CollectionHandle* pch, const ghobject_t& src,
++                  const string& who, uint64_t start, uint64_t off, uint64_t len,
++                  int depth);
++
++// apply one range of record r to s (sized already)
++void ow_apply(ObjectStore* store, ObjectStore::CollectionHandle& mch,
++              ObjectStore::CollectionHandle* pch, const ghobject_t& src,
++              const OwRec& r, const OwRec::Range& x, string& s, int depth) {
++  if (x.kind == 'h') {
++    std::fill(s.begin() + x.off, s.begin() + x.off + x.len, '\0');
++  } else if (x.kind == 's') {
++    string b = ow_coowner(store, mch, pch, src, x.who, r.start, x.off, x.len, depth + 1);
++    EXPECT_EQ(x.len, b.size()) << src << " reference to " << x.who << " unresolved";
++    if (b.size() == x.len) {
++      std::copy(b.begin(), b.end(), s.begin() + x.off);
++    }
++  } else {
++    bufferlist bl;
++    EXPECT_EQ((int)x.len, store->read(mch, r.g, x.off, x.len, bl));
++    if (bl.length() == x.len) {
++      bl.begin().copy(x.len, s.data() + x.off);
++    }
++  }
++}
++
+ // src's content at the start of the epoch that starts at `start` seconds of
+ // vault time, from its content now (nullopt: absent now) and its records;
+-// nullopt: it did not exist then
++// nullopt: it did not exist then. A reference range (rc design 7.2) is read
++// from the object that holds the bytes: a clone's content, or the head's
++// state at the start of the referring record's epoch; `pch` finds them in
++// the PG collection while they still exist.
+ std::optional<string> ow_restore(ObjectStore* store, ObjectStore::CollectionHandle& mch,
+                                  const ghobject_t& src, std::optional<string> cur,
+-                                 uint64_t start) {
++                                 uint64_t start,
++                                 ObjectStore::CollectionHandle* pch = nullptr,
++                                 int depth = 0) {
++  EXPECT_LT(depth, 16) << "reference cycle";
++  if (depth >= 16) {
++    return cur;
++  }
+   for (auto& r : ow_records(store, mch, src)) {
+     if (r.start < start) {
+       break;
+@@ -7663,26 +7716,64 @@ std::optional<string> ow_restore(ObjectStore* store, ObjectStore::CollectionHand
+     }
+     string s = cur ? *cur : string();
+     s.resize(r.size0, '\0');
+-    for (auto& [off, len, kind] : r.ranges) {
+-      EXPECT_LE(off + len, r.size0);
+-      if (off + len > r.size0) {
+-        continue;
++    for (auto& x : r.ranges) {
++      if (x.kind == 'c') {
++        continue;  // content for references only; absent at the epoch start
+       }
+-      if (kind == 'h') {
+-        std::fill(s.begin() + off, s.begin() + off + len, '\0');
+-      } else {
+-        bufferlist bl;
+-        EXPECT_EQ((int)len, store->read(mch, r.g, off, len, bl));
+-        if (bl.length() == len) {
+-          bl.begin().copy(len, s.data() + off);
+-        }
++      EXPECT_LE(x.off + x.len, r.size0);
++      if (x.off + x.len > r.size0) {
++        continue;
+       }
++      ow_apply(store, mch, pch, src, r, x, s, depth);
+     }
+     cur = std::move(s);
+   }
+   return cur;
+ }
+ 
++// [off, off+len) of the object `who` (of src's name) that a reference names
++string ow_coowner(ObjectStore* store, ObjectStore::CollectionHandle& mch,
++                  ObjectStore::CollectionHandle* pch, const ghobject_t& src,
++                  const string& who, uint64_t start, uint64_t off, uint64_t len,
++                  int depth) {
++  ghobject_t g = src;
++  g.hobj.snap = who == "head" ? snapid_t(CEPH_NOSNAP) : snapid_t(std::stoull(who));
++  std::optional<string> now;
++  if (pch && store->exists(*pch, g)) {
++    now = ow_cur(store, *pch, g);
++  }
++  string content;
++  if (who == "head") {
++    auto st = ow_restore(store, mch, g, now, start, pch, depth);
++    content = st ? *st : string();
++  } else if (now) {
++    content = *now;  // a clone never changes
++  } else {
++    // a removed clone: its newest record holds all of it (d, or c if it was
++    // made in that epoch)
++    auto recs = ow_records(store, mch, g);
++    EXPECT_FALSE(recs.empty()) << g << " referenced, but gone without a record";
++    if (recs.empty()) {
++      return string();
++    }
++    auto& r = recs.front();
++    uint64_t sz = r.existed0 ? r.size0 : 0;
++    for (auto& x : r.ranges) {
++      sz = std::max(sz, x.off + x.len);
++    }
++    content.assign(sz, '\0');
++    // only the ranges asked for: a reference back to the asker (the head,
++    // say, referring to this clone for other bytes) is then never followed
++    for (auto& x : r.ranges) {
++      if ((r.existed0 ? x.kind != 'c' : x.kind != 'd') &&
++          x.off < off + len && off < x.off + x.len) {
++        ow_apply(store, mch, pch, g, r, x, content, depth);
++      }
++    }
++  }
++  return off + len <= content.size() ? content.substr(off, len) : string();
++}
++
+ std::optional<string> ow_cur(ObjectStore* store, ObjectStore::CollectionHandle& ch,
+                              const ghobject_t& g) {
+   if (!store->exists(ch, g)) {
+@@ -7836,7 +7927,7 @@ public:
+       } else {
+         cur = ow_cur(store.get(), pch, g);
+       }
+-      auto got = ow_restore(store.get(), mch, g, cur, epoch * epoch_s);
++      auto got = ow_restore(store.get(), mch, g, cur, epoch * epoch_s, &pch);
+       ASSERT_EQ(want.has_value(), got.has_value()) << g;
+       if (want) {
+         ASSERT_EQ(want->size(), got->size()) << g;
+@@ -7860,11 +7951,11 @@ public:
+   }
+   struct Ctr {
+     uint64_t release = 0, inplace = 0, copy = 0, holes = 0, planerr = 0,
+-      records = 0, big_deferred = 0, gc = 0;
++      records = 0, big_deferred = 0, gc = 0, ref = 0;
+     Ctr operator-(const Ctr& o) const {
+       return {release - o.release, inplace - o.inplace, copy - o.copy, holes - o.holes,
+               planerr - o.planerr, records - o.records, big_deferred - o.big_deferred,
+-              gc - o.gc};
++              gc - o.gc, ref - o.ref};
+     }
+   };
+   Ctr ow_ctr() {
+@@ -7872,7 +7963,8 @@ public:
+     return {l->get(l_bluestore_rv_release_bytes), l->get(l_bluestore_rv_inplace_bytes),
+             l->get(l_bluestore_rv_copy_bytes), l->get(l_bluestore_rv_hole_bytes),
+             l->get(l_bluestore_rv_planerr), l->get(l_bluestore_rv_records),
+-            l->get(l_bluestore_write_big_deferred), l->get(l_bluestore_gc_merged)};
++            l->get(l_bluestore_write_big_deferred), l->get(l_bluestore_gc_merged),
++            l->get(l_bluestore_rv_ref_bytes)};
+   }
+ };
+ 
+@@ -8122,7 +8214,12 @@ TEST_P(RVOverwriteTest, CloneRemovalAtSnapTrim) {
+     ASSERT_EQ(0, queue_transaction(store, pch, std::move(t)));
+   }
+   Ctr d = ow_ctr() - c0;
+-  ASSERT_EQ(512u << 10, d.release + d.copy);
++  ASSERT_EQ(512u << 10, d.release + d.copy + d.ref);
++  // rc (design 7.1, 7.2): the clone's unique AUs zero-copy, the rest are
++  // still the head's, recorded as a reference; nothing copied
++  ASSERT_EQ(64u << 10, d.release);
++  ASSERT_EQ(448u << 10, d.ref);
++  ASSERT_EQ(0u, d.copy);
+   ASSERT_EQ(0u, d.planerr);
+   ASSERT_FALSE(store->exists(pch, clone));
+   ow_fsck_check(e);
+@@ -8161,7 +8258,8 @@ TEST_P(RVOverwriteTest, DeleteAfterOverwrite) {
+   ow_fsck_check(e, base);
+ }
+ 
+-// A live snapshot shares the head's blobs: overwriting the head copies.
++// A live snapshot shares the head's blobs: overwriting the head copied them on
++// the ow build; on rc it records a reference to the clone that holds them.
+ TEST_P(RVOverwriteTest, SharedBlobCopyFallback) {
+   OW_BLUESTORE_ONLY();
+   ow_setup();
+@@ -8181,7 +8279,8 @@ TEST_P(RVOverwriteTest, SharedBlobCopyFallback) {
+   Ctr c0 = ow_ctr();
+   ow_put(o, 0, rv_bytes(128 << 10, 31));
+   Ctr d = ow_ctr() - c0;
+-  ASSERT_EQ(128u << 10, d.copy);
++  ASSERT_EQ(128u << 10, d.ref);
++  ASSERT_EQ(0u, d.copy);
+   ASSERT_EQ(0u, d.release);
+   ASSERT_EQ(0u, d.planerr);
+   ow_fsck_check(e);
+@@ -8323,6 +8422,116 @@ public:
+     }
+     return string(bp.c_str(), bp.length());
+   }
++  // a deleted-object entry as osd/ReplicaVault.cc stages it, with these
++  // rv.* attributes (and rv.pool, rv.oid, rv.nspace, rv.key for its chain)
++  ghobject_t make_entry(const string& name, map<string, string> rv, size_t bytes,
++                        int64_t pool = 1) {
++    ghobject_t g(hobject_t(object_t("rv1_" + name), "", CEPH_NOSNAP, 0x3000,
++                           hobject_t::POOL_META, "replicavault"));
++    rv["rv.pool"] = stringify(pool);
++    rv["rv.oid"] = name;
++    rv["rv.nspace"] = "";
++    rv["rv.key"] = "";
++    map<string, bufferlist, std::less<>> a;
++    for (auto& [k, v] : rv) {
++      a[k].append(v);
++    }
++    ObjectStore::Transaction t;
++    t.touch(meta, g);
++    bufferlist bl = rv_bytes(bytes, 70);
++    t.write(meta, g, 0, bl.length(), bl);
++    t.setattrs(meta, g, a);
++    EXPECT_EQ(0, queue_transaction(store, mch, std::move(t)));
++    return g;
++  }
++  // a retired collection of deleted pool `pool`, `n` objects, marker vt
++  // `vt` ("" for a legacy marker without vt and kind lines)
++  coll_t make_retired(int64_t pool, int n, const string& vt, size_t bytes = 8192) {
++    spg_t pgid(pg_t(0, pool));
++    coll_t c(pgid);
++    auto ch = store->create_new_collection(c);
++    // retention off while the test builds it: no creation records
++    store->set_rv_role(ch, ObjectStore::RV_ROLE_NONE);
++    {
++      ObjectStore::Transaction t;
++      t.create_collection(c, 0);
++      t.touch(c, pgid.make_pgmeta_oid());
++      EXPECT_EQ(0, queue_transaction(store, ch, std::move(t)));
++    }
++    for (int i = 0; i < n; i += 20) {
++      ObjectStore::Transaction t;
++      for (int j = i; j < std::min(n, i + 20); ++j) {
++        ghobject_t g(hobject_t(object_t("ret" + stringify(j)), "", CEPH_NOSNAP,
++                               0x100 + j, pool, ""));
++        bufferlist bl = rv_bytes(bytes, j);
++        t.write(c, g, 0, bl.length(), bl);
++      }
++      EXPECT_EQ(0, queue_transaction(store, ch, std::move(t)));
++    }
++    string m = "pool=" + stringify(pool) + "\npool_name=74\npgid=" + stringify(pgid) +
++      "\nepoch=1\nreason=pool_delete\npath=pgremove\nloop=A\ntrigger=\nosd=0\n"
++      "retired_at=0\nobjects=" + stringify(n) + "\n";
++    if (!vt.empty()) {
++      m += "kind=retired\nvt=" + vt + "\n";
++    }
++    map<string, bufferlist> km;
++    km["_rv_retired"].append(m);
++    ObjectStore::Transaction t;
++    t.omap_setkeys(c, pgid.make_pgmeta_oid(), km);
++    EXPECT_EQ(0, queue_transaction(store, ch, std::move(t)));
++    ch->flush();
++    return c;
++  }
++  bool coll_exists(const coll_t& c) {
++    vector<coll_t> ls;
++    EXPECT_EQ(0, store->list_collections(ls));
++    return std::find(ls.begin(), ls.end(), c) != ls.end();
++  }
++  size_t count_records() {
++    vector<ghobject_t> ls;
++    ghobject_t next;
++    EXPECT_EQ(0, store->collection_list(mch, ghobject_t(), ghobject_t::get_max(),
++                                        INT_MAX, &ls, &next));
++    size_t n = 0;
++    for (auto& g : ls) {
++      n += g.hobj.nspace == "replicavault" && g.hobj.oid.name.compare(0, 6, "rvow1_") == 0;
++    }
++    return n;
++  }
++  replicavault::Policy policy(const string& windows, const string& extra = "") {
++    replicavault::Policy p;
++    string err;
++    EXPECT_EQ(0, replicavault::parse_policy(
++                   "[global]\nversion = 1\n[default]\nwindows = " + windows + "\n" + extra,
++                   &p, &err)) << err;
++    return p;
++  }
++  replicavault::PassStats run(const replicavault::Policy* p,
++                              replicavault::ReclaimConfig cfg = fast_cfg()) {
++    replicavault::Reclaimer rc(g_ceph_context, store.get(), cfg);
++    replicavault::PassStats st;
++    EXPECT_EQ(0, rc.pass(p, &st));
++    mch->flush();
++    return st;
++  }
++  static replicavault::ReclaimConfig fast_cfg() {
++    replicavault::ReclaimConfig c;
++    c.sleep_ns = 0;
++    return c;
++  }
++  uint64_t allocated() {
++    store_statfs_t st;
++    EXPECT_EQ(0, store->statfs(&st));
++    return st.allocated;
++  }
++  void deep_fsck_remount() {
++    pch.reset();
++    mch.reset();
++    ASSERT_EQ(0, store->umount());
++    ASSERT_EQ(0, store->fsck(true));
++    ASSERT_EQ(0, store->mount());
++    ow_reopen();
++  }
+   // o's records in the current epoch
+   vector<ghobject_t> records_of(const ghobject_t& o) {
+     vector<ghobject_t> out;
+@@ -8547,6 +8756,445 @@ TEST_P(RVReclaimTest, RecordRolesAndVaultTime) {
+   ow_reopen();
+ }
+ 
++// Snapshot copy-on-write (rc design 7.1, 7.2): a clone and the head's write
++// in one txc, as PrimaryLogPG::make_writeable queues them. The head's
++// epoch-start bytes stay in the clone, so its record references the clone;
++// the clone, made and trimmed in the same epoch, keeps its content at
++// removal (kind c): its own AUs zero-copy, those still the head's as a
++// reference. Nothing is copied, and every state restores exactly.
++TEST_P(RVReclaimTest, CloneCowReference) {
++  OW_BLUESTORE_ONLY();
++  ow_setup();
++  ghobject_t o = ow_obj("cow", 0x2020);
++  ow_put(o, 0, rv_bytes(256 << 10, 80));
++  ow_begin(86400);
++  const uint64_t e = ow_epoch();
++  ow_mark(o);
++  ghobject_t clone = o;
++  clone.hobj.snap = 3;
++  Ctr c0 = ow_ctr();
++  {
++    ObjectStore::Transaction t;
++    t.clone(pg, o, clone);
++    bufferlist bl = rv_bytes(128 << 10, 81);
++    t.write(pg, o, 0, bl.length(), bl);
++    ASSERT_EQ(0, queue_transaction(store, pch, std::move(t)));
++  }
++  Ctr d = ow_ctr() - c0;
++  ASSERT_EQ(128u << 10, d.ref) << "the head's old bytes are the clone's";
++  ASSERT_EQ(0u, d.copy);
++  ASSERT_EQ(0u, d.planerr);
++  ow_check(e);
++  // snap trim in the same epoch
++  c0 = ow_ctr();
++  {
++    ObjectStore::Transaction t;
++    t.remove(pg, clone);
++    ASSERT_EQ(0, queue_transaction(store, pch, std::move(t)));
++  }
++  d = ow_ctr() - c0;
++  ASSERT_EQ(128u << 10, d.release) << "the clone's own AUs, zero-copy";
++  ASSERT_EQ(128u << 10, d.ref) << "the AUs still the head's";
++  ASSERT_EQ(0u, d.copy);
++  ASSERT_EQ(0u, d.planerr);
++  ASSERT_FALSE(store->exists(pch, clone));
++  ow_check(e);
++  // the head now rewrites the AUs the clone's record references
++  c0 = ow_ctr();
++  ow_put(o, 128 << 10, rv_bytes(128 << 10, 82));
++  d = ow_ctr() - c0;
++  ASSERT_EQ(128u << 10, d.release);
++  ASSERT_EQ(0u, d.copy);
++  ASSERT_EQ(0u, d.planerr);
++  ASSERT_EQ(e, ow_epoch()) << "epoch rolled during the test";
++  ow_fsck_check(e);
++}
++
++// ---------------------------------------------------------------------------
++// The policy file (notes/rc/design.md section 2): strict parse, ownership
++// and mode checks, and what a change logs.
++TEST_P(RVReclaimTest, PolicyParse) {
++  using namespace replicavault;
++  Policy p;
++  string err;
++  const string good =
++    "# comment\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.3\n"
++    "[default]\nwindows = 7d 1d 0   ; T1 T2 T3\n"
++    "[pool 3]\nwindows = 30d 12h 0\n[pool 4]\nfreeze = true\n";
++  ASSERT_EQ(0, parse_policy(good, &p, &err)) << err;
++  ASSERT_EQ(1, p.version);
++  ASSERT_FALSE(p.freeze);
++  ASSERT_DOUBLE_EQ(0.3, p.vault_warn_ratio);
++  ASSERT_EQ(7u * 86400, p.windows_for(1).t1);
++  ASSERT_EQ(86400u, p.windows_for(1).t2);
++  ASSERT_EQ(30u * 86400, p.windows_for(3).t1);
++  ASSERT_EQ(12u * 3600, p.windows_for(3).t2);
++  ASSERT_EQ(7u * 86400, p.windows_for(4).t1);  // no windows: [default]'s
++  ASSERT_TRUE(p.frozen(4));
++  ASSERT_FALSE(p.frozen(3));
++  ASSERT_FALSE(p.frozen(99));  // a deleted pool's ID: [default]
++  for (const char* bad : {
++         "",                                                    // no version
++         "[global]\nversion = 1\n",                             // no [default]
++         "[global]\nversion = 2\n[default]\nwindows = 1 1 0\n",
++         "[global]\nversion = 1\n[default]\nwindows = 1d 2d 0\n",  // T1 < T2
++         "[global]\nversion = 1\n[default]\nwindows = 1d 1d 2d\n", // T1 < T3
++         "[global]\nversion = 1\n[default]\nwindows = 1d 1d\n",
++         "[global]\nversion = 1\n[default]\nwindows = 1w 1d 0\n",
++         "[global]\nversion = 1\n[default]\nwindows = -1 0 0\n",
++         "[global]\nversion = 1\nfreeze = yes\n[default]\nwindows = 1 0 0\n",
++         "[global]\nversion = 1\nbogus = 1\n[default]\nwindows = 1 0 0\n",
++         "[global]\nversion = 1\n[default]\nwindows = 1 0 0\n[default]\nwindows = 1 0 0\n",
++         "[global]\nversion = 1\n[default]\nwindows = 1 0 0\nwindows = 2 0 0\n",
++         "[global]\nversion = 1\n[default]\nwindows = 1 0 0\n[pool x]\n",
++         "[global]\nversion = 1\n[default]\nwindows = 1 0 0\n[pool 3]\n[pool 03]\n",
++         "[global]\nversion = 1\n[default]\nwindows = 1 0 0\n[pools]\n",
++         "version = 1\n[default]\nwindows = 1 0 0\n",
++         "[global]\nversion = 1\n[default]\nwindows 1 0 0\n",
++         "[global]\nversion = 1\nvault_warn_ratio = 2\n[default]\nwindows = 1 0 0\n",
++       }) {
++    Policy q;
++    string e;
++    ASSERT_EQ(-EINVAL, parse_policy(bad, &q, &e)) << "accepted: " << bad;
++    ASSERT_FALSE(e.empty());
++  }
++  // shortening and lengthening are reported per pool
++  Policy a, b;
++  ASSERT_EQ(0, parse_policy("[global]\nversion = 1\n[default]\nwindows = 7d 1d 0\n"
++                            "[pool 3]\nwindows = 30d 7d 0\n", &a, &err));
++  ASSERT_EQ(0, parse_policy("[global]\nversion = 1\n[default]\nwindows = 14d 1d 0\n"
++                            "[pool 3]\nwindows = 7d 7d 0\n", &b, &err));
++  string ch = policy_changes(a, b);
++  ASSERT_NE(string::npos, ch.find("lengthened pool=default")) << ch;
++  ASSERT_NE(string::npos, ch.find("shortened pool=3")) << ch;
++  ASSERT_EQ("", policy_changes(a, a));
++}
++
++TEST_P(RVReclaimTest, PolicyFileChecks) {
++  using namespace replicavault;
++  char cwd[4096];
++  ASSERT_TRUE(getcwd(cwd, sizeof(cwd)));
++  const string top = string(cwd) + "/rv_policy_test";
++  const string dir = top + "/etc";
++  const string path = dir + "/policy.conf";
++  ::unlink(path.c_str());
++  ::unlink((dir + "/link.conf").c_str());
++  ::rmdir(dir.c_str());
++  ::rmdir(top.c_str());
++  ASSERT_EQ(0, ::mkdir(top.c_str(), 0755));
++  ASSERT_EQ(0, ::chmod(top.c_str(), 0755));
++  ASSERT_EQ(0, ::mkdir(dir.c_str(), 0755));
++  ASSERT_EQ(0, ::chmod(dir.c_str(), 0755));
++  auto write = [&](const string& text, mode_t mode) {
++    ::unlink(path.c_str());
++    int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
++    ASSERT_GE(fd, 0);
++    ASSERT_EQ((ssize_t)text.size(), ::write(fd, text.data(), text.size()));
++    ::close(fd);
++    ASSERT_EQ(0, ::chmod(path.c_str(), mode));
++  };
++  const uid_t me = getuid();
++  Policy p;
++  PolicyStamp st, st2;
++  string err;
++  ASSERT_EQ(-ENOENT, load_policy(path, me, top, &p, &st, &err));  // missing
++  write("[global]\nversion = 1\n[default]\nwindows = 60 30 0\n", 0644);
++  ASSERT_EQ(0, load_policy(path, me, top, &p, &st, &err)) << err;
++  ASSERT_EQ(60u, p.def.t1);
++  ASSERT_EQ(0, stat_policy(path, &st2));
++  ASSERT_TRUE(st == st2);
++  if (me != 0) {
++    // not root's: the production check (owner 0) refuses it
++    ASSERT_EQ(-EPERM, load_policy(path, 0, top, &p, &st, &err));
++  }
++  ASSERT_EQ(0, ::chmod(path.c_str(), 0666));
++  ASSERT_EQ(-EPERM, load_policy(path, me, top, &p, &st, &err)) << "0666 accepted";
++  ASSERT_EQ(0, ::chmod(path.c_str(), 0664));
++  ASSERT_EQ(-EPERM, load_policy(path, me, top, &p, &st, &err)) << "0664 accepted";
++  ASSERT_EQ(0, ::chmod(path.c_str(), 0644));
++  // (no stamp check here: ctime is coarse, and the reclaimer re-validates the
++  // file on every check whether or not its stamp changed)
++  ASSERT_EQ(0, ::chmod(dir.c_str(), 0775));
++  ASSERT_EQ(-EPERM, load_policy(path, me, top, &p, &st, &err)) << "parent 0775 accepted";
++  ASSERT_EQ(0, ::chmod(dir.c_str(), 0755));
++  ASSERT_EQ(0, ::chmod(top.c_str(), 0777));
++  ASSERT_EQ(-EPERM, load_policy(path, me, top, &p, &st, &err)) << "grandparent 0777 accepted";
++  ASSERT_EQ(0, ::chmod(top.c_str(), 0755));
++  ASSERT_EQ(0, ::symlink(path.c_str(), (dir + "/link.conf").c_str()));
++  ASSERT_GT(0, load_policy(dir + "/link.conf", me, top, &p, &st, &err)) << "symlink accepted";
++  write("[global]\nversion = 1\n[default]\nwindows = 60 90 0\n", 0644);
++  ASSERT_EQ(-EINVAL, load_policy(path, me, top, &p, &st, &err));  // malformed
++  write(string(POLICY_MAX_BYTES + 1, '#'), 0644);
++  ASSERT_EQ(-EFBIG, load_policy(path, me, top, &p, &st, &err));
++  ::unlink((dir + "/link.conf").c_str());
++  ::unlink(path.c_str());
++  ::rmdir(dir.c_str());
++  ::rmdir(top.c_str());
++}
++
++// ---------------------------------------------------------------------------
++// Release (notes/rc/design.md section 4).
++
++// Every kind, by role: what is due goes, nothing else; the space returns; a
++// retired collection goes object by object, then with its marker; nothing
++// released is retained again (R0, and the RELEASE role on a retired
++// collection). A shorter policy applies to existing entries; a legacy entry
++// is timed from legacy_vt, an unknown vault time never expires.
++TEST_P(RVReclaimTest, ReleaseEachKind) {
++  OW_BLUESTORE_ONLY();
++  ow_setup();
++  ow_begin(600);
++  const uint64_t V = ow_clock().v;
++  const string old = stringify(V - 500 * NS);
++  auto e_pri = make_entry("pri", {{"rv.kind", "delete"}, {"rv.role", "primary"},
++                                  {"rv.vt", old}, {"rv.path", "primary"}}, 64 << 10);
++  auto e_ret = make_entry("ret", {{"rv.kind", "delete"}, {"rv.role", "retainer"},
++                                  {"rv.vt", old}, {"rv.path", "repop"}}, 64 << 10);
++  auto e_fb = make_entry("fb", {{"rv.kind", "delete"}, {"rv.role", "primary,retainer"},
++                                {"rv.vt", old}, {"rv.path", "fallback"}}, 64 << 10);
++  auto e_s0 = make_entry("s0", {{"rv.kind", "stray"}, {"rv.role", "stray"},
++                                {"rv.vt", old}, {"rv.stray_lost", "0"},
++                                {"rv.path", "pgremove"}}, 64 << 10);
++  auto e_s1 = make_entry("s1", {{"rv.kind", "stray"}, {"rv.role", "stray"},
++                                {"rv.vt", old}, {"rv.stray_lost", "1"},
++                                {"rv.path", "pgremove"}}, 64 << 10);
++  auto e_rec = make_entry("rec", {{"rv.kind", "recovery"}, {"rv.role", "recovery"},
++                                  {"rv.vt", old}, {"rv.path", "recovery"}}, 64 << 10);
++  auto e_leg = make_entry("leg", {{"rv.path", "repop"}}, 64 << 10);  // legacy
++  auto e_unk = make_entry("unk", {{"rv.kind", "delete"}, {"rv.role", "retainer"},
++                                  {"rv.vt", "unknown"}}, 64 << 10);
++  coll_t ra = make_retired(107, 50, stringify(V - 2000 * NS));
++  coll_t rb = make_retired(108, 10, stringify(V - 10 * NS));
++  mch->flush();
++  const size_t recs0 = count_records();
++  const uint64_t alloc0 = allocated();
++
++  auto p1 = policy("1000 100 0");
++  auto st = run(&p1);
++  ASSERT_FALSE(st.failed_closed);
++  for (auto& g : {e_ret, e_s0}) {
++    ASSERT_FALSE(store->exists(mch, g)) << g << " not released";
++  }
++  for (auto& g : {e_pri, e_fb, e_s1, e_rec, e_leg, e_unk}) {
++    ASSERT_TRUE(store->exists(mch, g)) << g << " released early";
++  }
++  ASSERT_FALSE(coll_exists(ra)) << "due retired collection not removed";
++  ASSERT_TRUE(coll_exists(rb)) << "retired collection released early";
++  ASSERT_EQ(1u, st.collections_removed);
++  ASSERT_EQ(52u, st.released);  // 2 entries, 50 retired objects
++  ASSERT_EQ(1u, st.unknown_vt);
++  ASSERT_EQ(recs0, count_records()) << "a release was retained again";
++  // 2 x 64 KiB + 50 x 8 KiB of data, at least
++  ASSERT_GE(alloc0 - allocated(), (2u * 64 + 50 * 8) << 10);
++
++  // root shortens the primary window: it applies to the existing entries
++  auto p2 = policy("100 100 0");
++  st = run(&p2);
++  for (auto& g : {e_pri, e_fb, e_s1, e_rec}) {
++    ASSERT_FALSE(store->exists(mch, g)) << g << " not released";
++  }
++  // legacy_vt is this store's first boot, a few seconds ago; unknown: never
++  ASSERT_TRUE(store->exists(mch, e_leg));
++  ASSERT_TRUE(store->exists(mch, e_unk));
++  ASSERT_TRUE(coll_exists(rb));
++  auto p3 = policy("0 0 0");
++  st = run(&p3);
++  ASSERT_FALSE(store->exists(mch, e_leg));
++  ASSERT_TRUE(store->exists(mch, e_unk)) << "unknown vault time released";
++  ASSERT_FALSE(coll_exists(rb));
++  ASSERT_EQ(recs0, count_records());
++  deep_fsck_remount();
++  ASSERT_TRUE(store->exists(mch, e_unk));
++}
++
++// The chain rule across a role change: an older record under the primary
++// role (T1) holds a newer record under the retainer role (T2 < T1), so the
++// older epoch's start state stays restorable until T1; then both go.
++TEST_P(RVReclaimTest, ChainRoleChange) {
++  OW_BLUESTORE_ONLY();
++  ow_setup();
++  ghobject_t o = ow_obj("chain", 0x2010);
++  ow_put(o, 0, rv_bytes(256 << 10, 71));
++  ow_begin(2);
++  ow_wait_epoch(ow_epoch() + 1);
++  const uint64_t e1 = ow_epoch();
++  ow_mark(o);
++  auto start1 = start;
++  store->set_rv_role(pch, ObjectStore::RV_ROLE_PRIMARY);
++  ow_put(o, 0, rv_bytes(64 << 10, 72));
++  ow_wait_epoch(e1 + 1);
++  const uint64_t e2 = ow_epoch();
++  ow_mark(o);
++  auto start2 = start;
++  store->set_rv_role(pch, ObjectStore::RV_ROLE_RETAINER);
++  ow_put(o, 0, rv_bytes(64 << 10, 73));
++  pch->flush();
++  auto recs = ow_records(store.get(), mch, o);
++  ASSERT_EQ(2u, recs.size());
++  // T1 = 30 s, T2 = 0: the newer (retainer) record's own expiry is its
++  // epoch's end; wait until it is also past the current-epoch guard
++  auto p = policy("30 0 0");
++  ow_wait_epoch(e2 + 3);
++  ASSERT_LT(ow_clock().v, (e1 + 1) * 2 * NS + 30 * NS) << "test too slow";
++  auto st = run(&p);
++  ASSERT_EQ(0u, st.released) << "newer record released before the older one's T1";
++  ASSERT_GE(st.held_chain, 1u);
++  ASSERT_EQ(2u, ow_records(store.get(), mch, o).size());
++  start = start2;
++  ow_check(e2);
++  start = start1;
++  ow_check(e1);
++  // past the older record's T1: both go, oldest first
++  while (ow_clock().v < (e1 + 1) * 2 * NS + 30 * NS) {
++    usleep(200000);
++  }
++  st = run(&p);
++  ASSERT_EQ(2u, st.released);
++  ASSERT_EQ(0u, ow_records(store.get(), mch, o).size());
++  deep_fsck_remount();
++}
++
++// A retired collection released in several passes (as after a crash
++// mid-release): each pass resumes where the last stopped, the marker stays
++// until the last object is gone, and nothing is freed twice.
++TEST_P(RVReclaimTest, RetiredResume) {
++  OW_BLUESTORE_ONLY();
++  ow_setup();
++  ow_begin(600);
++  const uint64_t V = ow_clock().v;
++  coll_t c = make_retired(109, 100, stringify(V - 100 * NS), 16384);
++  const uint64_t alloc0 = allocated();
++  auto p = policy("10 10 0");
++  auto cfg = fast_cfg();
++  cfg.batch_objects = 10;
++  cfg.max_per_pass = 35;
++  uint64_t released = 0;
++  for (int pass = 0; pass < 3; ++pass) {
++    auto st = run(&p, cfg);
++    released += st.released;
++    ASSERT_EQ(pass < 2, coll_exists(c)) << "pass " << pass;
++    if (pass < 2) {
++      ASSERT_TRUE(st.truncated);
++      ASSERT_EQ(35u, st.released);
++      spg_t pgid;
++      ASSERT_TRUE(c.is_pg(&pgid));
++      auto ch = store->open_collection(c);
++      map<string, bufferlist> v;
++      ASSERT_EQ(0, store->omap_get_values(ch, pgid.make_pgmeta_oid(), {"_rv_retired"}, &v));
++      ASSERT_EQ(1u, v.size()) << "marker removed before the last object";
++      ch.reset();
++      deep_fsck_remount();  // a restart between passes
++    }
++  }
++  ASSERT_EQ(100u, released);
++  ASSERT_GE(alloc0 - allocated(), 100u * 16384);
++  deep_fsck_remount();
++}
++
++// Fail closed and freeze: no policy, a global freeze, or a pool's freeze
++// release nothing they cover; after an unfreeze, release follows.
++TEST_P(RVReclaimTest, FreezeAndFailClosed) {
++  OW_BLUESTORE_ONLY();
++  ow_setup();
++  ow_begin(600);
++  const string old = stringify(ow_clock().v - 500 * NS);
++  auto a = make_entry("fa", {{"rv.kind", "delete"}, {"rv.role", "primary"},
++                             {"rv.vt", old}}, 4096, 1);
++  auto b = make_entry("fb", {{"rv.kind", "delete"}, {"rv.role", "primary"},
++                             {"rv.vt", old}}, 4096, 2);
++  coll_t c = make_retired(110, 5, old);
++  mch->flush();
++  auto st = run(nullptr);
++  ASSERT_TRUE(st.failed_closed);
++  ASSERT_EQ(0u, st.released);
++  auto pg = policy("10 10 0", "");
++  pg.freeze = true;
++  st = run(&pg);
++  ASSERT_EQ(0u, st.released);
++  ASSERT_GE(st.held_frozen, 3u);
++  ASSERT_TRUE(store->exists(mch, a));
++  ASSERT_TRUE(store->exists(mch, b));
++  ASSERT_TRUE(coll_exists(c));
++  auto pp = policy("10 10 0", "[pool 1]\nfreeze = true\n[pool 110]\nfreeze = true\n");
++  st = run(&pp);
++  ASSERT_TRUE(store->exists(mch, a)) << "frozen pool released";
++  ASSERT_FALSE(store->exists(mch, b)) << "unfrozen pool not released";
++  ASSERT_TRUE(coll_exists(c)) << "frozen retired pool released";
++  auto pu = policy("10 10 0");
++  st = run(&pu);
++  ASSERT_FALSE(store->exists(mch, a));
++  ASSERT_FALSE(coll_exists(c));
++  deep_fsck_remount();
++}
++
++// Locked options (notes/rc/design.md section 11.9): in an OSD, a MON value
++// of a locked option is ignored, and once the daemon runs, a runtime change
++// is refused even when something observes the option; other options and
++// other daemon types are unaffected. The command guard's list.
++TEST_P(RVReclaimTest, LockedOptionsAndGuard) {
++  struct Tracks : public ConfigTracker {
++    bool is_tracking(const std::string&) const override { return true; }
++  } tracker;
++  auto check = [&](uint32_t type, bool locked) {
++    ConfigValues values;
++    values.name.set(type, "0");
++    md_config_t conf(values, tracker, true);
++    // start-up: the command line (allowed; an override outranks the MON)
++    ASSERT_EQ(0, conf.set_val(values, tracker, "log_file", "/var/log/ceph/osd.0.log"));
++    // MON values, at start-up and later; the locked ones stay at their
++    // defaults (false) in an OSD
++    ASSERT_EQ(0, conf.set_mon_vals(g_ceph_context, values, tracker,
++                                   {{"rv_overwrite_retention", "true"},
++                                    {"bluestore_debug_omit_kv_commit", "true"},
++                                    {"osd_class_dir", "/tmp/x"},
++                                    {"osd_max_object_size", "1048576"}}, nullptr));
++    string v;
++    conf.get_val(values, "rv_overwrite_retention", &v);
++    ASSERT_EQ(locked ? "false" : "true", v);
++    conf.get_val(values, "bluestore_debug_omit_kv_commit", &v);
++    ASSERT_EQ(locked ? "false" : "true", v);
++    conf.get_val(values, "osd_max_object_size", &v);
++    ASSERT_EQ("1048576", v);  // an unlocked option takes the MON value
++    conf.set_safe_to_start_threads();
++    // runtime: config set, injectargs, config rm
++    for (const char* k : {"rv_overwrite_retention", "rv_epoch_seconds", "rv_reclaim_sleep",
++                          "bluestore_debug_omit_kv_commit", "bluestore_debug_freelist",
++                          "bluestore_fsck_quick_fix_on_mount", "debug_asok_assert_abort",
++                          "log_file", "osd_class_dir", "osd_class_load_list",
++                          "osd_class_default_list", "admin_socket", "erasure_code_dir",
++                          "plugin_dir"}) {
++      const Option* o = conf.find_option(k);
++      ASSERT_TRUE(o) << k;
++      string val = o->type == Option::TYPE_BOOL ? "true"
++        : (o->type == Option::TYPE_STR ? "/tmp/rv-attack" : "7");
++      int r = conf.set_val(values, tracker, k, val);
++      if (locked) {
++        ASSERT_EQ(-EPERM, r) << k << " changed at runtime";
++        ASSERT_EQ(-EPERM, conf.rm_val(values, k)) << k;
++      }
++    }
++    std::ostringstream oss;
++    int r = conf.injectargs(values, tracker, "--rv_overwrite_retention=true", &oss);
++    conf.get_val(values, "rv_overwrite_retention", &v);
++    if (locked) {
++      ASSERT_GT(0, r);
++      ASSERT_EQ("false", v) << "injectargs changed a locked option";
++    }
++    ASSERT_EQ(0, conf.set_val(values, tracker, "osd_max_object_size", "2097152"));
++  };
++  check(CEPH_ENTITY_TYPE_OSD, true);
++  check(CEPH_ENTITY_TYPE_MON, false);
++  for (const char* c : {"truncobj", "setomapval", "rmomapkey", "setomapheader",
++                        "injectdataerr", "injectmdataerr", "trim stale osdmaps", "bench",
++                        "bluefs debug_inject_read_zeros", "abort", "assert"}) {
++    ASSERT_TRUE(replicavault::command_guarded(c)) << c;
++  }
++  for (const char* c : {"getomap", "status", "dump_ops_in_flight", "pg", "scrub",
++                        "mark_unfound_lost", "config show", "injectfull"}) {
++    ASSERT_FALSE(replicavault::command_guarded(c)) << c;
++  }
++}
++
+ INSTANTIATE_TEST_SUITE_P(
+   ObjectStore,
+   RVOverwriteTest,
+-- 
+2.43.0
+

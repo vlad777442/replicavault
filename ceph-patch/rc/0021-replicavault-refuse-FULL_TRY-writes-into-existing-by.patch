@@ -1,0 +1,142 @@
+From e94457eae8cb995b98c94030932bf6cdcf91b2c1 Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Mon, 23 Nov 2026 08:05:54 -0700
+Subject: [PATCH 21/21] replicavault: refuse FULL_TRY writes into existing
+ bytes under retention (r07)
+
+With rv_overwrite_retention a write, zero or truncate into bytes an object
+already had keeps the old bytes in the vault (zero-copy or copied), so it
+grows the store although num_bytes does not change. Vanilla admits such
+FULL_TRY ops on a FULL pool and every FULL_TRY op at the failsafe ratio, on
+the assumption that overwrites free the old bytes; r07 real-full drove a
+retaining OSD to BlueStore ENOSPC that way.
+
+- prepare_transaction: on a FULL pool, with retention on, an op whose
+  modified ranges meet the object old size counts as growth: FULL_TRY gets
+  ENOSPC. Removes (object gone or whiteout) stay admitted.
+- do_op: at the failsafe ratio, a retaining OSD replies ENOSPC to FULL_TRY
+  data writes other than DELETE (local backstop).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZKUFdo5TQ5k7y3DaZa
+---
+ src/osd/PrimaryLogPG.cc | 36 +++++++++++++++++++++++++++++++++++-
+ src/osd/ReplicaVault.cc | 17 +++++++++++++++++
+ src/osd/ReplicaVault.h  | 17 +++++++++++++++++
+ 3 files changed, 69 insertions(+), 1 deletion(-)
+
+diff --git a/src/osd/PrimaryLogPG.cc b/src/osd/PrimaryLogPG.cc
+index 77d8df4..b229c26 100644
+--- a/src/osd/PrimaryLogPG.cc
++++ b/src/osd/PrimaryLogPG.cc
+@@ -2112,6 +2112,21 @@ void PrimaryLogPG::do_op(OpRequestRef& op)
+     dout(10) << __func__ << " fail-safe full check failed, dropping request." << dendl;
+     return;
+   }
++  // ReplicaVault backstop: at the failsafe ratio a retaining OSD refuses
++  // FULL_TRY data writes too (removes stay admitted). Vanilla admits them
++  // above, on the assumption that they are bounded by the pool FULL check in
++  // prepare_transaction; under retention an overwrite grows the store
++  // (replicavault::retains_overwrites). ENOSPC, as prepare_transaction
++  // replies to a FULL_TRY op on a FULL pool.
++  if (write_ordered && m->has_flag(CEPH_OSD_FLAG_FULL_TRY) &&
++      osd->check_failsafe_full(get_dpp()) &&
++      replicavault::retains_overwrites(cct) &&
++      replicavault::has_data_write(m->ops)) {
++    dout(10) << __func__ << " fail-safe full, retaining: refusing FULL_TRY"
++	     << " data write" << dendl;
++    osd->reply_op_error(op, -ENOSPC);
++    return;
++  }
+   int64_t poolid = get_pgid().pool();
+   const pg_pool_t *pi = get_osdmap()->get_pg_pool(poolid);
+   if (!pi) {
+@@ -8902,9 +8917,28 @@ int PrimaryLogPG::prepare_transaction(OpContext *ctx)
+     return result;
+   }
+ 
++  // ReplicaVault: with overwrite retention a write, zero or truncate into
++  // bytes the object already had keeps those bytes (zero-copy into the vault
++  // or a copy, BlueStore::_rv_prepass), so it frees nothing and may
++  // allocate: it counts as growth for FULL_TRY below. A remove (the object
++  // gone, or a whiteout) moves it into the vault without allocating and
++  // stays admitted. The pool is FULL once any OSD it maps to is
++  // (OSDMap::get_full_pools), the retainer included.
++  bool rv_grows = false;
++  if (pool.info.has_flag(pg_pool_t::FLAG_FULL) &&
++      ctx->obs->exists && ctx->new_obs.exists &&
++      !ctx->new_obs.oi.is_whiteout() && ctx->obs->oi.size &&
++      replicavault::retains_overwrites(cct)) {
++    interval_set<uint64_t> old;
++    old.insert(0, ctx->obs->oi.size);
++    old.intersection_of(ctx->modified_ranges);
++    rv_grows = !old.empty();
++  }
++
+   // check for full
+   if ((ctx->delta_stats.num_bytes > 0 ||
+-       ctx->delta_stats.num_objects > 0) &&  // FIXME: keys?
++       ctx->delta_stats.num_objects > 0 ||  // FIXME: keys?
++       rv_grows) &&
+       pool.info.has_flag(pg_pool_t::FLAG_FULL)) {
+     auto m = ctx->op->get_req<MOSDOp>();
+     if (ctx->reqid.name.is_mds() ||   // FIXME: ignore MDS for now
+diff --git a/src/osd/ReplicaVault.cc b/src/osd/ReplicaVault.cc
+index a4969a1..062b910 100644
+--- a/src/osd/ReplicaVault.cc
++++ b/src/osd/ReplicaVault.cc
+@@ -124,6 +124,23 @@ int retainer_osd(const OSDMap &osdmap, pg_t pgid, vector<int> *acting)
+   return order.size() > RETAIN_RANK ? order[RETAIN_RANK] : acting_primary;
+ }
+ 
++bool retains_overwrites(CephContext *cct)
++{
++  return cct->_conf.get_val<bool>("rv_overwrite_retention");
++}
++
++bool has_data_write(const vector<OSDOp> &ops)
++{
++  for (auto &o : ops) {
++    const int op = o.op.op;
++    if (ceph_osd_op_type_data(op) && ceph_osd_op_mode_modify(op) &&
++	op != CEPH_OSD_OP_DELETE) {
++      return true;
++    }
++  }
++  return false;
++}
++
+ string pool_name(const OSDMap &osdmap, int64_t pool)
+ {
+   auto &names = osdmap.get_pool_names();
+diff --git a/src/osd/ReplicaVault.h b/src/osd/ReplicaVault.h
+index 08ca513..8cf7c2c 100644
+--- a/src/osd/ReplicaVault.h
++++ b/src/osd/ReplicaVault.h
+@@ -59,6 +59,23 @@ int retainer_osd(const OSDMap &osdmap, pg_t pgid, std::vector<int> *acting);
+ /// The name of `pool` in `osdmap`, or "" if the map has no such pool.
+ std::string pool_name(const OSDMap &osdmap, int64_t pool);
+ 
++/// FULL_TRY admission under overwrite retention (r07 real-full). Ceph admits
++/// FULL_TRY ops that do not grow num_bytes on a FULL pool, and every FULL_TRY
++/// op at the failsafe ratio (PrimaryLogPG::do_op, prepare_transaction): it
++/// assumes a write into existing bytes frees the old ones. With
++/// rv_overwrite_retention the old bytes stay in the vault (or are copied
++/// there), so such writes grow the store up to BlueStore ENOSPC.
++///
++/// True iff this OSD retains overwrites (rv_overwrite_retention, a startup
++/// option that the store reads at mount).
++bool retains_overwrites(CephContext *cct);
++
++/// True iff `ops` has an op that modifies object data, other than a remove
++/// (ceph_osd_op_type_data and ceph_osd_op_mode_modify, not
++/// CEPH_OSD_OP_DELETE). A remove moves the object into the vault without
++/// allocating, so it stays admitted.
++bool has_data_write(const std::vector<OSDOp> &ops);
++
+ /// How a vault entry was staged.
+ enum class Mode { RENAME, COPY };
+ 
+-- 
+2.43.0
+

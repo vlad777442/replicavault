@@ -1,0 +1,1832 @@
+From e199c108329b42fcf3e7af1ceb08d425aeed2ba4 Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Sun, 15 Nov 2026 08:17:33 -0700
+Subject: [PATCH 15/21] replicavault: policy file, locked options, command
+ guard, release (rc steps 2-4)
+
+The reclaimer (notes/rc/design.md sections 1-5, 11): a thread in the OSD,
+started after load_pgs and stopped first at shutdown, whose authority is
+the root-owned policy file (path compiled in, cmake RV_POLICY_PATH) and
+the store's vault clock. No command releases anything.
+
+os/RVPolicy: strict parser (windows T1 T2 T3 per pool ID, freeze, vault
+warn ratio); owner, mode, symlink and parent-directory checks; any error
+fails closed. os/RVReclaim: scans entries, records and retired
+collections, computes expiry every pass with the chain rule
+(effective expiry = max over older items of the same object name),
+releases oldest first under a throttle, retired collections object by
+object under RV_ROLE_RELEASE with pgmeta and the marker last. Global and
+per-pool freeze; vault warning to the cluster log.
+
+Locked options (common/config.cc): in an OSD, every rv_*, every
+bluestore_debug_*, the fsck-on-mount/umount options,
+debug_asok_assert_abort, log_file, osd_class_*, admin_socket,
+erasure_code_dir and plugin_dir ignore MON values and refuse runtime
+changes. Command guard (os/RVGuard.h): truncobj, setomapval, rmomapkey,
+setomapheader, inject(m)dataerr, trim stale osdmaps, bench, bluefs
+debug_inject_read_zeros, abort and assert are refused with -EPERM.
+
+New startup options rv_reclaim_interval, rv_reclaim_batch_objects,
+rv_reclaim_sleep, rv_reclaim_max_per_pass, rv_policy_check_interval.
+Tests are in the next commit.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZKUFdo5TQ5k7y3DaZa
+---
+ src/common/config.cc              |  56 +++
+ src/common/options/global.yaml.in |  55 +++
+ src/os/CMakeLists.txt             |   8 +
+ src/os/RVGuard.h                  |  40 ++
+ src/os/RVPolicy.cc                | 414 ++++++++++++++++++++
+ src/os/RVPolicy.h                 |  96 +++++
+ src/os/RVReclaim.cc               | 615 ++++++++++++++++++++++++++++++
+ src/os/RVReclaim.h                | 135 +++++++
+ src/os/bluestore/BlueFS.cc        |   5 +-
+ src/osd/OSD.cc                    | 164 ++++++++
+ src/osd/OSD.h                     |  14 +
+ 11 files changed, 1601 insertions(+), 1 deletion(-)
+ create mode 100644 src/os/RVGuard.h
+ create mode 100644 src/os/RVPolicy.cc
+ create mode 100644 src/os/RVPolicy.h
+ create mode 100644 src/os/RVReclaim.cc
+ create mode 100644 src/os/RVReclaim.h
+
+diff --git a/src/common/config.cc b/src/common/config.cc
+index e151e94..16a3762 100644
+--- a/src/common/config.cc
++++ b/src/common/config.cc
+@@ -274,6 +274,44 @@ void md_config_t::set_val_default(ConfigValues& values,
+   ceph_assert(r >= 0);
+ }
+ 
++// ReplicaVault locked options (notes/rc/design.md section 11.9): options
++// that reach data, the vault, or code loading. In an OSD they are read only
++// from the local ceph.conf (and the command line and environment at start):
++// a MON value is ignored, at start-up and at runtime, and a runtime change
++// (config set, tell config set, injectargs, config rm) is refused, whatever
++// observes the option. The list may only grow.
++static bool rv_locked_option(bool is_daemon, const ConfigValues& values,
++			     std::string_view name)
++{
++  if (!is_daemon || values.name.get_type() != CEPH_ENTITY_TYPE_OSD) {
++    return false;
++  }
++  static constexpr std::string_view prefixes[] = {
++    "rv_",			// every ReplicaVault option
++    "bluestore_debug_",		// omit_kv_commit, freelist, no_reuse_blocks, ...
++  };
++  static constexpr std::string_view names[] = {
++    "bluestore_fsck_on_mount", "bluestore_fsck_on_mount_deep",
++    "bluestore_fsck_quick_fix_on_mount", "bluestore_fsck_on_umount",
++    "bluestore_fsck_on_umount_deep",	// write the store at mount
++    "debug_asok_assert_abort",		// enables tell abort / assert
++    "log_file",				// a write primitive
++    "osd_class_dir", "osd_class_load_list", "osd_class_default_list",
++    "admin_socket", "erasure_code_dir", "plugin_dir",	// code loading
++  };
++  for (auto p : prefixes) {
++    if (name.substr(0, p.size()) == p) {
++      return true;
++    }
++  }
++  for (auto n : names) {
++    if (name == n) {
++      return true;
++    }
++  }
++  return false;
++}
++
+ int md_config_t::set_mon_vals(CephContext *cct,
+     ConfigValues& values,
+     const ConfigTracker& tracker,
+@@ -304,6 +342,13 @@ int md_config_t::set_mon_vals(CephContext *cct,
+       ignored_mon_values.emplace(i);
+       continue;
+     }
++    if (rv_locked_option(is_daemon, values, o->name)) {
++      ldout(cct, 0) << __func__ << " replicavault: ignoring the MON value of "
++		    << "locked option " << i.first << " = " << i.second
++		    << " (read only from the local ceph.conf)" << dendl;
++      ignored_mon_values.emplace(i);
++      continue;
++    }
+     std::string err;
+     int r = _set_val(values, tracker, i.second, *o, CONF_MON, &err);
+     if (r < 0) {
+@@ -948,6 +993,10 @@ int md_config_t::set_val(ConfigValues& values,
+ 
+ int md_config_t::rm_val(ConfigValues& values, const std::string_view key)
+ {
++  if (safe_to_start_threads &&
++      rv_locked_option(is_daemon, values, ConfFile::normalize_key_name(key))) {
++    return -EPERM;
++  }
+   return _rm_val(values, key, CONF_OVERRIDE);
+ }
+ 
+@@ -1402,6 +1451,13 @@ int md_config_t::_set_val(
+     return r;
+   }
+ 
++  if (rv_locked_option(is_daemon, values, opt.name) &&
++      (level == CONF_MON || (level == CONF_OVERRIDE && safe_to_start_threads))) {
++    *error_message = string("Configuration option '") + opt.name +
++      "' is locked by ReplicaVault: it is read only from the local ceph.conf";
++    return -EPERM;
++  }
++
+   // unsafe runtime change?
+   if (!opt.can_update_at_runtime() &&
+       safe_to_start_threads &&
+diff --git a/src/common/options/global.yaml.in b/src/common/options/global.yaml.in
+index ee60f98..c53b89d 100644
+--- a/src/common/options/global.yaml.in
++++ b/src/common/options/global.yaml.in
+@@ -5040,6 +5040,61 @@ options:
+   flags:
+   - startup
+   with_legacy: false
++- name: rv_reclaim_interval
++  type: uint
++  level: dev
++  desc: ReplicaVault - seconds between reclaimer passes
++  long_desc: A pass scans the vault, computes every entry's expiry from the policy file and releases what is due; a pass also runs as soon as the next expiry is reached or the policy changes. Read once at OSD start; it changes only how fast expired
++    entries are released, never whether an entry is due.
++  default: 60
++  min: 1
++  flags:
++  - startup
++  with_legacy: false
++- name: rv_reclaim_batch_objects
++  type: uint
++  level: dev
++  desc: ReplicaVault - vault objects released per transaction
++  long_desc: Release removes this many vault objects (entries, records, or objects of a retired collection) per BlueStore transaction. Read once at OSD start; it changes only how fast expired
++    entries are released, never whether an entry is due.
++  default: 30
++  min: 1
++  flags:
++  - startup
++  with_legacy: false
++- name: rv_reclaim_sleep
++  type: float
++  level: dev
++  desc: ReplicaVault - seconds the reclaimer sleeps between release transactions
++  long_desc: The throttle that keeps release from starving client I/O. Read once at OSD start; it changes only how fast expired
++    entries are released, never whether an entry is due.
++  default: 1.0
++  min: 0
++  flags:
++  - startup
++  with_legacy: false
++- name: rv_reclaim_max_per_pass
++  type: uint
++  level: dev
++  desc: ReplicaVault - vault objects released per reclaimer pass
++  long_desc: The rest wait for the next pass, which follows at once. Read once at OSD start; it changes only how fast expired
++    entries are released, never whether an entry is due.
++  default: 10000
++  min: 1
++  flags:
++  - startup
++  with_legacy: false
++- name: rv_policy_check_interval
++  type: uint
++  level: dev
++  desc: ReplicaVault - seconds between checks of the policy file
++  long_desc: The file is re-read and its ownership and mode re-validated on every check. Read once at OSD start; it changes only how fast expired
++    entries are released, never whether an entry is due.
++  default: 30
++  min: 1
++  flags:
++  - startup
++  with_legacy: false
+ - name: rv_ow_inplace
+   type: str
+   level: dev
+diff --git a/src/os/CMakeLists.txt b/src/os/CMakeLists.txt
+index 5ceda65..405e72f 100644
+--- a/src/os/CMakeLists.txt
++++ b/src/os/CMakeLists.txt
+@@ -1,6 +1,8 @@
+ set(libos_srcs
+   ObjectStore.cc
+   Transaction.cc
++  RVPolicy.cc
++  RVReclaim.cc
+   DBObjectMap.cc
+   memstore/MemStore.cc
+   kstore/KStore.cc
+@@ -28,6 +30,12 @@ if(WITH_BLUESTORE)
+   )
+ endif(WITH_BLUESTORE)
+ 
++# ReplicaVault: the policy file's path is compiled in, never a config option
++set(RV_POLICY_PATH "/etc/ceph/replicavault-policy.conf" CACHE STRING
++  "ReplicaVault reclaimer policy file")
++set_source_files_properties(RVPolicy.cc PROPERTIES
++  COMPILE_DEFINITIONS "RV_POLICY_PATH=\"${RV_POLICY_PATH}\"")
++
+ if(WITH_FUSE)
+   list(APPEND libos_srcs
+     FuseStore.cc)
+diff --git a/src/os/RVGuard.h b/src/os/RVGuard.h
+new file mode 100644
+index 0000000..23232e2
+--- /dev/null
++++ b/src/os/RVGuard.h
+@@ -0,0 +1,40 @@
++// -*- mode:C++; tab-width:8; c-basic-offset:2; indent-tabs-mode:t -*-
++// vim: ts=8 sw=2 smarttab
++/*
++ * ReplicaVault command guard (notes/rc/design.md section 11.9): admin-socket
++ * and tell commands that destroy data or write the meta collection outside
++ * the PG path. Every one is reachable with Ceph credentials alone (tell runs
++ * the admin-socket command set), so the OSD refuses them while retention is
++ * on, which in the rc build is always: delete and PG-level retention have no
++ * off switch.
++ */
++
++#pragma once
++
++#include <string_view>
++
++namespace replicavault {
++
++inline bool command_guarded(std::string_view c)
++{
++  static constexpr std::string_view guarded[] = {
++    "truncobj", "setomapval", "rmomapkey", "setomapheader",
++    "injectdataerr", "injectmdataerr",	// OSD test ops
++    "trim stale osdmaps",		// removes meta objects
++    "bench",				// writes and removes meta objects
++    "bluefs debug_inject_read_zeros",	// corrupts a RocksDB read
++    "abort", "assert",			// crash on demand (CephContext)
++  };
++  for (auto g : guarded) {
++    if (c == g) {
++      return true;
++    }
++  }
++  return false;
++}
++
++constexpr const char *GUARD_REFUSAL =
++  "refused by the ReplicaVault command guard: it destroys data or writes "
++  "the meta collection outside the PG path";
++
++} // namespace replicavault
+diff --git a/src/os/RVPolicy.cc b/src/os/RVPolicy.cc
+new file mode 100644
+index 0000000..41b8ef4
+--- /dev/null
++++ b/src/os/RVPolicy.cc
+@@ -0,0 +1,414 @@
++// -*- mode:C++; tab-width:8; c-basic-offset:2; indent-tabs-mode:t -*-
++// vim: ts=8 sw=2 smarttab
++
++#include "os/RVPolicy.h"
++
++#include <cerrno>
++#include <cstdlib>
++#include <cstring>
++#include <fcntl.h>
++#include <set>
++#include <sstream>
++#include <unistd.h>
++#include <vector>
++
++#ifndef RV_POLICY_PATH
++#define RV_POLICY_PATH "/etc/ceph/replicavault-policy.conf"
++#endif
++
++namespace replicavault {
++
++const char *policy_path()
++{
++  return RV_POLICY_PATH;
++}
++
++namespace {
++
++std::string_view trim(std::string_view s)
++{
++  while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) {
++    s.remove_prefix(1);
++  }
++  while (!s.empty() && (s.back() == ' ' || s.back() == '\t' ||
++			s.back() == '\r')) {
++    s.remove_suffix(1);
++  }
++  return s;
++}
++
++bool parse_uint(std::string_view s, uint64_t *v)
++{
++  if (s.empty() || s.size() > 18) {
++    return false;
++  }
++  uint64_t r = 0;
++  for (char c : s) {
++    if (c < '0' || c > '9') {
++      return false;
++    }
++    r = r * 10 + (c - '0');
++  }
++  *v = r;
++  return true;
++}
++
++bool parse_duration(std::string_view s, uint64_t *secs)
++{
++  uint64_t mult = 1;
++  if (!s.empty()) {
++    switch (s.back()) {
++    case 's': mult = 1; s.remove_suffix(1); break;
++    case 'm': mult = 60; s.remove_suffix(1); break;
++    case 'h': mult = 3600; s.remove_suffix(1); break;
++    case 'd': mult = 86400; s.remove_suffix(1); break;
++    default: break;
++    }
++  }
++  uint64_t v;
++  if (!parse_uint(s, &v) || v > (uint64_t(1) << 40)) {
++    return false;
++  }
++  *secs = v * mult;
++  return true;
++}
++
++bool parse_bool(std::string_view s, bool *b)
++{
++  if (s == "true") {
++    *b = true;
++  } else if (s == "false") {
++    *b = false;
++  } else {
++    return false;
++  }
++  return true;
++}
++
++bool parse_windows(std::string_view s, Windows *w, std::string *why)
++{
++  std::vector<std::string_view> f;
++  while (true) {
++    s = trim(s);
++    if (s.empty()) {
++      break;
++    }
++    auto sp = s.find_first_of(" \t");
++    f.push_back(s.substr(0, sp));
++    if (sp == std::string_view::npos) {
++      break;
++    }
++    s.remove_prefix(sp);
++  }
++  if (f.size() != 3) {
++    *why = "windows needs three durations (T1 T2 T3)";
++    return false;
++  }
++  if (!parse_duration(f[0], &w->t1) || !parse_duration(f[1], &w->t2) ||
++      !parse_duration(f[2], &w->t3)) {
++    *why = "bad duration in windows";
++    return false;
++  }
++  if (w->t1 < w->t2 || w->t1 < w->t3) {
++    *why = "windows must have T1 >= T2 and T1 >= T3";
++    return false;
++  }
++  return true;
++}
++
++} // anonymous namespace
++
++const Windows &Policy::windows_for(int64_t pool) const
++{
++  auto p = pools.find(pool);
++  if (p != pools.end() && p->second.has_windows) {
++    return p->second.windows;
++  }
++  return def;
++}
++
++bool Policy::frozen(int64_t pool) const
++{
++  if (freeze) {
++    return true;
++  }
++  auto p = pools.find(pool);
++  return p != pools.end() && p->second.freeze;
++}
++
++std::string windows_str(const Windows &w)
++{
++  std::ostringstream o;
++  o << w.t1 << "s " << w.t2 << "s " << w.t3 << "s";
++  return o.str();
++}
++
++int parse_policy(std::string_view text, Policy *out, std::string *err)
++{
++  Policy p;
++  enum { NONE, GLOBAL, DEFAULT, POOL } sec = NONE;
++  int64_t pool = -1;
++  std::set<std::string> sections, keys;
++  bool have_version = false, have_default = false;
++  int lineno = 0;
++  auto fail = [&](const std::string &why) {
++    *err = "line " + std::to_string(lineno) + ": " + why;
++    return -EINVAL;
++  };
++  while (!text.empty()) {
++    ++lineno;
++    auto nl = text.find('\n');
++    std::string_view line = text.substr(0, nl);
++    text.remove_prefix(nl == std::string_view::npos ? text.size() : nl + 1);
++    if (auto c = line.find_first_of("#;"); c != std::string_view::npos) {
++      line = line.substr(0, c);
++    }
++    line = trim(line);
++    if (line.empty()) {
++      continue;
++    }
++    if (line.front() == '[') {
++      if (line.back() != ']') {
++	return fail("bad section heading");
++      }
++      std::string h(trim(line.substr(1, line.size() - 2)));
++      if (!sections.insert(h).second) {
++	return fail("duplicate section [" + h + "]");
++      }
++      keys.clear();
++      if (h == "global") {
++	sec = GLOBAL;
++      } else if (h == "default") {
++	sec = DEFAULT;
++	have_default = true;
++      } else if (h.compare(0, 5, "pool ") == 0) {
++	uint64_t id;
++	if (!parse_uint(trim(std::string_view(h).substr(5)), &id) ||
++	    id > uint64_t(INT64_MAX)) {
++	  return fail("bad pool ID in [" + h + "]");
++	}
++	pool = int64_t(id);
++	if (p.pools.count(pool)) {
++	  return fail("duplicate section for pool " + std::to_string(pool));
++	}
++	p.pools[pool];
++	sec = POOL;
++      } else {
++	return fail("unknown section [" + h + "]");
++      }
++      continue;
++    }
++    auto eq = line.find('=');
++    if (eq == std::string_view::npos) {
++      return fail("expected key = value");
++    }
++    std::string key(trim(line.substr(0, eq)));
++    std::string_view val = trim(line.substr(eq + 1));
++    if (sec == NONE) {
++      return fail("key outside a section");
++    }
++    if (!keys.insert(key).second) {
++      return fail("duplicate key " + key);
++    }
++    std::string why;
++    if (sec == GLOBAL && key == "version") {
++      uint64_t v;
++      if (!parse_uint(val, &v) || v != 1) {
++	return fail("version must be 1");
++      }
++      p.version = 1;
++      have_version = true;
++    } else if (sec == GLOBAL && key == "freeze") {
++      if (!parse_bool(val, &p.freeze)) {
++	return fail("freeze must be true or false");
++      }
++    } else if (sec == GLOBAL && key == "vault_warn_ratio") {
++      std::string v(val);
++      char *end = nullptr;
++      errno = 0;
++      double d = strtod(v.c_str(), &end);
++      if (v.empty() || errno || *end || !(d >= 0 && d <= 1)) {
++	return fail("vault_warn_ratio must be in [0, 1]");
++      }
++      p.vault_warn_ratio = d;
++    } else if (sec == DEFAULT && key == "windows") {
++      if (!parse_windows(val, &p.def, &why)) {
++	return fail(why);
++      }
++    } else if (sec == POOL && key == "windows") {
++      if (!parse_windows(val, &p.pools[pool].windows, &why)) {
++	return fail(why);
++      }
++      p.pools[pool].has_windows = true;
++    } else if (sec == POOL && key == "freeze") {
++      if (!parse_bool(val, &p.pools[pool].freeze)) {
++	return fail("freeze must be true or false");
++      }
++    } else {
++      return fail("unknown key " + key);
++    }
++  }
++  if (!have_version) {
++    *err = "no [global] version";
++    return -EINVAL;
++  }
++  if (!have_default) {
++    *err = "no [default] section";
++    return -EINVAL;
++  }
++  *out = std::move(p);
++  return 0;
++}
++
++bool PolicyStamp::operator==(const PolicyStamp &o) const
++{
++  return dev == o.dev && ino == o.ino && size == o.size &&
++    mtime.tv_sec == o.mtime.tv_sec && mtime.tv_nsec == o.mtime.tv_nsec &&
++    ctime.tv_sec == o.ctime.tv_sec && ctime.tv_nsec == o.ctime.tv_nsec;
++}
++
++namespace {
++
++void fill_stamp(const struct stat &s, PolicyStamp *st)
++{
++  st->dev = s.st_dev;
++  st->ino = s.st_ino;
++  st->size = s.st_size;
++  st->mtime = s.st_mtim;
++  st->ctime = s.st_ctim;
++}
++
++} // anonymous namespace
++
++int stat_policy(const std::string &path, PolicyStamp *st)
++{
++  struct stat s;
++  if (::lstat(path.c_str(), &s) < 0) {
++    return -errno;
++  }
++  fill_stamp(s, st);
++  return 0;
++}
++
++int load_policy(const std::string &path, uid_t owner, const std::string &top,
++		Policy *out, PolicyStamp *st, std::string *err)
++{
++  int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
++  if (fd < 0) {
++    int r = -errno;
++    *err = path + ": open: " + strerror(-r);
++    return r;
++  }
++  struct stat s;
++  if (::fstat(fd, &s) < 0) {
++    int r = -errno;
++    ::close(fd);
++    *err = path + ": fstat: " + strerror(-r);
++    return r;
++  }
++  if (!S_ISREG(s.st_mode)) {
++    ::close(fd);
++    *err = path + ": not a regular file";
++    return -EINVAL;
++  }
++  if (s.st_uid != owner) {
++    ::close(fd);
++    *err = path + ": owned by uid " + std::to_string(s.st_uid) +
++      ", not " + std::to_string(owner);
++    return -EPERM;
++  }
++  if (s.st_mode & 022) {
++    ::close(fd);
++    *err = path + ": writable by group or other";
++    return -EPERM;
++  }
++  if (size_t(s.st_size) > POLICY_MAX_BYTES) {
++    ::close(fd);
++    *err = path + ": larger than " + std::to_string(POLICY_MAX_BYTES) +
++      " bytes";
++    return -EFBIG;
++  }
++  // every directory that could swap the file
++  std::string dir = path;
++  while (true) {
++    auto sl = dir.find_last_of('/');
++    if (sl == std::string::npos) {
++      ::close(fd);
++      *err = path + ": not an absolute path";
++      return -EINVAL;
++    }
++    dir = sl == 0 ? std::string("/") : dir.substr(0, sl);
++    struct stat d;
++    if (::stat(dir.c_str(), &d) < 0) {
++      int r = -errno;
++      ::close(fd);
++      *err = dir + ": stat: " + strerror(-r);
++      return r;
++    }
++    if (!S_ISDIR(d.st_mode) || (d.st_uid != 0 && d.st_uid != owner) ||
++	(d.st_mode & 022)) {
++      ::close(fd);
++      *err = dir + ": a parent directory not owned by root, or writable by "
++	"group or other";
++      return -EPERM;
++    }
++    if (dir == top || dir == "/") {
++      break;
++    }
++  }
++  std::string text(s.st_size, '\0');
++  size_t got = 0;
++  while (got < text.size()) {
++    ssize_t n = ::read(fd, text.data() + got, text.size() - got);
++    if (n < 0) {
++      if (errno == EINTR) {
++	continue;
++      }
++      int r = -errno;
++      ::close(fd);
++      *err = path + ": read: " + strerror(-r);
++      return r;
++    }
++    if (n == 0) {
++      break;
++    }
++    got += n;
++  }
++  ::close(fd);
++  text.resize(got);
++  fill_stamp(s, st);
++  std::string why;
++  int r = parse_policy(text, out, &why);
++  if (r < 0) {
++    *err = path + ": " + why;
++  }
++  return r;
++}
++
++std::string policy_changes(const Policy &a, const Policy &b)
++{
++  std::ostringstream o;
++  auto cmp = [&](const std::string &name, const Windows &x, const Windows &y) {
++    if (x == y) {
++      return;
++    }
++    bool shorter = y.t1 < x.t1 || y.t2 < x.t2 || y.t3 < x.t3;
++    o << "policy " << (shorter ? "shortened" : "lengthened") << " pool="
++      << name << " T1 " << x.t1 << "s->" << y.t1 << "s T2 " << x.t2
++      << "s->" << y.t2 << "s T3 " << x.t3 << "s->" << y.t3 << "s\n";
++  };
++  cmp("default", a.def, b.def);
++  std::set<int64_t> ids;
++  for (auto &[id, pp] : a.pools) {
++    ids.insert(id);
++  }
++  for (auto &[id, pp] : b.pools) {
++    ids.insert(id);
++  }
++  for (int64_t id : ids) {
++    cmp(std::to_string(id), a.windows_for(id), b.windows_for(id));
++  }
++  return o.str();
++}
++
++} // namespace replicavault
+diff --git a/src/os/RVPolicy.h b/src/os/RVPolicy.h
+new file mode 100644
+index 0000000..e90c70b
+--- /dev/null
++++ b/src/os/RVPolicy.h
+@@ -0,0 +1,96 @@
++// -*- mode:C++; tab-width:8; c-basic-offset:2; indent-tabs-mode:t -*-
++// vim: ts=8 sw=2 smarttab
++/*
++ * ReplicaVault reclaimer policy file (notes/rc/design.md section 2).
++ *
++ * A root-owned file, at a path compiled into the binary (RV_POLICY_PATH),
++ * sets the retention windows per pool ID. Format, strict INI:
++ *
++ *   [global]
++ *   version = 1
++ *   freeze = false              # true: release nothing on this host
++ *   vault_warn_ratio = 0.30     # warn when vault bytes pass this share
++ *   [default]
++ *   windows = 7d 1d 0           # T1 (primary) T2 (retainer) T3 (other)
++ *   [pool 3]                    # by pool ID, never by name
++ *   windows = 30d 7d 0
++ *   freeze = false
++ *
++ * Durations take s, m, h or d (no suffix: seconds). Any error (an unknown
++ * key or section, a duplicate, a bad value, T1 < T2 or T1 < T3) rejects the
++ * whole file, and the reclaimer then releases nothing (fail closed).
++ */
++
++#pragma once
++
++#include <cstdint>
++#include <map>
++#include <string>
++#include <string_view>
++#include <sys/stat.h>
++
++namespace replicavault {
++
++/// The compiled-in path (cmake RV_POLICY_PATH, default
++/// /etc/ceph/replicavault-policy.conf). Not a config option: an option is
++/// reachable from the MON (notes/rc/design.md section 2.1).
++const char *policy_path();
++constexpr size_t POLICY_MAX_BYTES = 64 << 10;
++
++struct Windows {
++  uint64_t t1 = 0, t2 = 0, t3 = 0;	///< seconds
++  bool operator==(const Windows &o) const {
++    return t1 == o.t1 && t2 == o.t2 && t3 == o.t3;
++  }
++};
++
++struct PoolPolicy {
++  bool has_windows = false;	///< else [default]'s
++  Windows windows;
++  bool freeze = false;
++};
++
++struct Policy {
++  int version = 0;
++  bool freeze = false;
++  double vault_warn_ratio = 0;	///< 0: no warning
++  Windows def;
++  std::map<int64_t, PoolPolicy> pools;
++
++  /// the windows for pool ID `pool`: its own section's, else [default]'s.
++  /// Deleted pools keep their ID's section.
++  const Windows &windows_for(int64_t pool) const;
++  bool frozen(int64_t pool) const;
++};
++
++/// Parse policy text. 0, or -EINVAL with *err saying what is wrong.
++int parse_policy(std::string_view text, Policy *out, std::string *err);
++
++/// What load_policy found besides the policy, for noticing changes.
++struct PolicyStamp {
++  dev_t dev = 0;
++  ino_t ino = 0;
++  off_t size = 0;
++  struct timespec mtime{}, ctime{};
++  bool operator==(const PolicyStamp &o) const;
++};
++
++/// Stat `path` (not following a final symlink); 0 and *st if it exists.
++int stat_policy(const std::string &path, PolicyStamp *st);
++
++/// Open, validate and parse the policy file. The file must be a regular
++/// file (no symlink) owned by uid `owner`, not writable by group or other,
++/// at most POLICY_MAX_BYTES; every directory from its parent up to and
++/// including `top` must be owned by uid 0 or `owner` and not writable by
++/// group or other. Production: owner 0, top "/". 0, or a negative error with
++/// *err saying why (the reclaimer then fails closed).
++int load_policy(const std::string &path, uid_t owner, const std::string &top,
++		Policy *out, PolicyStamp *st, std::string *err);
++
++/// One line per pool section whose windows got shorter or longer from `a` to
++/// `b`, and for [default] ("pool=default"); "" if none changed.
++std::string policy_changes(const Policy &a, const Policy &b);
++
++std::string windows_str(const Windows &w);
++
++} // namespace replicavault
+diff --git a/src/os/RVReclaim.cc b/src/os/RVReclaim.cc
+new file mode 100644
+index 0000000..2b79f0f
+--- /dev/null
++++ b/src/os/RVReclaim.cc
+@@ -0,0 +1,615 @@
++// -*- mode:C++; tab-width:8; c-basic-offset:2; indent-tabs-mode:t -*-
++// vim: ts=8 sw=2 smarttab
++
++#include "os/RVReclaim.h"
++
++#include <algorithm>
++#include <chrono>
++#include <sstream>
++#include <thread>
++
++#include "common/Cond.h"
++#include "common/debug.h"
++#include "common/errno.h"
++#include "include/Context.h"
++#include "include/stringify.h"
++
++#define dout_context cct
++#define dout_subsys ceph_subsys_osd
++#undef dout_prefix
++#define dout_prefix *_dout << "replicavault: "
++
++using std::map;
++using std::string;
++using std::vector;
++using ceph::bufferlist;
++
++namespace replicavault {
++
++const string RECLAIM_RETIRED_KEY = "_rv_retired";
++
++namespace {
++
++constexpr uint64_t NS = 1000000000ull;
++const string NSPACE = "replicavault";
++
++uint64_t sat_add(uint64_t a, uint64_t b)
++{
++  return a > VT_NEVER - b ? VT_NEVER : a + b;
++}
++
++string attr(const map<string, bufferlist, std::less<>> &a, const char *k,
++	    bool *found = nullptr)
++{
++  auto p = a.find(k);
++  if (found) {
++    *found = p != a.end();
++  }
++  return p == a.end() ? string() : p->second.to_str();
++}
++
++uint64_t num(const string &s)
++{
++  return strtoull(s.c_str(), nullptr, 10);
++}
++
++// rv.vt: decimal ns; "unknown" (no vault clock at staging) never expires;
++// absent means an entry from a build before rc, vaulted at legacy_vt
++void set_vt(ReclaimItem *it, bool found, const string &v, uint64_t legacy_vt)
++{
++  if (!found) {
++    it->legacy = true;
++    it->vt = legacy_vt ? legacy_vt : VT_NEVER;
++  } else if (v.empty() || v == "unknown") {
++    it->vt = VT_NEVER;
++  } else {
++    it->vt = num(v);
++  }
++}
++
++string chain_key(int64_t pool, const string &nspace, const string &key,
++		 const string &name)
++{
++  string k = std::to_string(pool);
++  k += '\0';
++  k += nspace;
++  k += '\0';
++  k += key;
++  k += '\0';
++  k += name;
++  return k;
++}
++
++string vt_out(uint64_t v)
++{
++  return v == VT_NEVER ? string("never") : std::to_string(v);
++}
++
++} // anonymous namespace
++
++const char *kind_name(ItemKind k)
++{
++  switch (k) {
++  case ItemKind::DELETE: return "delete";
++  case ItemKind::RECORD: return "record";
++  case ItemKind::STRAY: return "stray";
++  case ItemKind::RECOVERY: return "recovery";
++  case ItemKind::RETIRED: return "retired";
++  }
++  return "unknown";
++}
++
++uint64_t item_window(const ReclaimItem &it, const Windows &w)
++{
++  const string &r = it.role;
++  switch (it.kind) {
++  case ItemKind::RECOVERY:
++  case ItemKind::RETIRED:
++    return w.t1;
++  case ItemKind::STRAY:
++    // rv.stray_lost=0: a stray of an OSD not marked lost since its last
++    // update of the PG; anything else (lost, or a legacy entry) is T1
++    return it.stray_lost == 0 ? w.t2 : w.t1;
++  case ItemKind::DELETE:
++  case ItemKind::RECORD:
++    break;
++  }
++  // the max over the roles the item was retained under (hook 2); a role
++  // that is missing (legacy) or unknown is T1
++  bool primary = r.find("primary") != string::npos;
++  bool retainer = r.find("retainer") != string::npos;
++  bool unknown = r.empty() || r.find("unknown") != string::npos ||
++    (!primary && !retainer);
++  uint64_t win = 0;
++  if (primary || unknown) {
++    win = std::max(win, w.t1);
++  }
++  if (retainer) {
++    win = std::max(win, w.t2);
++  }
++  return win;
++}
++
++int Reclaimer::scan_meta(ObjectStore::CollectionHandle &mch,
++			 uint64_t legacy_vt, vector<ReclaimItem> *items)
++{
++  ghobject_t next;
++  while (true) {
++    vector<ghobject_t> ls;
++    int r = store->collection_list(mch, next, ghobject_t::get_max(), 1024,
++				   &ls, &next);
++    if (r < 0) {
++      lderr(cct) << "reclaim: list meta: " << cpp_strerror(r) << dendl;
++      return r;
++    }
++    for (auto &g : ls) {
++      const string &name = g.hobj.oid.name;
++      if (g.hobj.nspace != NSPACE || name.compare(0, 6, "rvctl_") == 0) {
++	continue;
++      }
++      map<string, bufferlist, std::less<>> a;
++      r = store->getattrs(mch, g, a);
++      if (r < 0) {
++	lderr(cct) << "reclaim: getattrs " << g << ": " << cpp_strerror(r)
++		   << dendl;
++	continue;
++      }
++      ReclaimItem it;
++      it.coll = coll_t::meta();
++      it.oid = g;
++      bool vt_found = false;
++      string vt = attr(a, "rv.vt", &vt_found);
++      it.role = attr(a, "rv.role");
++      if (name.compare(0, 6, "rvow1_") == 0) {
++	it.kind = ItemKind::RECORD;
++	it.pool = strtoll(attr(a, "rv.ow.pool").c_str(), nullptr, 10);
++	it.chain = chain_key(it.pool, attr(a, "rv.ow.nspace"),
++			     attr(a, "rv.ow.key"), attr(a, "rv.ow.oid"));
++	it.epoch = num(attr(a, "rv.ow.epoch"));
++	it.epoch_seconds = num(attr(a, "rv.ow.epoch_seconds"));
++	set_vt(&it, vt_found, vt, legacy_vt);
++	it.order = it.epoch * it.epoch_seconds * NS;
++	if (it.vt != VT_NEVER && !it.epoch_seconds) {
++	  it.vt = VT_NEVER;	// not a record this build understands
++	}
++      } else if (name.compare(0, 4, "rv1_") == 0) {
++	string kind = attr(a, "rv.kind");
++	string path = attr(a, "rv.path");
++	if (kind == "recovery" || (kind.empty() && path == "recovery")) {
++	  it.kind = ItemKind::RECOVERY;
++	} else if (kind == "stray" || (kind.empty() && path == "pgremove")) {
++	  it.kind = ItemKind::STRAY;
++	} else {
++	  it.kind = ItemKind::DELETE;
++	}
++	it.pool = strtoll(attr(a, "rv.pool").c_str(), nullptr, 10);
++	it.chain = chain_key(it.pool, attr(a, "rv.nspace"), attr(a, "rv.key"),
++			     attr(a, "rv.oid"));
++	bool sl_found = false;
++	string sl = attr(a, "rv.stray_lost", &sl_found);
++	it.stray_lost = sl_found ? int(num(sl)) : -1;
++	set_vt(&it, vt_found, vt, legacy_vt);
++	it.order = it.vt;
++      } else {
++	// a vault object this build does not know: never released
++	it.vt = VT_NEVER;
++	it.chain = name;
++      }
++      struct stat st;
++      if (store->stat(mch, g, &st) == 0) {
++	it.size = st.st_size;
++      }
++      items->push_back(std::move(it));
++    }
++    if (ls.empty() || next.is_max()) {
++      return 0;
++    }
++  }
++}
++
++int Reclaimer::scan_retired(uint64_t legacy_vt, vector<ReclaimItem> *items)
++{
++  vector<coll_t> colls;
++  int r = store->list_collections(colls);
++  if (r < 0) {
++    return r;
++  }
++  for (auto &c : colls) {
++    spg_t pgid;
++    if (!c.is_pg(&pgid)) {
++      continue;
++    }
++    auto ch = store->open_collection(c);
++    if (!ch) {
++      continue;
++    }
++    const ghobject_t pgmeta = pgid.make_pgmeta_oid();
++    map<string, bufferlist> vals;
++    if (store->omap_get_values(ch, pgmeta, {RECLAIM_RETIRED_KEY}, &vals) != 0 ||
++	vals.size() != 1) {
++      continue;
++    }
++    // the marker: key=value lines (osd/ReplicaVault.cc retire_marker)
++    map<string, string> m;
++    std::istringstream in(vals.begin()->second.to_str());
++    string line;
++    while (std::getline(in, line)) {
++      auto eq = line.find('=');
++      if (eq != string::npos) {
++	m[line.substr(0, eq)] = line.substr(eq + 1);
++      }
++    }
++    ReclaimItem base;
++    base.kind = ItemKind::RETIRED;
++    base.coll = c;
++    base.pool = m.count("pool") ? strtoll(m["pool"].c_str(), nullptr, 10)
++				: int64_t(pgid.pool());
++    base.role = "retired";
++    set_vt(&base, m.count("vt") > 0, m.count("vt") ? m["vt"] : string(),
++	   legacy_vt);
++    base.order = base.vt;
++    // the collection itself, as an item without an object: removed (with
++    // pgmeta) once nothing else is left in it
++    {
++      ReclaimItem it = base;
++      it.oid = pgmeta;
++      it.chain = "\x01coll\x01" + stringify(c);
++      items->push_back(std::move(it));
++    }
++    ghobject_t next;
++    while (true) {
++      vector<ghobject_t> ls;
++      r = store->collection_list(ch, next, ghobject_t::get_max(), 1024, &ls,
++				 &next);
++      if (r < 0) {
++	lderr(cct) << "reclaim: list " << c << ": " << cpp_strerror(r) << dendl;
++	break;
++      }
++      for (auto &g : ls) {
++	if (g == pgmeta) {
++	  continue;
++	}
++	ReclaimItem it = base;
++	it.oid = g;
++	it.chain = chain_key(g.hobj.pool, g.hobj.nspace, g.hobj.get_key(),
++			     g.hobj.oid.name);
++	struct stat st;
++	if (store->stat(ch, g, &st) == 0) {
++	  it.size = st.st_size;
++	}
++	items->push_back(std::move(it));
++      }
++      if (ls.empty() || next.is_max()) {
++	break;
++      }
++    }
++  }
++  return 0;
++}
++
++void Reclaimer::compute_expiry(const Policy &policy, vector<ReclaimItem> *items)
++{
++  for (auto &it : *items) {
++    it.window = item_window(it, policy.windows_for(it.pool));
++    it.own_expiry = it.vt == VT_NEVER ? VT_NEVER
++				      : sat_add(it.vt, it.window * NS);
++  }
++  // the chain rule: by chain, oldest first; items of equal age share the
++  // max of their group, so neither can outlive the other
++  vector<ReclaimItem*> v;
++  v.reserve(items->size());
++  for (auto &it : *items) {
++    v.push_back(&it);
++  }
++  std::sort(v.begin(), v.end(), [](const ReclaimItem *a, const ReclaimItem *b) {
++    return a->chain != b->chain ? a->chain < b->chain : a->order < b->order;
++  });
++  size_t i = 0;
++  while (i < v.size()) {
++    uint64_t run = 0;
++    size_t j = i;
++    while (j < v.size() && v[j]->chain == v[i]->chain) {
++      size_t k = j;
++      uint64_t grp = run;
++      while (k < v.size() && v[k]->chain == v[j]->chain &&
++	     v[k]->order == v[j]->order) {
++	grp = std::max(grp, v[k]->own_expiry);
++	++k;
++      }
++      for (size_t x = j; x < k; ++x) {
++	v[x]->expiry = grp;
++      }
++      run = grp;
++      j = k;
++    }
++    i = j;
++  }
++}
++
++int Reclaimer::scan(const Policy &policy, uint64_t now_vt, uint64_t legacy_vt,
++		    vector<ReclaimItem> *items)
++{
++  auto mch = store->open_collection(coll_t::meta());
++  if (mch) {
++    int r = scan_meta(mch, legacy_vt, items);
++    if (r < 0) {
++      return r;
++    }
++  }
++  int r = scan_retired(legacy_vt, items);
++  if (r < 0) {
++    return r;
++  }
++  compute_expiry(policy, items);
++  return 0;
++}
++
++int Reclaimer::release(const vector<const ReclaimItem*> &batch,
++		       uint64_t now_vt, PassStats *st)
++{
++  if (batch.empty()) {
++    return 0;
++  }
++  const coll_t c = batch.front()->coll;
++  auto ch = store->open_collection(c);
++  if (!ch) {
++    return -ENOENT;
++  }
++  if (c != coll_t::meta()) {
++    // R0 does not cover a retired collection (a PG collection): without
++    // RELEASE, every remove would become a new overwrite record
++    store->set_rv_role(ch, ObjectStore::RV_ROLE_RELEASE);
++  }
++  ObjectStore::Transaction t;
++  uint64_t bytes = 0;
++  std::ostringstream lines;
++  for (auto *it : batch) {
++    ceph_assert(it->coll == c);
++    t.remove(c, it->oid);
++    bytes += it->size;
++    if (it->kind != ItemKind::RETIRED) {
++      lines << "released path=release_" << kind_name(it->kind)
++	    << " pool=" << it->pool << " vname=" << it->oid.hobj.oid.name
++	    << " kind=" << kind_name(it->kind)
++	    << " role=" << (it->role.empty() ? "-" : it->role)
++	    << " vt=" << vt_out(it->vt) << (it->legacy ? " legacy=1" : "")
++	    << " window=" << it->window << " expiry=" << vt_out(it->expiry)
++	    << " now_vt=" << now_vt << " bytes=" << it->size
++	    << " objects=1\n";
++    }
++  }
++  if (batch.front()->kind == ItemKind::RETIRED) {
++    const ReclaimItem *f = batch.front();
++    lines << "released path=release_retired pool=" << f->pool
++	  << " coll=" << c << " kind=retired role=retired vt="
++	  << vt_out(f->vt) << (f->legacy ? " legacy=1" : "")
++	  << " window=" << f->window << " expiry=" << vt_out(f->expiry)
++	  << " now_vt=" << now_vt << " bytes=" << bytes
++	  << " objects=" << batch.size() << "\n";
++  }
++  // logged from the commit callback: the line means the release is durable
++  C_SaferCond done;
++  t.register_on_commit(new LambdaContext(
++    [cct = cct, msg = lines.str()](int r) {
++      std::istringstream in(msg);
++      string l;
++      while (std::getline(in, l)) {
++	ldout(cct, 1) << l << " r=" << r << dendl;
++      }
++    }));
++  t.register_on_commit(&done);
++  int r = store->queue_transaction(ch, std::move(t));
++  if (r < 0) {
++    lderr(cct) << "reclaim: queue release txc on " << c << ": "
++	       << cpp_strerror(r) << dendl;
++    return r;
++  }
++  done.wait();
++  for (auto *it : batch) {
++    ++st->released_by_kind[kind_name(it->kind)];
++  }
++  st->released += batch.size();
++  st->released_bytes += bytes;
++  return 0;
++}
++
++int Reclaimer::finish_collection(const coll_t &c, uint64_t now_vt,
++				 PassStats *st)
++{
++  auto ch = store->open_collection(c);
++  if (!ch) {
++    return -ENOENT;
++  }
++  spg_t pgid;
++  ceph_assert(c.is_pg(&pgid));
++  const ghobject_t pgmeta = pgid.make_pgmeta_oid();
++  vector<ghobject_t> ls;
++  ghobject_t next;
++  int r = store->collection_list(ch, ghobject_t(), ghobject_t::get_max(), 2,
++				 &ls, &next);
++  if (r < 0) {
++    return r;
++  }
++  for (auto &g : ls) {
++    if (g != pgmeta) {
++      return 0;	// objects left: a later pass
++    }
++  }
++  store->set_rv_role(ch, ObjectStore::RV_ROLE_RELEASE);
++  // the marker goes last, with pgmeta (PG info and log) and the collection,
++  // as vanilla PG::do_delete_work ends (PGLog::clear_info_log)
++  ObjectStore::Transaction t;
++  t.remove(c, pgmeta);
++  t.remove_collection(c);
++  C_SaferCond done;
++  t.register_on_commit(new LambdaContext(
++    [cct = cct, c, now_vt](int r) {
++      ldout(cct, 1) << "released path=release_retired coll=" << c
++		    << " kind=retired done now_vt=" << now_vt << " r=" << r
++		    << dendl;
++    }));
++  t.register_on_commit(&done);
++  r = store->queue_transaction(ch, std::move(t));
++  if (r < 0) {
++    return r;
++  }
++  done.wait();
++  ++st->collections_removed;
++  return 0;
++}
++
++uint64_t vault_allocated(ObjectStore *store, const std::set<int64_t> &pools)
++{
++  uint64_t total = 0;
++  store_statfs_t s;
++  bool per_pool_omap = false;
++  if (store->pool_statfs(uint64_t(-1) /* META_POOL_ID */, &s,
++			 &per_pool_omap) == 0) {
++    total += s.allocated;
++  }
++  for (int64_t p : pools) {
++    s = store_statfs_t();
++    if (store->pool_statfs(uint64_t(p), &s, &per_pool_omap) == 0) {
++      total += s.allocated;
++    }
++  }
++  return total;
++}
++
++int Reclaimer::pass(const Policy *policy, PassStats *st,
++		    const std::atomic<bool> *stop)
++{
++  *st = PassStats();
++  ObjectStore::rv_clock_info_t ci;
++  if (!policy || store->rv_clock_info(&ci) < 0 || !ci.started) {
++    st->failed_closed = true;
++    return 0;
++  }
++  const uint64_t now = store->rv_vault_time();
++  if (!now) {
++    st->failed_closed = true;
++    return 0;
++  }
++  vector<ReclaimItem> items;
++  int r = scan(*policy, now, ci.legacy_vt, &items);
++  if (r < 0) {
++    return r;
++  }
++  st->items = items.size();
++  for (auto &it : items) {
++    if (it.kind == ItemKind::RETIRED) {
++      st->retired_pools.insert(it.pool);
++    }
++  }
++
++  // Releasable: due, not frozen, not a record of the current or previous
++  // epoch, and every older item of its chain releasable too
++  const uint64_t epoch_floor =
++    (ci.epoch > 0 ? ci.epoch - 1 : 0) * ci.epoch_seconds * NS;
++  vector<const ReclaimItem*> v;
++  for (auto &it : items) {
++    if (it.vt == VT_NEVER) {
++      ++st->unknown_vt;
++    }
++    v.push_back(&it);
++  }
++  std::sort(v.begin(), v.end(), [](const ReclaimItem *a, const ReclaimItem *b) {
++    return a->chain != b->chain ? a->chain < b->chain : a->order < b->order;
++  });
++  vector<const ReclaimItem*> go;
++  map<coll_t, bool> coll_due;	// retired collection -> its marker is due
++  string held_chain;
++  for (auto *it : v) {
++    const bool is_coll_item = it->kind == ItemKind::RETIRED &&
++      it->oid.is_pgmeta();
++    if (it->expiry > now) {
++      if (it->expiry < st->next_due) {
++	st->next_due = it->expiry;
++      }
++      if (it->own_expiry <= now) {
++	++st->held_chain;
++      }
++      held_chain = it->chain;
++      continue;
++    }
++    ++st->due;
++    if (policy->frozen(it->pool)) {
++      ++st->held_frozen;
++      held_chain = it->chain;
++      continue;
++    }
++    if (it->kind == ItemKind::RECORD && it->order >= epoch_floor) {
++      ++st->held_epoch;
++      uint64_t when = sat_add(it->order, 2 * it->epoch_seconds * NS);
++      st->next_due = std::min(st->next_due, when);
++      held_chain = it->chain;
++      continue;
++    }
++    if (it->chain == held_chain) {
++      continue;	// an older item of this chain is held
++    }
++    if (is_coll_item) {
++      coll_due[it->coll] = true;
++      continue;
++    }
++    go.push_back(it);
++  }
++
++  // release, in batches per collection, under the throttle
++  std::sort(go.begin(), go.end(), [](const ReclaimItem *a, const ReclaimItem *b) {
++    return a->coll != b->coll ? a->coll < b->coll : a->order < b->order;
++  });
++  size_t i = 0;
++  uint64_t done_n = 0;
++  bool first = true;
++  while (i < go.size()) {
++    if ((stop && stop->load()) || done_n >= cfg.max_per_pass) {
++      st->truncated = true;
++      break;
++    }
++    vector<const ReclaimItem*> batch;
++    while (i < go.size() && batch.size() < cfg.batch_objects &&
++	   (batch.empty() || go[i]->coll == batch.front()->coll) &&
++	   done_n + batch.size() < cfg.max_per_pass) {
++      batch.push_back(go[i++]);
++    }
++    if (!first && cfg.sleep_ns) {
++      // interruptible sleep between release txcs
++      uint64_t left = cfg.sleep_ns;
++      while (left && !(stop && stop->load())) {
++	uint64_t step = std::min<uint64_t>(left, 100000000ull);
++	std::this_thread::sleep_for(std::chrono::nanoseconds(step));
++	left -= step;
++      }
++    }
++    first = false;
++    r = release(batch, now, st);
++    if (r < 0) {
++      return r;
++    }
++    done_n += batch.size();
++  }
++  if (!st->truncated) {
++    for (auto &[c, due] : coll_due) {
++      if (stop && stop->load()) {
++	break;
++      }
++      r = finish_collection(c, now, st);
++      if (r < 0) {
++	lderr(cct) << "reclaim: finish " << c << ": " << cpp_strerror(r)
++		   << dendl;
++      }
++    }
++  }
++  ldout(cct, 5) << "reclaim pass: items=" << st->items << " due=" << st->due
++		<< " released=" << st->released << " bytes="
++		<< st->released_bytes << " collections_removed="
++		<< st->collections_removed << " held_chain=" << st->held_chain
++		<< " held_frozen=" << st->held_frozen << " held_epoch="
++		<< st->held_epoch << " unknown_vt=" << st->unknown_vt
++		<< " next_due=" << vt_out(st->next_due) << " now_vt=" << now
++		<< (st->truncated ? " truncated" : "") << dendl;
++  return 0;
++}
++
++} // namespace replicavault
+diff --git a/src/os/RVReclaim.h b/src/os/RVReclaim.h
+new file mode 100644
+index 0000000..2b3f916
+--- /dev/null
++++ b/src/os/RVReclaim.h
+@@ -0,0 +1,135 @@
++// -*- mode:C++; tab-width:8; c-basic-offset:2; indent-tabs-mode:t -*-
++// vim: ts=8 sw=2 smarttab
++/*
++ * ReplicaVault reclaimer (notes/rc/design.md section 4): release of vault
++ * entries whose window has expired, and never before. Only the ObjectStore
++ * interface is used; the OSD hosts the thread that runs passes (OSD.cc), and
++ * the unit tests run passes directly (RVReclaimTest).
++ *
++ * Items:
++ *  - deleted-object entries ("rv1_*" in the meta collection's vault
++ *    namespace): kind delete, recovery or stray;
++ *  - overwrite records ("rvow1_*");
++ *  - the objects of retired collections (PG collections of deleted pools,
++ *    pgmeta carrying the _rv_retired marker).
++ *
++ * Expiry is computed on every pass from the policy and each item's stored
++ * vault time and role (hook 1). An item's window is the maximum over the
++ * rules that apply (hook 2): the fixed rule, and the chain rule
++ *   effective_expiry(item) = max(own expiry, effective expiry of every older
++ *                                item of the same object on this OSD)
++ * grouped by object name (pool, nspace, key, name), not by nid, so that
++ * restore of any state not yet expired still finds every newer item.
++ */
++
++#pragma once
++
++#include <atomic>
++#include <cstdint>
++#include <functional>
++#include <map>
++#include <set>
++#include <string>
++#include <vector>
++
++#include "common/ceph_context.h"
++#include "os/ObjectStore.h"
++#include "os/RVPolicy.h"
++
++namespace replicavault {
++
++/// Vault time that never comes: unknown vault time, or a frozen pool.
++constexpr uint64_t VT_NEVER = UINT64_MAX;
++
++/// Name of the retired-collection marker (osd/ReplicaVault.cc RETIRED_KEY).
++extern const std::string RECLAIM_RETIRED_KEY;
++
++struct ReclaimConfig {
++  /// objects per release txc. No omap-key limit: BlueStore clears a
++  /// removed onode's omap with one range delete (_do_omap_clear)
++  uint64_t batch_objects = 30;
++  uint64_t sleep_ns = 1000000000ull;	///< between release txcs
++  uint64_t max_per_pass = 10000;	///< objects released per pass
++};
++
++enum class ItemKind { DELETE, RECORD, STRAY, RECOVERY, RETIRED };
++const char *kind_name(ItemKind k);
++
++struct ReclaimItem {
++  ItemKind kind = ItemKind::DELETE;
++  coll_t coll;			///< meta, or the retired collection
++  ghobject_t oid;
++  int64_t pool = -1;		///< the user pool the item belongs to
++  std::string chain;		///< chain key (pool, nspace, key, name)
++  uint64_t vt = 0;		///< vault time, ns; VT_NEVER if unknown
++  uint64_t order = 0;		///< age within the chain: records by epoch
++				///< start, the rest by vt (ns)
++  std::string role;		///< rv.role, "" for legacy entries
++  int stray_lost = -1;		///< rv.stray_lost, -1 if absent
++  uint64_t epoch = 0;		///< records: epoch number
++  uint64_t epoch_seconds = 0;	///< records: epoch length
++  bool legacy = false;		///< no rv.vt: vt = legacy_vt
++  uint64_t size = 0;		///< logical size, for the log
++  uint64_t window = 0;		///< seconds, set by the pass
++  uint64_t own_expiry = 0;	///< ns, set by the pass
++  uint64_t expiry = 0;		///< effective expiry, ns, set by the pass
++};
++
++/// The window (seconds) of an item under `w` (notes/rc/design.md 2.2):
++/// T1 for the primary, recovery deletes, retired collections, lost strays,
++/// and anything without a known role; T2 for the retainer and other strays;
++/// the maximum over the roles a record saw.
++uint64_t item_window(const ReclaimItem &it, const Windows &w);
++
++struct PassStats {
++  uint64_t items = 0;		///< scanned
++  uint64_t due = 0;		///< effective expiry reached
++  uint64_t released = 0;	///< objects released this pass
++  uint64_t released_bytes = 0;	///< logical bytes
++  std::map<std::string, uint64_t> released_by_kind;
++  uint64_t held_chain = 0;	///< own expiry reached, held by the chain rule
++  uint64_t held_frozen = 0;	///< due, but frozen
++  uint64_t held_epoch = 0;	///< due records of the current or previous epoch
++  uint64_t unknown_vt = 0;	///< items with an unknown vault time
++  uint64_t collections_removed = 0;
++  uint64_t next_due = VT_NEVER;	///< earliest effective expiry not yet released
++  bool failed_closed = false;	///< no policy, or no vault clock: nothing released
++  bool truncated = false;	///< max_per_pass reached, or stopped
++  std::set<int64_t> retired_pools;	///< pools with retired collections left
++};
++
++/// Bytes the vault holds on this store: allocated in the meta pool (entries
++/// and records; osdmaps too, which are small) and in every pool that has
++/// retired collections left. For the vault warning (design section 5).
++uint64_t vault_allocated(ObjectStore *store, const std::set<int64_t> &pools);
++
++class Reclaimer {
++public:
++  Reclaimer(CephContext *cct, ObjectStore *store, ReclaimConfig cfg)
++    : cct(cct), store(store), cfg(cfg) {}
++
++  /// Scan every item and compute effective expiries, without releasing.
++  int scan(const Policy &policy, uint64_t now_vt, uint64_t legacy_vt,
++	   std::vector<ReclaimItem> *items);
++
++  /// One pass: scan, then release what is due, oldest first within each
++  /// chain, under the throttle. `policy` nullptr means fail closed: nothing
++  /// is released. `stop`, if set, ends the pass between txcs.
++  int pass(const Policy *policy, PassStats *st,
++	   const std::atomic<bool> *stop = nullptr);
++
++private:
++  CephContext *cct;
++  ObjectStore *store;
++  ReclaimConfig cfg;
++
++  int scan_meta(ObjectStore::CollectionHandle &mch, uint64_t legacy_vt,
++		std::vector<ReclaimItem> *items);
++  int scan_retired(uint64_t legacy_vt, std::vector<ReclaimItem> *items);
++  void compute_expiry(const Policy &policy, std::vector<ReclaimItem> *items);
++  int release(const std::vector<const ReclaimItem*> &batch, uint64_t now_vt,
++	      PassStats *st);
++  int finish_collection(const coll_t &c, uint64_t now_vt, PassStats *st);
++};
++
++} // namespace replicavault
+diff --git a/src/os/bluestore/BlueFS.cc b/src/os/bluestore/BlueFS.cc
+index c455750..9480dc7 100644
+--- a/src/os/bluestore/BlueFS.cc
++++ b/src/os/bluestore/BlueFS.cc
+@@ -11,6 +11,7 @@
+ #include "Allocator.h"
+ #include "include/ceph_assert.h"
+ #include "common/admin_socket.h"
++#include "os/RVGuard.h"
+ 
+ #define dout_context cct
+ #define dout_subsys ceph_subsys_bluefs
+@@ -174,7 +175,9 @@ private:
+       f->close_section();
+       f->flush(out);
+     } else if (command == "bluefs debug_inject_read_zeros") {
+-      bluefs->inject_read_zeros++;
++      // ReplicaVault command guard (os/RVGuard.h): corrupts a RocksDB read
++      errss << command << ": " << replicavault::GUARD_REFUSAL << std::endl;
++      return -EPERM;
+     } else {
+       errss << "Invalid command" << std::endl;
+       return -ENOSYS;
+diff --git a/src/osd/OSD.cc b/src/osd/OSD.cc
+index beb7e60..a5d486c 100644
+--- a/src/osd/OSD.cc
++++ b/src/osd/OSD.cc
+@@ -156,6 +156,9 @@
+ 
+ #include "osd_tracer.h"
+ #include "osd/ReplicaVault.h"
++#include "os/RVPolicy.h"
++#include "os/RVReclaim.h"
++#include "os/RVGuard.h"
+ 
+ 
+ #define dout_context cct
+@@ -2707,6 +2710,14 @@ void OSD::asok_command(
+   stringstream ss;   // stderr error message stream
+   bufferlist outbl;  // if empty at end, we'll dump formatter as output
+ 
++  if (replicavault::command_guarded(prefix)) {
++    ss << prefix << ": " << replicavault::GUARD_REFUSAL;
++    clog->warn() << "replicavault: " << ss.str();
++    dout(0) << "replicavault: " << ss.str() << dendl;
++    ret = -EPERM;
++    goto out;
++  }
++
+   // --- PG commands are routed here to PG::do_command ---
+   if (prefix == "pg" ||
+       prefix == "query" ||
+@@ -3555,6 +3566,12 @@ public:
+ 	   bufferlist& out) override {
+     int r = 0;
+     stringstream outss;
++    if (replicavault::command_guarded(command)) {
++      errss << command << ": " << replicavault::GUARD_REFUSAL;
++      service->clog->warn() << "replicavault: " << command << ": "
++			    << replicavault::GUARD_REFUSAL;
++      return -EPERM;
++    }
+     try {
+       test_ops(service, store, command, cmdmap, outss);
+       out.append(outss);
+@@ -3946,6 +3963,7 @@ int OSD::init()
+ 
+   // load up pgs (as they previously existed)
+   load_pgs();
++  rv_reclaim_start();
+ 
+   dout(2) << "superblock: I am osd." << superblock.whoami << dendl;
+ 
+@@ -4577,6 +4595,8 @@ PerfCounters* OSD::create_recoverystate_perf()
+ 
+ int OSD::shutdown()
+ {
++  // ReplicaVault: no release txc may be in flight once the store goes down
++  rv_reclaim_stop();
+   // vstart overwrites osd_fast_shutdown value in the conf file -> force the value here!
+   //cct->_conf->osd_fast_shutdown = true;
+ 
+@@ -5404,6 +5424,150 @@ void OSD::load_pgs()
+   dout(0) << __func__ << " opened " << num << " pgs" << dendl;
+ }
+ 
++void OSD::rv_reclaim_start()
++{
++  rv_reclaim_stopping = false;
++  rv_reclaim_thread = std::thread([this] {
++    ceph_pthread_setname("rv_reclaim");
++    rv_reclaim_entry();
++  });
++}
++
++void OSD::rv_reclaim_stop()
++{
++  {
++    std::lock_guard l(rv_reclaim_lock);
++    rv_reclaim_stopping = true;
++    rv_reclaim_cond.notify_all();
++  }
++  if (rv_reclaim_thread.joinable()) {
++    rv_reclaim_thread.join();
++  }
++}
++
++void OSD::rv_reclaim_entry()
++{
++  using namespace replicavault;
++  ReclaimConfig cfg;
++  cfg.batch_objects = std::max<uint64_t>(
++    1, cct->_conf.get_val<uint64_t>("rv_reclaim_batch_objects"));
++  cfg.sleep_ns = uint64_t(cct->_conf.get_val<double>("rv_reclaim_sleep") * 1e9);
++  cfg.max_per_pass = std::max<uint64_t>(
++    1, cct->_conf.get_val<uint64_t>("rv_reclaim_max_per_pass"));
++  const uint64_t interval_s = std::max<uint64_t>(
++    1, cct->_conf.get_val<uint64_t>("rv_reclaim_interval"));
++  const uint64_t check_s = std::max<uint64_t>(
++    1, cct->_conf.get_val<uint64_t>("rv_policy_check_interval"));
++  constexpr uint64_t NS = 1000000000ull;
++  constexpr uint64_t FAIL_LOG_S = 600;	// repeat the fail-closed error
++  Reclaimer rc(cct, store.get(), cfg);
++  std::optional<Policy> policy, last_good;
++  PolicyStamp stamp;
++  string fail_err;
++  auto mono = [] { return uint64_t(ceph::mono_clock::now().time_since_epoch().count()); };
++  uint64_t fail_logged = 0, next_pass = 0, warn_logged = 0;
++  uint64_t next_due = VT_NEVER;
++  dout(1) << "replicavault: reclaimer started, policy " << policy_path()
++	  << ", pass interval " << interval_s << " s, policy check " << check_s
++	  << " s, batch " << cfg.batch_objects << ", sleep " << cfg.sleep_ns
++	  << " ns, max " << cfg.max_per_pass << " per pass" << dendl;
++  while (!rv_reclaim_stopping) {
++    // the policy, re-validated on every check: a chmod or a parent
++    // directory change must fail closed even if the file is unchanged
++    Policy np;
++    PolicyStamp ns;
++    string err;
++    bool changed = false;
++    if (load_policy(policy_path(), 0, "/", &np, &ns, &err) < 0) {
++      if (policy || err != fail_err || mono() - fail_logged >= FAIL_LOG_S * NS) {
++	clog->error() << "replicavault: policy " << err
++		      << "; releasing nothing (fail closed)";
++	derr << "replicavault: policy " << err << "; releasing nothing (fail closed)"
++	     << dendl;
++	fail_logged = mono();
++      }
++      fail_err = err;
++      policy.reset();
++    } else {
++      if (!policy || !(ns == stamp)) {
++	const Policy &prev = policy ? *policy : (last_good ? *last_good : np);
++	string ch = policy_changes(prev, np);
++	std::istringstream in(ch);
++	string line;
++	while (std::getline(in, line)) {
++	  // root may change windows; it is trusted, and logged
++	  if (line.find("shortened") != string::npos) {
++	    clog->warn() << "replicavault: " << line;
++	  } else {
++	    clog->info() << "replicavault: " << line;
++	  }
++	  dout(0) << "replicavault: " << line << dendl;
++	}
++	if (!policy) {
++	  clog->info() << "replicavault: policy " << policy_path()
++		       << " loaded: default windows " << windows_str(np.def)
++		       << ", " << np.pools.size() << " pool sections"
++		       << (np.freeze ? ", frozen" : "");
++	}
++	if (policy && policy->freeze != np.freeze) {
++	  clog->warn() << "replicavault: policy " << (np.freeze ? "frozen" : "unfrozen");
++	}
++	changed = true;
++      }
++      policy = np;
++      last_good = np;
++      stamp = ns;
++      fail_err.clear();
++    }
++    const uint64_t vt = store->rv_vault_time();
++    if (mono() >= next_pass || changed || (vt && vt >= next_due)) {
++      PassStats st;
++      int r = rc.pass(policy ? &*policy : nullptr, &st, &rv_reclaim_stopping);
++      if (r < 0) {
++	derr << "replicavault: reclaim pass: " << cpp_strerror(r) << dendl;
++      }
++      next_due = st.next_due;
++      next_pass = st.truncated ? 0 : mono() + interval_s * NS;
++      // the vault warning (fail-closed (a), design section 5): Ceph's own
++      // full handling stays in charge; nothing is released early for space
++      if (policy && policy->vault_warn_ratio > 0 && !st.failed_closed) {
++	store_statfs_t sf;
++	if (store->statfs(&sf) == 0 && sf.total) {
++	  uint64_t vb = vault_allocated(store.get(), st.retired_pools);
++	  double ratio = double(vb) / double(sf.total);
++	  if (ratio > policy->vault_warn_ratio &&
++	      mono() - warn_logged >= FAIL_LOG_S * NS) {
++	    clog->warn() << "replicavault: vault holds " << byte_u_t(vb)
++			 << " (" << int(ratio * 100) << "% of "
++			 << byte_u_t(sf.total) << "), above vault_warn_ratio "
++			 << policy->vault_warn_ratio;
++	    warn_logged = mono();
++	  }
++	}
++      }
++      if (st.released || st.collections_removed) {
++	dout(1) << "replicavault: reclaim pass released " << st.released
++		<< " objects, " << st.released_bytes << " bytes, "
++		<< st.collections_removed << " collections; " << st.due
++		<< " due, " << st.held_frozen << " frozen, " << st.held_chain
++		<< " held by chain" << dendl;
++      }
++      if (st.truncated) {
++	continue;
++      }
++    }
++    // sleep until the next check, pass or expiry, whichever comes first
++    uint64_t wait_s = std::min(check_s, interval_s);
++    if (vt && next_due != VT_NEVER && next_due > vt) {
++      wait_s = std::min<uint64_t>(wait_s, (next_due - vt) / NS + 1);
++    }
++    std::unique_lock l(rv_reclaim_lock);
++    rv_reclaim_cond.wait_for(l, std::chrono::seconds(wait_s),
++			     [this] { return rv_reclaim_stopping.load(); });
++  }
++  dout(1) << "replicavault: reclaimer stopped" << dendl;
++}
++
+ void OSD::rv_remove_or_retire(spg_t pgid, coll_t c, const char *trigger)
+ {
+   if (!c.is_pg() || get_osdmap()->have_pg_pool(pgid.pool())) {
+diff --git a/src/osd/OSD.h b/src/osd/OSD.h
+index f82d789..019723e 100644
+--- a/src/osd/OSD.h
++++ b/src/osd/OSD.h
+@@ -44,7 +44,9 @@
+ #include <atomic>
+ #include <map>
+ #include <memory>
++#include <optional>
+ #include <string>
++#include <thread>
+ 
+ #include "include/unordered_map.h"
+ 
+@@ -1791,6 +1793,18 @@ protected:
+   /// is gone from the current map, remove anything else as vanilla does.
+   void rv_remove_or_retire(spg_t pgid, coll_t c, const char *trigger);
+ 
++  /// ReplicaVault reclaimer (notes/rc/design.md section 1.3): one thread,
++  /// started once the PGs are loaded and stopped first at shutdown. Its
++  /// authority is the root-owned policy file and the store's vault clock;
++  /// there is no command that releases anything.
++  std::thread rv_reclaim_thread;
++  ceph::mutex rv_reclaim_lock = ceph::make_mutex("OSD::rv_reclaim_lock");
++  ceph::condition_variable rv_reclaim_cond;
++  std::atomic<bool> rv_reclaim_stopping{false};
++  void rv_reclaim_start();
++  void rv_reclaim_stop();
++  void rv_reclaim_entry();
++
+   epoch_t last_pg_create_epoch;
+ 
+   void split_pgs(
+-- 
+2.43.0
+

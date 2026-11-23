@@ -1,0 +1,128 @@
+From 7eb31e335c4db6a3ab2ed943b64d02977d1a66e8 Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Tue, 10 Nov 2026 19:42:50 -0700
+Subject: [PATCH 13/21] replicavault: record the epoch-start size before a
+ truncate extends it
+
+_do_truncate called the pre-pass only when it shrinks the object, so a
+truncate that extends it made no record. The epoch-start size was then
+lost: either no record at all (restore kept the new size), or a later
+record in the same epoch took the extended size as size0. Found by the
+Phase 3 o04 scenario: 7 of 220 objects, each extended by a truncate
+first, restored with the wrong size from both the primary and the
+retainer.
+
+Create the record (existed0, size0 = the size before the extension)
+when the truncate extends the object. Writes, zeros and clone_range
+already reach the pre-pass before the size changes.
+
+New unit test RVOverwriteTest.TruncateExtend: a truncate-up alone, and a
+truncate-up then an overwrite, both restore to the epoch-start size.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZKUFdo5TQ5k7y3DaZa
+---
+ src/os/bluestore/BlueStore.cc      | 12 +++++++++---
+ src/os/bluestore/BlueStore.h       |  3 ++-
+ src/test/objectstore/store_test.cc | 27 +++++++++++++++++++++++++++
+ 3 files changed, 38 insertions(+), 4 deletions(-)
+
+diff --git a/src/os/bluestore/BlueStore.cc b/src/os/bluestore/BlueStore.cc
+index 7267649..048fa74 100644
+--- a/src/os/bluestore/BlueStore.cc
++++ b/src/os/bluestore/BlueStore.cc
+@@ -14175,7 +14175,7 @@ void BlueStore::_assign_nid(TransContext *txc, OnodeRef& o)
+   txc->last_nid = nid;
+   o->exists = true;
+   if (rv_enabled) {
+-    _rv_note_create(txc, o);
++    _rv_note_create(txc, o, false);
+   }
+ }
+ 
+@@ -17724,6 +17724,11 @@ void BlueStore::_do_truncate(
+     return;
+ 
+   WriteContext wctx;
++  if (offset > o->onode.size) {
++    // an extension destroys no bytes, but the epoch-start size must be
++    // recorded before it changes: a later record would take the new size
++    _rv_note_create(txc, o, true);
++  }
+   if (offset < o->onode.size) {
+     uint64_t length = o->onode.size - offset;
+     o->extent_map.fault_range(db, offset, length);
+@@ -18717,7 +18722,8 @@ BlueStore::RVRecord *BlueStore::_rv_record(TransContext *txc,
+   return &p->second;
+ }
+ 
+-void BlueStore::_rv_note_create(TransContext *txc, OnodeRef& o)
++void BlueStore::_rv_note_create(TransContext *txc, OnodeRef& o,
++				bool existed0)
+ {
+   if (!_rv_eligible(o->c, o)) {
+     return;
+@@ -18728,7 +18734,7 @@ void BlueStore::_rv_note_create(TransContext *txc, OnodeRef& o)
+   }
+   std::unique_lock ml(mc->lock);
+   OnodeRef vo;
+-  _rv_record(txc, mc, o, false, &vo);
++  _rv_record(txc, mc, o, existed0, &vo);
+ }
+ 
+ void BlueStore::_rv_vault_write(TransContext *txc, CollectionRef& mc,
+diff --git a/src/os/bluestore/BlueStore.h b/src/os/bluestore/BlueStore.h
+index 22a3bf3..ffbcfd8 100644
+--- a/src/os/bluestore/BlueStore.h
++++ b/src/os/bluestore/BlueStore.h
+@@ -3900,7 +3900,8 @@ private:
+ 		       bool existed0, OnodeRef *vo);
+   void _rv_load_record(OnodeRef& vo, RVRecord *rec);
+   /// _assign_nid: o was just created
+-  void _rv_note_create(TransContext *txc, OnodeRef& o);
++  // a record for o in this epoch, before anything else changes it
++  void _rv_note_create(TransContext *txc, OnodeRef& o, bool existed0);
+   /// before an op changes [off, off+len) of o: retain what the epoch start
+   /// held there and is not yet covered (design section 3.2)
+   void _rv_prepass(TransContext *txc, CollectionRef& c, OnodeRef& o,
+diff --git a/src/test/objectstore/store_test.cc b/src/test/objectstore/store_test.cc
+index 6a0f036..1c97980 100644
+--- a/src/test/objectstore/store_test.cc
++++ b/src/test/objectstore/store_test.cc
+@@ -8217,6 +8217,33 @@ TEST_P(RVOverwriteTest, AppendThenTruncate) {
+   ow_fsck_check(e);
+ }
+ 
++// A truncate that extends the object destroys nothing, but restore needs
++// the epoch-start size: alone, and before an overwrite that makes a record.
++TEST_P(RVOverwriteTest, TruncateExtend) {
++  OW_BLUESTORE_ONLY();
++  ow_setup();
++  ghobject_t a = ow_obj("extend", 0x1012);
++  ghobject_t b = ow_obj("extendow", 0x1013);
++  ow_put(a, 0, rv_bytes(100 << 10, 42));
++  ow_put(b, 0, rv_bytes(100 << 10, 43));
++  ow_begin();
++  uint64_t e = ow_epoch();
++  ow_mark(a);
++  ow_mark(b);
++  Ctr c0 = ow_ctr();
++  ow_truncate(a, 300 << 10);
++  ow_truncate(b, 300 << 10);
++  Ctr d1 = ow_ctr() - c0;
++  ASSERT_EQ(2u, d1.records);
++  ASSERT_EQ(0u, d1.release + d1.copy + d1.holes);
++  ow_put(b, 0, rv_bytes(300 << 10, 44));
++  Ctr d = ow_ctr() - c0;
++  ASSERT_EQ(2u, d.records);
++  ASSERT_EQ(100u << 10, d.release + d.copy);
++  ASSERT_EQ(0u, d.planerr);
++  ow_fsck_check(e);
++}
++
+ // Objects created in the epoch restore as absent.
+ TEST_P(RVOverwriteTest, CreateInEpoch) {
+   OW_BLUESTORE_ONLY();
+-- 
+2.43.0
+

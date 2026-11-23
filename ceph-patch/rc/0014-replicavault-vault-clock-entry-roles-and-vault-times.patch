@@ -1,0 +1,1487 @@
+From 72b3b13fb58708b4b31a7d7dc3239182bcffaa29 Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Sun, 15 Nov 2026 07:47:21 -0700
+Subject: [PATCH 14/21] replicavault: vault clock, entry roles and vault times
+ (rc step 1)
+
+A per-OSD vault clock in BlueStore (notes/rc/design.md section 3):
+CLOCK_MONOTONIC_RAW x 0.999, never beyond a high-water mark persisted
+in the meta collection (rvctl_clock) one lease ahead, resuming at the
+mark and holding for one lease after every mount; downtime does not
+count. First boot on an older vault: V0 = max(wall now, newest record
+epoch end), and every entry without rv.vt is treated as vaulted then.
+
+Overwrite-record epochs come from the vault clock, and never decrease
+in epoch start across a change of rv_epoch_seconds (epoch_min). A
+record's rv.vt is its epoch end; rv.kind and rv.role are recorded.
+ObjectStore::set_rv_role (PRIMARY, RETAINER, UNKNOWN, NONE, RELEASE)
+replaces set_rv_retain. Deleted-object entries record rv.vt, rv.kind,
+rv.role, rv.pool_name and, for strays, rv.stray_lost (lost_at >=
+last_update.epoch). Retired markers gain kind= and vt= lines.
+
+New startup option rv_clock_lease. Tests: RVReclaimTest clock and stamp
+cases; RVOverwriteTest helpers use the store epoch.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZKUFdo5TQ5k7y3DaZa
+---
+ src/common/options/global.yaml.in  |  13 ++
+ src/os/ObjectStore.h               |  49 ++++-
+ src/os/bluestore/BlueStore.cc      | 319 ++++++++++++++++++++++++++++-
+ src/os/bluestore/BlueStore.h       |  46 ++++-
+ src/os/bluestore/rv_clock.h        |  85 ++++++++
+ src/osd/OSD.cc                     |   1 +
+ src/osd/PG.cc                      |   8 +-
+ src/osd/PrimaryLogPG.cc            |   3 +-
+ src/osd/ReplicaVault.cc            |  92 +++++++--
+ src/osd/ReplicaVault.h             |  29 ++-
+ src/osd/ReplicatedBackend.cc       |  30 ++-
+ src/test/objectstore/store_test.cc | 296 ++++++++++++++++++++++++--
+ 12 files changed, 903 insertions(+), 68 deletions(-)
+ create mode 100644 src/os/bluestore/rv_clock.h
+
+diff --git a/src/common/options/global.yaml.in b/src/common/options/global.yaml.in
+index ce3aeab..ee60f98 100644
+--- a/src/common/options/global.yaml.in
++++ b/src/common/options/global.yaml.in
+@@ -5027,6 +5027,19 @@ options:
+   flags:
+   - startup
+   with_legacy: false
++- name: rv_clock_lease
++  type: uint
++  level: dev
++  desc: ReplicaVault - vault clock lease in seconds
++  long_desc: The vault clock's persisted high-water mark is renewed to the
++    vault time plus this lease, and after every mount the vault clock holds
++    still for one lease of running time, so restarts never bring vault time
++    ahead of the store's running time. Read once at mount.
++  default: 10
++  min: 1
++  flags:
++  - startup
++  with_legacy: false
+ - name: rv_ow_inplace
+   type: str
+   level: dev
+diff --git a/src/os/ObjectStore.h b/src/os/ObjectStore.h
+index 77e0d40..ad6e5d3 100644
+--- a/src/os/ObjectStore.h
++++ b/src/os/ObjectStore.h
+@@ -463,14 +463,47 @@ public:
+   }
+ 
+   /**
+-   * set_rv_retain -- ReplicaVault overwrite retention: whether data that
+-   * transactions queued from now on destroy in collection c (overwrite,
+-   * zero, truncate, remove) is retained by this store. A local decision,
+-   * never encoded in a transaction: the OSD sets it under the PG lock right
+-   * before queueing, for its own role in the PG. Stores that do not retain
+-   * ignore it; a store that does retains by default.
+-   */
+-  virtual void set_rv_retain(CollectionHandle& c, bool retain) {}
++   * ReplicaVault roles (bits). A collection's role says whether data that
++   * transactions queued from now on destroy in it (overwrite, zero,
++   * truncate, remove) is retained, and under which window: PRIMARY (T1),
++   * RETAINER (T2), UNKNOWN (the fail-safe default of a fresh handle: retains,
++   * charged T1). NONE retains nothing. RELEASE is the reclaimer's own role
++   * while it releases a retired collection: nothing is retained, whatever
++   * else is set.
++   */
++  static constexpr uint8_t RV_ROLE_NONE = 0;
++  static constexpr uint8_t RV_ROLE_PRIMARY = 1;
++  static constexpr uint8_t RV_ROLE_RETAINER = 2;
++  static constexpr uint8_t RV_ROLE_UNKNOWN = 4;
++  static constexpr uint8_t RV_ROLE_RELEASE = 8;
++
++  /**
++   * set_rv_role -- ReplicaVault overwrite retention: this OSD's role for
++   * collection c (RV_ROLE_* bits). A local decision, never encoded in a
++   * transaction: the OSD sets it under the PG lock right before queueing.
++   * Stores that do not retain ignore it.
++   */
++  virtual void set_rv_role(CollectionHandle& c, uint8_t role) {}
++
++  /**
++   * rv_vault_time -- the ReplicaVault vault clock (notes/rc/design.md
++   * section 3) in nanoseconds: monotonic, persisted, independent of the wall
++   * clock. 0 if this store has no vault clock or it is not running yet; an
++   * entry stamped then has an unknown vault time and is never released.
++   */
++  virtual uint64_t rv_vault_time() { return 0; }
++
++  struct rv_clock_info_t {
++    bool started = false;
++    uint64_t v = 0;		///< vault time now, ns
++    uint64_t h = 0;		///< persisted high-water mark, ns
++    uint64_t legacy_vt = 0;	///< vault time of every entry without rv.vt
++    uint64_t lease = 0;		///< ns
++    uint64_t epoch = 0;		///< current overwrite-record epoch
++    uint64_t epoch_seconds = 0;
++    uint64_t epoch_min = 0;	///< lowest epoch a new record may use
++  };
++  virtual int rv_clock_info(rv_clock_info_t *info) { return -EOPNOTSUPP; }
+   /**
+    * set_collection_opts -- std::set pool options for a collectioninformation for an object
+    *
+diff --git a/src/os/bluestore/BlueStore.cc b/src/os/bluestore/BlueStore.cc
+index 048fa74..30c6632 100644
+--- a/src/os/bluestore/BlueStore.cc
++++ b/src/os/bluestore/BlueStore.cc
+@@ -9359,6 +9359,8 @@ int BlueStore::_mount()
+   rv_inplace_copy = cct->_conf.get_val<std::string>("rv_ow_inplace") == "copy";
+   rv_epoch_cur = 0;
+   rv_records.clear();
++  rv_clock_lease_cfg = std::max<uint64_t>(
++    1, cct->_conf.get_val<uint64_t>("rv_clock_lease")) * 1000000000ull;
+   if (rv_enabled) {
+     dout(1) << __func__ << " replicavault: overwrite retention on, epoch "
+ 	    << rv_epoch_seconds << " s, in-place "
+@@ -9451,6 +9453,20 @@ int BlueStore::_mount()
+   }
+ 
+   mounted = true;
++
++  // ReplicaVault vault clock: start now if the meta collection exists (it
++  // always does on an OSD); otherwise the clock thread starts it once it does
++  {
++    std::lock_guard l(rv_clock_lock);
++    rv_clock = replicavault::RVClock();
++    rv_clock_stop = false;
++  }
++  r = _rv_clock_start();
++  if (r < 0 && r != -ENOENT) {
++    derr << __func__ << " replicavault: vault clock start failed: "
++	 << cpp_strerror(r) << dendl;
++  }
++  rv_clock_thread = std::thread([this] { _rv_clock_thread_entry(); });
+   return 0;
+ }
+ 
+@@ -9458,6 +9474,7 @@ int BlueStore::umount()
+ {
+   dout(5) << __func__ << dendl;
+   ceph_assert(_kv_only || mounted);
++  _rv_clock_shutdown();
+   _osr_drain_all();
+ 
+   mounted = false;
+@@ -18580,6 +18597,52 @@ std::string rv_hex(const std::string& s)
+   return out;
+ }
+ 
++constexpr uint8_t RV_RETAINING_ROLES = ObjectStore::RV_ROLE_PRIMARY |
++  ObjectStore::RV_ROLE_RETAINER | ObjectStore::RV_ROLE_UNKNOWN;
++
++// rv.role text: the roles, comma separated (osd/ReplicaVault.cc writes the
++// same words for deleted-object entries)
++std::string rv_role_str(uint8_t r)
++{
++  std::string out;
++  auto add = [&](uint8_t bit, const char *w) {
++    if (r & bit) {
++      out += out.empty() ? "" : ",";
++      out += w;
++    }
++  };
++  add(ObjectStore::RV_ROLE_PRIMARY, "primary");
++  add(ObjectStore::RV_ROLE_RETAINER, "retainer");
++  add(ObjectStore::RV_ROLE_UNKNOWN, "unknown");
++  return out.empty() ? "none" : out;
++}
++
++// a record without rv.role predates the rc build: UNKNOWN, charged T1
++uint8_t rv_role_parse(const std::string& s)
++{
++  uint8_t r = 0;
++  if (s.find("primary") != std::string::npos) {
++    r |= ObjectStore::RV_ROLE_PRIMARY;
++  }
++  if (s.find("retainer") != std::string::npos) {
++    r |= ObjectStore::RV_ROLE_RETAINER;
++  }
++  if (s.empty() || s.find("unknown") != std::string::npos) {
++    r |= ObjectStore::RV_ROLE_UNKNOWN;
++  }
++  return r;
++}
++
++// the vault clock's control object; its name keeps the vault rule (no
++// "osdmap.", which OSD::trim_stale_maps matches)
++ghobject_t rv_clock_oid()
++{
++  return ghobject_t(hobject_t(object_t("rvctl_clock"), "", CEPH_NOSNAP, 0,
++			      hobject_t::POOL_META, RV_NSPACE));
++}
++
++constexpr uint64_t RV_NS = 1000000000ull;
++
+ std::string rv_attr(const BlueStore::OnodeRef& vo, const char *k)
+ {
+   auto p = vo->onode.attrs.find(mempool::bluestore_cache_meta::string(k));
+@@ -18593,7 +18656,9 @@ std::string rv_attr(const BlueStore::OnodeRef& vo, const char *k)
+ bool BlueStore::_rv_eligible(Collection *c, const OnodeRef& o)
+ {
+   spg_t pgid;
+-  return rv_enabled && c && c->rv_retain.load() && c->cid.is_pg(&pgid) &&
++  const uint8_t role = c ? c->rv_role.load() : RV_ROLE_NONE;
++  return rv_enabled && c && (role & RV_RETAINING_ROLES) &&
++    !(role & RV_ROLE_RELEASE) && c->cid.is_pg(&pgid) &&
+     o->oid.is_no_gen() && !o->oid.is_pgmeta() && !o->oid.hobj.is_temp() &&
+     o->oid.hobj.pool >= 0;
+ }
+@@ -18624,6 +18689,7 @@ void BlueStore::_rv_load_record(OnodeRef& vo, RVRecord *rec)
+ {
+   rec->size0 = strtoull(rv_attr(vo, "rv.ow.size0").c_str(), nullptr, 10);
+   rec->existed0 = rv_attr(vo, "rv.ow.existed0") == "1";
++  rec->roles = rv_role_parse(rv_attr(vo, "rv.role"));
+   if (!vo->onode.has_omap()) {
+     return;
+   }
+@@ -18655,18 +18721,29 @@ BlueStore::RVRecord *BlueStore::_rv_record(TransContext *txc,
+ 					   bool existed0, OnodeRef *vo_out)
+ {
+   ceph_assert(ceph_mutex_is_wlocked(mc->lock));
+-  // placeholder clock (design section 6), never moving backwards on this OSD
+-  uint64_t e = uint64_t(ceph_clock_now().sec()) / rv_epoch_seconds;
++  // the vault clock's epoch (notes/rc/design.md section 3.3): never moves
++  // backwards, across restarts too
++  uint64_t vt_end = 0;
++  uint64_t e = _rv_epoch_now(&vt_end);
+   if (e > rv_epoch_cur) {
+     rv_records.clear();	// earlier epochs' records are never changed again
+     rv_epoch_cur = e;
+   }
+   const uint64_t epoch = rv_epoch_cur;
++  // a record's vault time is its epoch's end: every byte it retains was
++  // destroyed before then (hook 1: the time, never the expiry, is stored)
++  const string vt = vt_end ? stringify((epoch + 1) * rv_epoch_seconds * RV_NS)
++			   : string("unknown");
++  const uint8_t role = o->c->rv_role.load() & RV_RETAINING_ROLES;
+   ghobject_t void_ = _rv_record_oid(o->oid, o->onode.nid, epoch);
+   OnodeRef vo = mc->get_onode(void_, true);
+   if (!txc->rv) {
+     txc->rv.reset(new RVTxc);
+   }
++  auto put = [&](const char *k, const string& v) {
++    auto& b = vo->onode.attrs[k] = bufferptr(v.c_str(), v.length());
++    b.reassign_to_mempool(mempool::mempool_bluestore_cache_meta);
++  };
+   auto p = rv_records.find(void_);
+   if (p == rv_records.end()) {
+     RVRecord rec;
+@@ -18675,13 +18752,13 @@ BlueStore::RVRecord *BlueStore::_rv_record(TransContext *txc,
+     } else {
+       rec.existed0 = existed0;
+       rec.size0 = existed0 ? o->onode.size : 0;
++      rec.roles = role;
+       _assign_nid(txc, vo);
+       vo->onode.size = rec.size0;
+       const hobject_t& h = o->oid.hobj;
+-      auto put = [&](const char *k, const string& v) {
+-	auto& b = vo->onode.attrs[k] = bufferptr(v.c_str(), v.length());
+-	b.reassign_to_mempool(mempool::mempool_bluestore_cache_meta);
+-      };
++      put("rv.kind", "record");
++      put("rv.vt", vt);
++      put("rv.role", rv_role_str(role));
+       put("rv.ow.size0", stringify(rec.size0));
+       put("rv.ow.existed0", existed0 ? "1" : "0");
+       put("rv.ow.epoch", stringify(epoch));
+@@ -18701,6 +18778,12 @@ BlueStore::RVRecord *BlueStore::_rv_record(TransContext *txc,
+     }
+     p = rv_records.emplace(void_, std::move(rec)).first;
+   }
++  if ((p->second.roles | role) != p->second.roles) {
++    // extended under a role it has not seen: its window is the max (hook 2)
++    p->second.roles |= role;
++    put("rv.role", rv_role_str(p->second.roles));
++    txc->write_onode(vo);
++  }
+   auto& st = txc->rv->stats[void_];
+   if (st.desc.empty()) {
+     std::ostringstream d;
+@@ -19057,10 +19140,228 @@ void BlueStore::_rv_postop(TransContext *txc, CollectionRef& c)
+   }
+ }
+ 
+-void BlueStore::set_rv_retain(CollectionHandle& ch, bool retain)
++void BlueStore::set_rv_role(CollectionHandle& ch, uint8_t role)
+ {
+   Collection *c = static_cast<Collection*>(ch.get());
+-  c->rv_retain = retain;
++  c->rv_role = role;
++}
++
++// ---------------------------------------------------------------------------
++// ReplicaVault vault clock (notes/rc/design.md section 3)
++
++uint64_t BlueStore::rv_vault_time()
++{
++  std::lock_guard l(rv_clock_lock);
++  if (!rv_clock.is_started()) {
++    return 0;
++  }
++  return rv_clock.now(replicavault::raw_clock_ns());
++}
++
++uint64_t BlueStore::_rv_epoch_now(uint64_t *end)
++{
++  std::lock_guard l(rv_clock_lock);
++  if (!rv_clock.is_started()) {
++    // no vault clock (a store without a meta collection at mount, until the
++    // clock thread starts it): the ow build's wall-clock epoch; records
++    // made now have an unknown vault time and are never released
++    *end = 0;
++    return uint64_t(ceph_clock_now().sec()) / rv_epoch_seconds;
++  }
++  uint64_t v = rv_clock.now(replicavault::raw_clock_ns());
++  uint64_t e = std::max(v / RV_NS / rv_epoch_seconds, rv_epoch_min);
++  *end = (e + 1) * rv_epoch_seconds * RV_NS;
++  return e;
++}
++
++int BlueStore::rv_clock_info(rv_clock_info_t *info)
++{
++  std::lock_guard l(rv_clock_lock);
++  info->started = rv_clock.is_started();
++  info->epoch_seconds = rv_epoch_seconds;
++  info->epoch_min = rv_epoch_min;
++  info->legacy_vt = rv_legacy_vt;
++  if (info->started) {
++    info->v = rv_clock.now(replicavault::raw_clock_ns());
++    info->h = rv_clock.high_water();
++    info->lease = rv_clock.lease_ns();
++    info->epoch = std::max(info->v / RV_NS / rv_epoch_seconds, rv_epoch_min);
++  }
++  return 0;
++}
++
++void BlueStore::_rv_scan_record_epochs(CollectionRef& mc, uint64_t *max_start,
++				       uint64_t *max_end, uint64_t *n)
++{
++  CollectionHandle ch = mc;
++  ghobject_t next;
++  while (true) {
++    vector<ghobject_t> ls;
++    int r = collection_list(ch, next, ghobject_t::get_max(), 1024, &ls, &next);
++    if (r < 0) {
++      derr << __func__ << " collection_list: " << cpp_strerror(r) << dendl;
++      return;
++    }
++    for (auto& g : ls) {
++      const string& name = g.hobj.oid.name;
++      if (g.hobj.nspace != RV_NSPACE || name.compare(0, 6, "rvow1_") != 0) {
++	continue;
++      }
++      uint64_t e = strtoull(name.c_str() + 6, nullptr, 10);
++      uint64_t es = 0;
++      bufferptr bp;
++      if (getattr(ch, g, "rv.ow.epoch_seconds", bp) == 0) {
++	es = strtoull(string(bp.c_str(), bp.length()).c_str(), nullptr, 10);
++      }
++      if (!es) {
++	es = rv_epoch_seconds;
++      }
++      ++*n;
++      *max_start = std::max(*max_start, e * es);
++      *max_end = std::max(*max_end, (e + 1) * es);
++    }
++    if (ls.empty() || next.is_max()) {
++      return;
++    }
++  }
++}
++
++int BlueStore::_rv_clock_start()
++{
++  CollectionRef mc = _get_collection(coll_t::meta());
++  if (!mc) {
++    return -ENOENT;
++  }
++  const ghobject_t cobj = rv_clock_oid();
++  std::map<string, bufferlist> vals;
++  {
++    CollectionHandle ch = mc;
++    int r = omap_get_values(ch, cobj, {"h", "legacy_vt", "epoch_seconds",
++				       "epoch_min"}, &vals);
++    if (r < 0 && r != -ENOENT) {
++      return r;
++    }
++  }
++  auto num = [&](const char *k) -> uint64_t {
++    auto p = vals.find(k);
++    return p == vals.end() ? 0 : strtoull(p->second.to_str().c_str(), nullptr,
++					  10);
++  };
++  uint64_t h = num("h"), legacy = num("legacy_vt"), emin = num("epoch_min");
++  const uint64_t es_prev = num("epoch_seconds");
++  const bool first = !vals.count("h");
++  if (first || es_prev != rv_epoch_seconds) {
++    // Record epochs must keep increasing in epoch start across a change of
++    // rv_epoch_seconds, and past the wall-clock epochs of earlier builds
++    uint64_t max_start = 0, max_end = 0, n = 0;
++    _rv_scan_record_epochs(mc, &max_start, &max_end, &n);
++    if (n) {
++      emin = std::max(emin, max_start / rv_epoch_seconds + 1);
++    }
++    if (first) {
++      // first boot of the rc build: V0 = max(wall now, newest record epoch's
++      // end), and every entry without rv.vt is treated as vaulted at V0
++      uint64_t wall = uint64_t(ceph_clock_now().to_nsec());
++      h = std::max(wall, max_end * RV_NS);
++      legacy = h;
++    }
++    dout(1) << __func__ << " replicavault: " << n << " records, newest epoch"
++	    << " start " << max_start << " s end " << max_end << " s; epoch "
++	    << "length " << es_prev << " -> " << rv_epoch_seconds
++	    << " s, epoch_min " << emin << (first ? ", first boot" : "")
++	    << dendl;
++  }
++  std::map<string, bufferlist> m;
++  auto set = [&](const char *k, uint64_t v) { m[k].append(stringify(v)); };
++  set("h", h);
++  set("legacy_vt", legacy);
++  set("epoch_seconds", rv_epoch_seconds);
++  set("epoch_min", emin);
++  {
++    Transaction t;
++    t.touch(coll_t::meta(), cobj);
++    t.omap_setkeys(coll_t::meta(), cobj, m);
++    C_SaferCond c;
++    t.register_on_commit(&c);
++    CollectionHandle ch = mc;
++    int r = queue_transaction(ch, std::move(t));
++    ceph_assert(r == 0);
++    c.wait();
++  }
++  std::lock_guard l(rv_clock_lock);
++  rv_clock.start(h, rv_clock_lease_cfg, replicavault::raw_clock_ns());
++  rv_legacy_vt = legacy;
++  rv_epoch_min = emin;
++  dout(1) << __func__ << " replicavault: vault clock at " << h << " ns"
++	  << ", legacy_vt " << legacy << ", lease " << rv_clock_lease_cfg
++	  << " ns, holding for one lease" << dendl;
++  return 0;
++}
++
++void BlueStore::_rv_clock_renew()
++{
++  uint64_t h;
++  {
++    std::lock_guard l(rv_clock_lock);
++    if (!rv_clock.is_started()) {
++      return;
++    }
++    h = rv_clock.renewal_due(replicavault::raw_clock_ns());
++  }
++  if (!h) {
++    return;
++  }
++  CollectionRef mc = _get_collection(coll_t::meta());
++  ceph_assert(mc);
++  Transaction t;
++  std::map<string, bufferlist> m;
++  m["h"].append(stringify(h));
++  t.omap_setkeys(coll_t::meta(), rv_clock_oid(), m);
++  C_SaferCond c;
++  t.register_on_commit(&c);
++  CollectionHandle ch = mc;
++  int r = queue_transaction(ch, std::move(t));
++  ceph_assert(r == 0);
++  c.wait();
++  std::lock_guard l(rv_clock_lock);
++  rv_clock.renewed(h);
++  dout(20) << __func__ << " replicavault: high-water mark " << h << dendl;
++}
++
++void BlueStore::_rv_clock_thread_entry()
++{
++  std::unique_lock l(rv_clock_lock);
++  while (!rv_clock_stop) {
++    // a quarter lease between renewals: V never reaches the mark while the
++    // thread keeps up; if it stalls, V stops there (a slower clock is safe)
++    uint64_t period = rv_clock_lease_cfg / 4;
++    rv_clock_cond.wait_for(l, std::chrono::nanoseconds(period));
++    if (rv_clock_stop) {
++      break;
++    }
++    bool started = rv_clock.is_started();
++    l.unlock();
++    if (started) {
++      _rv_clock_renew();
++    } else {
++      _rv_clock_start();
++    }
++    l.lock();
++  }
++}
++
++void BlueStore::_rv_clock_shutdown()
++{
++  {
++    std::lock_guard l(rv_clock_lock);
++    rv_clock_stop = true;
++    rv_clock_cond.notify_all();
++  }
++  if (rv_clock_thread.joinable()) {
++    rv_clock_thread.join();
++  }
++  std::lock_guard l(rv_clock_lock);
++  rv_clock = replicavault::RVClock();
+ }
+ 
+ int BlueStore::_move_to_collection(TransContext *txc,
+diff --git a/src/os/bluestore/BlueStore.h b/src/os/bluestore/BlueStore.h
+index ffbcfd8..8b0fb5d 100644
+--- a/src/os/bluestore/BlueStore.h
++++ b/src/os/bluestore/BlueStore.h
+@@ -27,6 +27,7 @@
+ #include <mutex>
+ #include <queue>
+ #include <condition_variable>
++#include <thread>
+ 
+ #include <boost/intrusive/list.hpp>
+ #include <boost/intrusive/unordered_set.hpp>
+@@ -54,6 +55,7 @@
+ 
+ #include "bluestore_types.h"
+ #include "bluestore_common.h"
++#include "rv_clock.h"
+ #include "BlueFS.h"
+ #include "common/EventTrace.h"
+ 
+@@ -1660,11 +1662,13 @@ private:
+ 
+     ContextQueue *commit_queue;
+ 
+-    /// ReplicaVault overwrite retention: whether data this collection's ops
+-    /// destroy is retained (rv_overwrite_retention). Local, never encoded:
+-    /// the OSD sets it under the PG lock right before queueing, with F1's
+-    /// predicate (ObjectStore::set_rv_retain). Fail-safe default true.
+-    std::atomic<bool> rv_retain{true};
++    /// ReplicaVault overwrite retention: this OSD's role for the collection
++    /// (ObjectStore::RV_ROLE_* bits), which says whether data its ops destroy
++    /// is retained (rv_overwrite_retention) and under which window. Local,
++    /// never encoded: the OSD sets it under the PG lock right before
++    /// queueing (ObjectStore::set_rv_role). Fail-safe default UNKNOWN, which
++    /// retains and is charged T1.
++    std::atomic<uint8_t> rv_role{RV_ROLE_UNKNOWN};
+ 
+     OnodeCacheShard* get_onode_cache() const {
+       return onode_space.cache;
+@@ -3180,7 +3184,9 @@ public:
+   bool exists(CollectionHandle &c, const ghobject_t& oid) override;
+   int can_move_to_collection(CollectionHandle& c, const ghobject_t& oid,
+                              const coll_t& dest) override;
+-  void set_rv_retain(CollectionHandle& c, bool retain) override;
++  void set_rv_role(CollectionHandle& c, uint8_t role) override;
++  uint64_t rv_vault_time() override;
++  int rv_clock_info(rv_clock_info_t *info) override;
+   int set_collection_opts(
+     CollectionHandle& c,
+     const pool_opts_t& opts) override;
+@@ -3880,6 +3886,7 @@ private:
+     uint64_t size0 = 0;              ///< object size at the epoch start
+     bool existed0 = true;            ///< object existed at the epoch start
+     interval_set<uint64_t> covered;  ///< ranges already retained or holes
++    uint8_t roles = 0;               ///< RV_ROLE_* it was created/extended under
+   };
+   bool rv_enabled = false;           ///< rv_overwrite_retention, at mount
+   bool rv_inplace_copy = false;      ///< rv_ow_inplace == copy, at mount
+@@ -3889,8 +3896,33 @@ private:
+   uint64_t rv_epoch_cur = 0;
+   std::map<ghobject_t, RVRecord> rv_records;
+ 
++  // ReplicaVault vault clock (notes/rc/design.md section 3): persisted in
++  // the meta collection's vault namespace (object rvctl_clock), renewed by
++  // rv_clock_thread, started at mount once the meta collection exists.
++  ceph::mutex rv_clock_lock = ceph::make_mutex("BlueStore::rv_clock_lock");
++  ceph::condition_variable rv_clock_cond;
++  replicavault::RVClock rv_clock;    ///< under rv_clock_lock
++  uint64_t rv_legacy_vt = 0;         ///< under rv_clock_lock
++  uint64_t rv_epoch_min = 0;         ///< under rv_clock_lock
++  bool rv_clock_stop = false;        ///< under rv_clock_lock
++  uint64_t rv_clock_lease_cfg = 10000000000ull; ///< rv_clock_lease, at mount
++  std::thread rv_clock_thread;
++  /// read or initialise the persisted clock and start it; -ENOENT while
++  /// there is no meta collection
++  int _rv_clock_start();
++  /// persist a new high-water mark if one is due, and wait for it
++  void _rv_clock_renew();
++  void _rv_clock_thread_entry();
++  void _rv_clock_shutdown();
++  /// the current overwrite-record epoch, and the vault time (ns) by which it
++  /// ends; *end is 0 if the vault clock is not running (wall-clock epoch)
++  uint64_t _rv_epoch_now(uint64_t *end);
++  /// max over existing records of (epoch start, epoch end), in seconds
++  void _rv_scan_record_epochs(CollectionRef& mc, uint64_t *max_start,
++			      uint64_t *max_end, uint64_t *n);
++
+   /// true iff c's ops on o are retained: retention on, c a PG collection
+-  /// whose OSD role retains (Collection::rv_retain), o a user object
++  /// whose OSD role retains (Collection::rv_role), o a user object
+   bool _rv_eligible(Collection *c, const OnodeRef& o);
+   ghobject_t _rv_record_oid(const ghobject_t& src, uint64_t nid,
+ 			    uint64_t epoch);
+diff --git a/src/os/bluestore/rv_clock.h b/src/os/bluestore/rv_clock.h
+new file mode 100644
+index 0000000..f742563
+--- /dev/null
++++ b/src/os/bluestore/rv_clock.h
+@@ -0,0 +1,85 @@
++// -*- mode:C++; tab-width:8; c-basic-offset:2; indent-tabs-mode:t -*-
++// vim: ts=8 sw=2 smarttab
++/*
++ * ReplicaVault vault clock (notes/rc/design.md section 3), the arithmetic
++ * only: no I/O and no locking. BlueStore owns one, persists its high-water
++ * mark in the meta collection's vault namespace and serialises access.
++ *
++ * Vault time V, in nanoseconds:
++ *  - never moves backward;
++ *  - advances at 0.999 x CLOCK_MONOTONIC_RAW while the store is mounted, so
++ *    wall-clock and NTP steps have no effect;
++ *  - never exceeds the persisted high-water mark H, which is renewed to
++ *    V + lease ahead of use;
++ *  - after every (re)start resumes at H and holds there for one lease of
++ *    running time, so it never runs ahead of the store's running time
++ *    however often the store restarts. Downtime does not count.
++ */
++
++#pragma once
++
++#include <algorithm>
++#include <cstdint>
++#include <time.h>
++
++namespace replicavault {
++
++/// CLOCK_MONOTONIC_RAW in nanoseconds: not slewed by NTP, not stepped.
++inline uint64_t raw_clock_ns()
++{
++  struct timespec ts;
++  clock_gettime(CLOCK_MONOTONIC_RAW, &ts);
++  return uint64_t(ts.tv_sec) * 1000000000ull + uint64_t(ts.tv_nsec);
++}
++
++class RVClock {
++public:
++  /// Rate margin: vault time advances by RATE_NUM/RATE_DEN of the raw clock,
++  /// so an oscillator up to 1000 ppm fast still never runs vault time ahead.
++  static constexpr uint64_t RATE_NUM = 999, RATE_DEN = 1000;
++
++  /// (Re)start at the persisted mark `h`. `raw` is raw_clock_ns() now.
++  void start(uint64_t h, uint64_t lease_ns, uint64_t raw) {
++    base = h;
++    mark = h;
++    last = h;
++    lease = lease_ns;
++    raw0 = raw;
++    started = true;
++  }
++  bool is_started() const { return started; }
++
++  /// Vault time at raw clock `raw`. Never below a value returned before.
++  uint64_t now(uint64_t raw) {
++    uint64_t run = raw > raw0 ? raw - raw0 : 0;
++    uint64_t adv = run > lease ? (run - lease) / RATE_DEN * RATE_NUM : 0;
++    uint64_t v = std::min(base + adv, mark);
++    last = std::max(last, v);
++    return last;
++  }
++
++  /// The mark to persist next, if V at `raw` is within half a lease of the
++  /// current mark; 0 if no renewal is due.
++  uint64_t renewal_due(uint64_t raw) {
++    uint64_t v = now(raw);
++    if (v + lease / 2 < mark) {
++      return 0;
++    }
++    return v + lease;
++  }
++  /// `h` is durable: V may advance up to it.
++  void renewed(uint64_t h) { mark = std::max(mark, h); }
++
++  uint64_t high_water() const { return mark; }
++  uint64_t lease_ns() const { return lease; }
++
++private:
++  bool started = false;
++  uint64_t base = 0;   ///< V at the last (re)start = the persisted mark then
++  uint64_t mark = 0;   ///< durable high-water mark H
++  uint64_t last = 0;   ///< last V handed out
++  uint64_t lease = 0;
++  uint64_t raw0 = 0;   ///< raw clock at the last (re)start
++};
++
++} // namespace replicavault
+diff --git a/src/osd/OSD.cc b/src/osd/OSD.cc
+index 3a4111a..beb7e60 100644
+--- a/src/osd/OSD.cc
++++ b/src/osd/OSD.cc
+@@ -5416,6 +5416,7 @@ void OSD::rv_remove_or_retire(spg_t pgid, coll_t c, const char *trigger)
+   ri.whoami = whoami;
+   ri.loop = "B";
+   ri.trigger = trigger;
++  ri.vt = store->rv_vault_time();
+   // the pool name is in the tombstone, if there is one
+   bufferlist bl;
+   if (store->read(service.meta_ch, make_final_pool_info_oid(pgid.pool()),
+diff --git a/src/osd/PG.cc b/src/osd/PG.cc
+index 6023498..66bde99 100644
+--- a/src/osd/PG.cc
++++ b/src/osd/PG.cc
+@@ -2767,8 +2767,11 @@ std::pair<ghobject_t, bool> PG::do_delete_work(
+   // removes); copies go into their own txc, queued on ch ahead of t (meta
+   // pool accounting), as remove_missing_object does.
+   vector<int> rv_acting;
++  bool rv_lost = false;
+   if (!retire) {
+     replicavault::retainer_osd(*get_osdmap(), info.pgid.pgid, &rv_acting);
++    rv_lost = replicavault::stray_lost(*get_osdmap(), pg_whoami.osd,
++				       info.last_update);
+   }
+   ObjectStore::Transaction rv_copy_t;
+   uint64_t rv_omap_keys = 0, rv_copy_bytes = 0;
+@@ -2795,8 +2798,8 @@ std::pair<ghobject_t, bool> PG::do_delete_work(
+       // earlier in this batch, commit.
+       replicavault::StrayStaged ss;
+       int r = replicavault::vault_stray_object(
+-	cct, osd->store, ch, info.pgid, oid, pg_whoami.osd, rv_acting,
+-	num == 0, {&rv_copy_t, &t}, &ss);
++	cct, osd->store, ch, info.pgid, pool.name, oid, pg_whoami.osd,
++	rv_acting, rv_lost, num == 0, {&rv_copy_t, &t}, &ss);
+       if (r == -EXDEV) {
+ 	next = oid;
+ 	break;
+@@ -2851,6 +2854,7 @@ std::pair<ghobject_t, bool> PG::do_delete_work(
+ 	ri.pool_name = pool.name;
+ 	ri.epoch = get_osdmap_epoch();
+ 	ri.whoami = pg_whoami.osd;
++	ri.vt = osd->store->rv_vault_time();
+ 	replicavault::stage_retire(cct, t, info.pgid, ri, rv_retire_objects);
+       } else {
+ 	PGLog::clear_info_log(info.pgid, &t);
+diff --git a/src/osd/PrimaryLogPG.cc b/src/osd/PrimaryLogPG.cc
+index f04dadf..77d8df4 100644
+--- a/src/osd/PrimaryLogPG.cc
++++ b/src/osd/PrimaryLogPG.cc
+@@ -12424,7 +12424,8 @@ void PrimaryLogPG::remove_missing_object(const hobject_t &soid,
+     replicavault::retainer_osd(*get_osdmap(), info.pgid.pgid, &acting);
+     ObjectStore::Transaction vt;
+     replicavault::vault_object(
+-      cct, osd->store, ch, info.pgid, soid, v, osd->whoami, acting,
++      cct, osd->store, ch, info.pgid, pool.name, soid, v, osd->whoami,
++      acting,
+       replicavault::Path::RECOVERY, true, {&vt, &t});
+     if (!vt.empty()) {
+       int r = osd->store->queue_transaction(ch, std::move(vt), nullptr);
+diff --git a/src/osd/ReplicaVault.cc b/src/osd/ReplicaVault.cc
+index a8a6b1c..721f69e 100644
+--- a/src/osd/ReplicaVault.cc
++++ b/src/osd/ReplicaVault.cc
+@@ -66,6 +66,33 @@ const char *mode_str(Mode m)
+   return m == Mode::RENAME ? "rename" : "copy";
+ }
+ 
++// rv.kind and rv.role of an entry staged on `p` (notes/rc/design.md 4.4)
++const char *kind_str(Path p)
++{
++  switch (p) {
++  case Path::RECOVERY: return "recovery";
++  case Path::PGREMOVE: return "stray";
++  default: return "delete";
++  }
++}
++
++const char *role_str(Path p)
++{
++  switch (p) {
++  case Path::REPOP: return "retainer";
++  case Path::RECOVERY: return "recovery";
++  case Path::FALLBACK: return "primary,retainer";
++  case Path::PRIMARY: return "primary";
++  case Path::PGREMOVE: return "stray";
++  }
++  return "unknown";
++}
++
++string vt_str(uint64_t vt)
++{
++  return vt ? std::to_string(vt) : string("unknown");
++}
++
+ string path_str(Path p)
+ {
+   switch (p) {
+@@ -96,6 +123,13 @@ int retainer_osd(const OSDMap &osdmap, pg_t pgid, vector<int> *acting)
+   return order.size() > RETAIN_RANK ? order[RETAIN_RANK] : acting_primary;
+ }
+ 
++string pool_name(const OSDMap &osdmap, int64_t pool)
++{
++  auto &names = osdmap.get_pool_names();
++  auto p = names.find(pool);
++  return p == names.end() ? string() : p->second;
++}
++
+ set<hobject_t> deleted_heads(ObjectStore::Transaction &t, const coll_t &coll,
+ 			     const vector<pg_log_entry_t> &log)
+ {
+@@ -252,6 +286,8 @@ struct EntryArgs {
+   bool renamable;	///< the caller allows a rename
+   bool copy_ok;		///< the caller allows a copy
+   bool count_omap;	///< count a renamed object's omap keys (batch limits)
++  const string *pool_name;	///< rv.pool_name
++  int stray_lost;	///< rv.stray_lost (0 or 1), or -1 for none
+ };
+ 
+ // The common body of vault_object and vault_stray_object: stage one object
+@@ -359,6 +395,7 @@ int stage_entry(CephContext *cct, ObjectStore *store,
+   }
+ 
+   const utime_t now = unique_now();
++  const uint64_t vtime = store->rv_vault_time();
+   const string vname = vault_name(pgid, soid, version, now);
+   const ghobject_t vobj(hobject_t(object_t(vname), "", CEPH_NOSNAP,
+ 				  soid.get_hash(), hobject_t::POOL_META,
+@@ -384,6 +421,13 @@ int stage_entry(CephContext *cct, ObjectStore *store,
+   put("rv.path", path_str(path));
+   put("rv.acting", stringify(acting));
+   put("rv.mode", mode_str(mode));
++  put("rv.vt", vt_str(vtime));
++  put("rv.kind", kind_str(path));
++  put("rv.role", role_str(path));
++  put("rv.pool_name", *a.pool_name);
++  if (a.stray_lost >= 0) {
++    put("rv.stray_lost", std::to_string(a.stray_lost));
++  }
+   if (a.reason) {
+     put("rv.reason", a.reason);
+     put("rv.snap", soid.snap == CEPH_NOSNAP ? string("head")
+@@ -433,7 +477,12 @@ int stage_entry(CephContext *cct, ObjectStore *store,
+     line << "-";
+   }
+   line << " sha256=" << sha
+-       << " vname=" << vname;
++       << " vname=" << vname
++       << " kind=" << kind_str(path) << " role=" << role_str(path)
++       << " vt=" << vt_str(vtime);
++  if (a.stray_lost >= 0) {
++    line << " stray_lost=" << a.stray_lost;
++  }
+   if (a.reason) {
+     line << " reason=" << a.reason << " snap=";
+     if (soid.snap == CEPH_NOSNAP) {
+@@ -462,14 +511,15 @@ int stage_entry(CephContext *cct, ObjectStore *store,
+ 
+ int vault_object(CephContext *cct, ObjectStore *store,
+ 		 ObjectStore::CollectionHandle &ch, spg_t pgid,
+-		 const hobject_t &soid, eversion_t version, int whoami,
+-		 const vector<int> &acting, Path path, bool renamable,
+-		 const Staging &stg, Mode *mode_out)
++		 const string &pool_name, const hobject_t &soid,
++		 eversion_t version, int whoami, const vector<int> &acting,
++		 Path path, bool renamable, const Staging &stg, Mode *mode_out)
+ {
+   const ghobject_t goid(soid, ghobject_t::NO_GEN, shard_id_t::NO_SHARD);
+   StrayStaged out;
+   int r = stage_entry(cct, store, ch, pgid, goid, version, whoami, acting,
+-		      EntryArgs{path, nullptr, true, renamable, true, false},
++		      EntryArgs{path, nullptr, true, renamable, true, false,
++				&pool_name, -1},
+ 		      stg, &out);
+   if (r == 0 && mode_out) {
+     *mode_out = out.mode;
+@@ -479,19 +529,31 @@ int vault_object(CephContext *cct, ObjectStore *store,
+ 
+ int vault_stray_object(CephContext *cct, ObjectStore *store,
+ 		       ObjectStore::CollectionHandle &ch, spg_t pgid,
+-		       const ghobject_t &goid, int whoami,
+-		       const vector<int> &acting, bool copy_ok,
+-		       const Staging &st, StrayStaged *out)
++		       const string &pool_name, const ghobject_t &goid,
++		       int whoami, const vector<int> &acting, bool lost,
++		       bool copy_ok, const Staging &st, StrayStaged *out)
+ {
+   return stage_entry(cct, store, ch, pgid, goid, eversion_t(), whoami, acting,
+ 		     EntryArgs{Path::PGREMOVE, "stray", false, true, copy_ok,
+-			       true},
++			       true, &pool_name, lost ? 1 : 0},
+ 		     st, out);
+ }
+ 
++bool stray_lost(const OSDMap &osdmap, int whoami, eversion_t last_update)
++{
++  // `osd lost` sets lost_at = down_at (OSDMonitor.cc, "osd lost"); the
++  // boundary counts as lost, the conservative direction
++  if (!osdmap.exists(whoami)) {
++    return false;
++  }
++  const epoch_t lost_at = osdmap.get_info(whoami).lost_at;
++  return lost_at > 0 && lost_at >= last_update.epoch;
++}
++
+ int vault_deleted_heads(CephContext *cct, ObjectStore *store,
+ 			ObjectStore::CollectionHandle &ch, const coll_t &coll,
+-			spg_t pgid, ObjectStore::Transaction &t,
++			spg_t pgid, const string &pool_name,
++			ObjectStore::Transaction &t,
+ 			const vector<pg_log_entry_t> &log, eversion_t default_v,
+ 			int whoami, const vector<int> &acting, Path path,
+ 			const Staging &st)
+@@ -504,7 +566,8 @@ int vault_deleted_heads(CephContext *cct, ObjectStore *store,
+ 	v = e.version;
+       }
+     }
+-    if (vault_object(cct, store, ch, pgid, hoid, v, whoami, acting, path,
++    if (vault_object(cct, store, ch, pgid, pool_name, hoid, v, whoami, acting,
++		     path,
+ 		     remove_is_first_use(t, coll, hoid), st) == 0) {
+       ++staged;
+     }
+@@ -528,7 +591,10 @@ string retire_marker(const RetireInfo &ri, spg_t pgid, uint64_t objects,
+     << "trigger=" << ri.trigger << "\n"
+     << "osd=" << ri.whoami << "\n"
+     << "retired_at=" << now << "\n"
+-    << "objects=" << objects << "\n";
++    << "objects=" << objects << "\n"
++    // rc (notes/rc/design.md 4.4); a marker without them is T1 at legacy_vt
++    << "kind=retired\n"
++    << "vt=" << vt_str(ri.vt) << "\n";
+   return m.str();
+ }
+ 
+@@ -569,7 +635,7 @@ void stage_retire(CephContext *cct, ObjectStore::Transaction &t, spg_t pgid,
+     line << " trigger=" << ri.trigger;
+   }
+   line << " epoch=" << ri.epoch << " objects=" << objects
+-       << " pool_name=" << hex(ri.pool_name);
++       << " pool_name=" << hex(ri.pool_name) << " vt=" << vt_str(ri.vt);
+   t.register_on_commit(new LambdaContext(
+     [cct, msg = line.str()](int r) {
+       ldout(cct, VAULT_LOG_LEVEL) << msg << " r=" << r << dendl;
+diff --git a/src/osd/ReplicaVault.h b/src/osd/ReplicaVault.h
+index 1d3d459..f9a3999 100644
+--- a/src/osd/ReplicaVault.h
++++ b/src/osd/ReplicaVault.h
+@@ -56,6 +56,9 @@ enum class Path { REPOP, RECOVERY, FALLBACK, PRIMARY, PGREMOVE };
+ /// `acting` receives the acting set as the osdmap gives it.
+ int retainer_osd(const OSDMap &osdmap, pg_t pgid, std::vector<int> *acting);
+ 
++/// The name of `pool` in `osdmap`, or "" if the map has no such pool.
++std::string pool_name(const OSDMap &osdmap, int64_t pool);
++
+ /// How a vault entry was staged.
+ enum class Mode { RENAME, COPY };
+ 
+@@ -87,6 +90,13 @@ std::set<hobject_t> deleted_heads(ObjectStore::Transaction &t,
+ bool remove_is_first_use(ObjectStore::Transaction &t, const coll_t &coll,
+ 			 const hobject_t &hoid);
+ 
++/// Every entry also records, for the reclaimer (notes/rc/design.md 4.4):
++/// rv.vt, the vault time at staging (ObjectStore::rv_vault_time, "unknown"
++/// if the store has no vault clock: never released); rv.kind (delete,
++/// recovery, stray); rv.role (primary, retainer, both as "primary,retainer"
++/// on path=fallback, recovery, stray); rv.pool_name, the pool's name at
++/// deletion, for humans only.
++///
+ /// Stage head object `soid` of `ch` into the vault: a rename into `st.move_t`
+ /// if the vault mode is rename, `renamable` is true and the store can move
+ /// the object without copying (ObjectStore::can_move_to_collection);
+@@ -97,7 +107,7 @@ bool remove_is_first_use(ObjectStore::Transaction &t, const coll_t &coll,
+ /// (-ENOENT if the object is not present locally). `*mode` gets the mode.
+ int vault_object(CephContext *cct, ObjectStore *store,
+ 		 ObjectStore::CollectionHandle &ch, spg_t pgid,
+-		 const hobject_t &soid, eversion_t version, int whoami,
++		 const std::string &pool_name, const hobject_t &soid, eversion_t version, int whoami,
+ 		 const std::vector<int> &acting, Path path, bool renamable,
+ 		 const Staging &st, Mode *mode = nullptr);
+ 
+@@ -107,7 +117,8 @@ int vault_object(CephContext *cct, ObjectStore *store,
+ /// none. Returns the number staged.
+ int vault_deleted_heads(CephContext *cct, ObjectStore *store,
+ 			ObjectStore::CollectionHandle &ch, const coll_t &coll,
+-			spg_t pgid, ObjectStore::Transaction &t,
++			spg_t pgid, const std::string &pool_name,
++			ObjectStore::Transaction &t,
+ 			const std::vector<pg_log_entry_t> &log,
+ 			eversion_t default_v, int whoami,
+ 			const std::vector<int> &acting, Path path,
+@@ -132,7 +143,7 @@ struct StrayStaged {
+ /// still exists (a stray after a remap, or size reduction), stages each
+ /// object of the collection into the vault before removing it: head or
+ /// clone, rv.path=pgremove, rv.reason=stray, rv.version and rv.snap from the
+-/// object itself. A rename (into st.move_t) when the store can move the
++/// object itself, and rv.stray_lost (`stray_lost`, from stray_lost()). A rename (into st.move_t) when the store can move the
+ /// object without copying, including a sole owner of shared blobs, which the
+ /// move unshares; otherwise a copy (into st.copy_t), unless `copy_ok` is
+ /// false: then nothing is staged and -EXDEV is returned, so the caller can
+@@ -143,10 +154,17 @@ struct StrayStaged {
+ /// nothing to keep (a whiteout head), or a negative error.
+ int vault_stray_object(CephContext *cct, ObjectStore *store,
+ 		       ObjectStore::CollectionHandle &ch, spg_t pgid,
+-		       const ghobject_t &goid, int whoami,
+-		       const std::vector<int> &acting, bool copy_ok,
++		       const std::string &pool_name, const ghobject_t &goid,
++		       int whoami, const std::vector<int> &acting,
++		       bool stray_lost, bool copy_ok,
+ 		       const Staging &st, StrayStaged *out);
+ 
++/// The stray window rule (notes/rc/design.md section 6): this OSD's stray
++/// copy of a PG gets T1 iff the OSD was marked lost (`osd lost`, which sets
++/// lost_at to the OSD's down_at) at or after the epoch of the last update it
++/// applied to the PG; otherwise T2.
++bool stray_lost(const OSDMap &osdmap, int whoami, eversion_t last_update);
++
+ /// Pool deletion retires a PG collection instead of removing it: its objects
+ /// stay where they are, and its pgmeta object carries this omap key. The
+ /// value is plain text, "key=value" per line (retire_marker). The PG log
+@@ -163,6 +181,7 @@ struct RetireInfo {
+   int whoami = -1;
+   const char *loop = "A";	///< "A": PG::do_delete_work, "B": OSD::recursive_remove_collection
+   std::string trigger;		///< Loop B: why load_pgs was removing the collection
++  uint64_t vt = 0;		///< vault time (ns) at retirement; 0 = unknown
+ };
+ 
+ /// The RETIRED_KEY value for `pgid`.
+diff --git a/src/osd/ReplicatedBackend.cc b/src/osd/ReplicatedBackend.cc
+index 8f41964..1b3be83 100644
+--- a/src/osd/ReplicatedBackend.cc
++++ b/src/osd/ReplicatedBackend.cc
+@@ -548,7 +548,9 @@ void ReplicatedBackend::submit_transaction(
+       *get_osdmap(), get_info().pgid.pgid, &acting) == me;
+     ObjectStore::Transaction vault_copy_t;
+     replicavault::vault_deleted_heads(
+-      cct, store, ch, coll, get_info().pgid, op_t, log_entries,
++      cct, store, ch, coll, get_info().pgid,
++      replicavault::pool_name(*get_osdmap(), get_info().pgid.pool()),
++      op_t, log_entries,
+       at_version, me, acting,
+       is_retainer ? replicavault::Path::FALLBACK
+ 		  : replicavault::Path::PRIMARY,
+@@ -579,9 +581,16 @@ void ReplicatedBackend::submit_transaction(
+   tls.push_back(std::move(op_t));
+ 
+   // ReplicaVault overwrite retention (F1 roles): the primary retains what
+-  // this transaction overwrites, truncates, zeros or removes. Local only:
+-  // nothing is encoded, and op_t was shipped above.
+-  store->set_rv_retain(ch, true);
++  // this transaction overwrites, truncates, zeros or removes, charged T1
++  // (T2 as well when it is also the retainer). Local only: nothing is
++  // encoded, and op_t was shipped above.
++  // retainer_osd() is the primary itself exactly when the acting set has no
++  // other member (path=fallback); the PG's acting set says so without a
++  // CRUSH mapping per op
++  store->set_rv_role(ch, get_parent()->get_acting_shards().size() <= 1
++		     ? (ObjectStore::RV_ROLE_PRIMARY |
++			ObjectStore::RV_ROLE_RETAINER)
++		     : ObjectStore::RV_ROLE_PRIMARY);
+   parent->queue_transactions(tls, op.op);
+   if (at_version != eversion_t()) {
+     parent->op_applied(at_version);
+@@ -1168,8 +1177,10 @@ void ReplicatedBackend::do_repop(OpRequestRef op)
+     if (replicavault::retainer_osd(*get_osdmap(), get_info().pgid.pgid,
+ 				   &acting) == me) {
+       replicavault::vault_deleted_heads(
+-	cct, store, ch, coll, get_info().pgid, rm->opt, log, m->version, me,
+-	acting, replicavault::Path::REPOP, {&vault_copy_t, &vault_move_t});
++	cct, store, ch, coll, get_info().pgid,
++	replicavault::pool_name(*get_osdmap(), get_info().pgid.pool()),
++	rm->opt, log, m->version, me, acting, replicavault::Path::REPOP,
++	{&vault_copy_t, &vault_move_t});
+     }
+   }
+ 
+@@ -1227,13 +1238,14 @@ void ReplicatedBackend::do_repop(OpRequestRef op)
+   tls.push_back(std::move(rm->localt));
+   tls.push_back(std::move(rm->opt));
+   // ReplicaVault overwrite retention (F1 roles): a replica retains iff it
+-  // is the retainer, the same predicate as for deletes above
++  // is the retainer, the same predicate as for deletes above, charged T2
+   {
+     vector<int> acting;
+-    store->set_rv_retain(
++    store->set_rv_role(
+       ch, replicavault::retainer_osd(*get_osdmap(), get_info().pgid.pgid,
+ 				     &acting) ==
+-	  get_parent()->whoami_shard().osd);
++	  get_parent()->whoami_shard().osd
++	? ObjectStore::RV_ROLE_RETAINER : ObjectStore::RV_ROLE_NONE);
+   }
+   parent->queue_transactions(tls, op);
+   // op is cleaned up by oncommit/onapply when both are executed
+diff --git a/src/test/objectstore/store_test.cc b/src/test/objectstore/store_test.cc
+index 1c97980..b110865 100644
+--- a/src/test/objectstore/store_test.cc
++++ b/src/test/objectstore/store_test.cc
+@@ -7582,6 +7582,7 @@ namespace {
+ struct OwRec {
+   ghobject_t g;
+   uint64_t epoch = 0, size0 = 0, nid = 0;
++  uint64_t start = 0;  // epoch start, seconds of vault time: epoch x epoch length
+   bool existed0 = true;
+   std::vector<std::tuple<uint64_t, uint64_t, char>> ranges;  // off, len, d|h
+ };
+@@ -7615,6 +7616,7 @@ std::vector<OwRec> ow_records(ObjectStore* store, ObjectStore::CollectionHandle&
+     OwRec r;
+     r.g = g;
+     r.epoch = std::stoull(ow_attr(a, "rv.ow.epoch"));
++    r.start = r.epoch * std::stoull(ow_attr(a, "rv.ow.epoch_seconds"));
+     r.size0 = std::stoull(ow_attr(a, "rv.ow.size0"));
+     r.nid = std::stoull(ow_attr(a, "rv.ow.nid"));
+     r.existed0 = ow_attr(a, "rv.ow.existed0") == "1";
+@@ -7637,19 +7639,22 @@ std::vector<OwRec> ow_records(ObjectStore* store, ObjectStore::CollectionHandle&
+     }
+     out.push_back(std::move(r));
+   }
++  // by epoch start, not epoch number: numbers of different epoch lengths
++  // do not compare (notes/rc/design.md section 3.3)
+   std::sort(out.begin(), out.end(), [](const OwRec& a, const OwRec& b) {
+-    return a.epoch != b.epoch ? a.epoch > b.epoch : a.nid > b.nid;
++    return a.start != b.start ? a.start > b.start : a.nid > b.nid;
+   });
+   return out;
+ }
+ 
+-// src's content at the start of `epoch`, from its content now (nullopt:
+-// absent now) and its records; nullopt: it did not exist then
++// src's content at the start of the epoch that starts at `start` seconds of
++// vault time, from its content now (nullopt: absent now) and its records;
++// nullopt: it did not exist then
+ std::optional<string> ow_restore(ObjectStore* store, ObjectStore::CollectionHandle& mch,
+                                  const ghobject_t& src, std::optional<string> cur,
+-                                 uint64_t epoch) {
++                                 uint64_t start) {
+   for (auto& r : ow_records(store, mch, src)) {
+-    if (r.epoch < epoch) {
++    if (r.start < start) {
+       break;
+     }
+     if (!r.existed0) {
+@@ -7709,7 +7714,7 @@ bufferlist ow_text(size_t len, int seed) {
+ struct OwConfObs : public md_config_obs_t {
+   const char** get_tracked_conf_keys() const override {
+     static const char* keys[] = {"rv_overwrite_retention", "rv_epoch_seconds",
+-                                 "rv_ow_inplace", nullptr};
++                                 "rv_ow_inplace", "rv_clock_lease", nullptr};
+     return keys;
+   }
+   void handle_conf_change(const ConfigProxy&, const std::set<std::string>&) override {}
+@@ -7775,19 +7780,26 @@ public:
+     SetVal(g_conf(), "rv_overwrite_retention", "true");
+     SetVal(g_conf(), "rv_epoch_seconds", stringify(es).c_str());
+     SetVal(g_conf(), "rv_ow_inplace", inplace);
++    // a short lease: the vault clock holds for one lease after each mount
++    SetVal(g_conf(), "rv_clock_lease", stringify(lease_s).c_str());
+     g_conf().apply_changes(nullptr);
+     ow_remount();
+   }
++  uint64_t lease_s = 1;
++  ObjectStore::rv_clock_info_t ow_clock() {
++    ObjectStore::rv_clock_info_t i;
++    EXPECT_EQ(0, store->rv_clock_info(&i));
++    return i;
++  }
++  // the store's record epoch, on the vault clock
+   uint64_t ow_epoch() {
+-    return uint64_t(ceph_clock_now().sec()) / epoch_s;
++    auto i = ow_clock();
++    EXPECT_TRUE(i.started);
++    return i.epoch;
+   }
+-  // sleep until epoch e has run for at least 100 ms
++  // sleep until the store's record epoch is at least e
+   void ow_wait_epoch(uint64_t e) {
+-    while (true) {
+-      utime_t now = ceph_clock_now();
+-      if (now.sec() / epoch_s >= e && (now.sec() % epoch_s > 0 || now.nsec() > 100000000)) {
+-        return;
+-      }
++    while (ow_epoch() < e) {
+       usleep(20000);
+     }
+   }
+@@ -7824,7 +7836,7 @@ public:
+       } else {
+         cur = ow_cur(store.get(), pch, g);
+       }
+-      auto got = ow_restore(store.get(), mch, g, cur, epoch);
++      auto got = ow_restore(store.get(), mch, g, cur, epoch * epoch_s);
+       ASSERT_EQ(want.has_value(), got.has_value()) << g;
+       if (want) {
+         ASSERT_EQ(want->size(), got->size()) << g;
+@@ -8288,6 +8300,253 @@ TEST_P(RVOverwriteTest, RestartAfterHoleFill) {
+   ow_fsck_check(e);
+ }
+ 
++// ---------------------------------------------------------------------------
++// ReplicaVault reclaimer (notes/rc/design.md): the vault clock, and what
++// entries record for release.
++class RVReclaimTest : public RVOverwriteTest {
++public:
++  static constexpr uint64_t NS = 1000000000ull;
++  // the vault clock's control object (BlueStore rv_clock_oid)
++  ghobject_t clock_obj() {
++    return ghobject_t(hobject_t(object_t("rvctl_clock"), "", CEPH_NOSNAP, 0,
++                                hobject_t::POOL_META, "replicavault"));
++  }
++  uint64_t persisted(const char* k) {
++    map<string, bufferlist> v;
++    EXPECT_EQ(0, store->omap_get_values(mch, clock_obj(), {k}, &v));
++    return v.count(k) ? std::stoull(v[k].to_str()) : 0;
++  }
++  string rattr(const ghobject_t& g, const char* k) {
++    bufferptr bp;
++    if (store->getattr(mch, g, k, bp) < 0) {
++      return string();
++    }
++    return string(bp.c_str(), bp.length());
++  }
++  // o's records in the current epoch
++  vector<ghobject_t> records_of(const ghobject_t& o) {
++    vector<ghobject_t> out;
++    for (auto& r : ow_records(store.get(), mch, o)) {
++      out.push_back(r.g);
++    }
++    return out;
++  }
++};
++
++// Vault time never moves backward, across remounts too; the persisted mark
++// is never below a value handed out; remounts never add more vault time than
++// the store ran.
++TEST_P(RVReclaimTest, ClockMonotonicAcrossRemount) {
++  OW_BLUESTORE_ONLY();
++  ow_setup();
++  ow_begin(60);
++  auto i0 = ow_clock();
++  ASSERT_TRUE(i0.started);
++  ASSERT_EQ(lease_s * NS, i0.lease);
++  const uint64_t legacy = i0.legacy_vt;
++  ASSERT_GT(legacy, 0u);
++  usleep(2500000);  // past the hold
++  auto i1 = ow_clock();
++  ASSERT_GT(i1.v, i0.v);
++  ASSERT_LE(i1.v, i1.h);
++  uint64_t prev = i1.v;
++  const uint64_t raw0 = replicavault::raw_clock_ns();
++  const uint64_t v_start = i1.v;
++  for (int k = 0; k < 6; ++k) {
++    ow_remount();
++    auto i = ow_clock();
++    ASSERT_TRUE(i.started);
++    ASSERT_GE(i.v, prev) << "vault time moved backward at remount " << k;
++    ASSERT_GE(persisted("h"), i.v);
++    ASSERT_EQ(legacy, i.legacy_vt) << "legacy_vt changed after first boot";
++    ASSERT_EQ(legacy, persisted("legacy_vt"));
++    prev = i.v;
++    usleep(300000);
++  }
++  usleep(1500000);
++  auto i2 = ow_clock();
++  ASSERT_GE(i2.v, prev);
++  // vault time added over the remounts is at most the time that passed
++  // (plus one lease: the mark handed out before the first remount)
++  const uint64_t ran = replicavault::raw_clock_ns() - raw0;
++  ASSERT_LE(i2.v - v_start, ran + lease_s * NS);
++}
++
++// After a mount, vault time resumes at the persisted mark and holds there for
++// one lease of running time, then advances at most at the raw clock's rate.
++TEST_P(RVReclaimTest, ClockHoldsAfterRestart) {
++  OW_BLUESTORE_ONLY();
++  ow_setup();
++  lease_s = 2;
++  ow_begin(60);
++  usleep(3000000);
++  ow_remount();
++  auto i0 = ow_clock();
++  const uint64_t raw0 = replicavault::raw_clock_ns();
++  usleep(1000000);
++  auto i1 = ow_clock();
++  ASSERT_EQ(i0.v, i1.v) << "vault time advanced during the hold";
++  usleep(2500000);
++  auto i2 = ow_clock();
++  const uint64_t ran = replicavault::raw_clock_ns() - raw0;
++  ASSERT_GT(i2.v, i0.v);
++  ASSERT_LE(i2.v - i0.v, ran - lease_s * NS);
++  // the mark is renewed ahead of vault time, by at most one lease
++  ASSERT_LE(i2.v, i2.h);
++  ASSERT_LE(i2.h, i2.v + i2.lease);
++}
++
++// First boot on a vault made by earlier builds: vault time starts at no less
++// than the end of the newest record's epoch (wall-clock epochs, here one far
++// in the future as after a forward step), every legacy entry gets that vault
++// time, and new records get epochs that start after every legacy record.
++TEST_P(RVReclaimTest, LegacyFirstBoot) {
++  OW_BLUESTORE_ONLY();
++  ghobject_t o = ow_obj("legacy", 0x2001);
++  const uint64_t old_es = 60;
++  const uint64_t old_e = uint64_t(ceph_clock_now().sec()) / old_es + 100000;
++  ghobject_t legacy_rec(hobject_t(object_t("rvow1_" + stringify(old_e) +
++                                           "_1_00002001_99_head__6c_6c"),
++                                  "", CEPH_NOSNAP, 0x2001, hobject_t::POOL_META,
++                                  "replicavault"));
++  ghobject_t legacy_entry(hobject_t(object_t("rv1_1_1.0_1-1_1.000000001_00_00_6c"),
++                                    "", CEPH_NOSNAP, 0x2001, hobject_t::POOL_META,
++                                    "replicavault"));
++  // the meta collection and the legacy entries in one txc, so the vault
++  // clock has never run on this store before the remount below
++  SetVal(g_conf(), "objectstore_debug_throw_on_failed_txc", "true");
++  g_conf().apply_changes(nullptr);
++  mch = store->create_new_collection(meta);
++  {
++    ObjectStore::Transaction t;
++    t.create_collection(meta, 0);
++    map<string, bufferlist, std::less<>> a;
++    a["rv.ow.epoch"].append(stringify(old_e));
++    a["rv.ow.epoch_seconds"].append(stringify(old_es));
++    t.touch(meta, legacy_rec);
++    t.setattrs(meta, legacy_rec, a);
++    map<string, bufferlist, std::less<>> b;
++    b["rv.path"].append("repop");
++    t.touch(meta, legacy_entry);
++    t.setattrs(meta, legacy_entry, b);
++    ASSERT_EQ(0, queue_transaction(store, mch, std::move(t)));
++  }
++  pch = store->create_new_collection(pg);
++  {
++    ObjectStore::Transaction t;
++    t.create_collection(pg, 0);
++    ASSERT_EQ(0, queue_transaction(store, pch, std::move(t)));
++  }
++  ow_put(o, 0, rv_bytes(64 << 10, 50));
++  ow_begin(600);
++  auto i = ow_clock();
++  ASSERT_TRUE(i.started);
++  ASSERT_GE(i.legacy_vt, (old_e + 1) * old_es * NS);
++  ASSERT_EQ(i.legacy_vt, persisted("legacy_vt"));
++  ASSERT_GT(i.epoch_min * 600, old_e * old_es);
++  ASSERT_GE(i.epoch, i.epoch_min);
++  // a new record's epoch starts after the legacy record's
++  ow_put(o, 0, rv_bytes(4096, 51));
++  pch->flush();
++  auto recs = ow_records(store.get(), mch, o);
++  ASSERT_EQ(1u, recs.size());
++  ASSERT_GT(recs[0].start, old_e * old_es);
++  ASSERT_EQ(i.epoch, recs[0].epoch);
++  // legacy entries keep no rv.vt: the reclaimer reads legacy_vt for them
++  ASSERT_EQ("", rattr(legacy_entry, "rv.vt"));
++  // remount: not a first boot any more
++  ow_remount();
++  ASSERT_EQ(i.legacy_vt, ow_clock().legacy_vt);
++  pch.reset();
++  mch.reset();
++  ASSERT_EQ(0, store->umount());
++  ASSERT_EQ(0, store->fsck(true));
++  ASSERT_EQ(0, store->mount());
++  ow_reopen();
++}
++
++// A longer epoch after a restart: new record epochs still start after every
++// older record's, so restore order (by epoch start) holds.
++TEST_P(RVReclaimTest, EpochLengthChange) {
++  OW_BLUESTORE_ONLY();
++  ow_setup();
++  ghobject_t o = ow_obj("eslen", 0x2002);
++  ow_put(o, 0, rv_bytes(256 << 10, 52));
++  ow_begin(7);
++  uint64_t e1 = ow_epoch();
++  ow_mark(o);
++  auto orig = start;
++  ow_put(o, 0, rv_bytes(64 << 10, 53));
++  ow_begin(86400);
++  auto i = ow_clock();
++  ASSERT_GT(i.epoch_min * 86400, e1 * 7);
++  uint64_t e2 = ow_epoch();
++  ASSERT_GE(e2, i.epoch_min);
++  ow_mark(o);
++  ow_put(o, 0, rv_bytes(64 << 10, 54));
++  ow_fsck_check(e2);   // the state after the first overwrite
++  start = orig;
++  epoch_s = 7;
++  ow_check(e1);        // the original, across both epoch lengths
++}
++
++// Records carry rv.kind, rv.vt (their epoch's end) and the roles they were
++// created or extended under; NONE and RELEASE retain nothing.
++TEST_P(RVReclaimTest, RecordRolesAndVaultTime) {
++  OW_BLUESTORE_ONLY();
++  ow_setup();
++  ghobject_t a = ow_obj("rolea", 0x2003), b = ow_obj("roleb", 0x2004),
++    c = ow_obj("rolec", 0x2005), d = ow_obj("roled", 0x2006);
++  for (auto& g : {a, b, c, d}) {
++    ow_put(g, 0, rv_bytes(256 << 10, 55));
++  }
++  ow_begin(600);
++  uint64_t e = ow_epoch();
++  store->set_rv_role(pch, ObjectStore::RV_ROLE_PRIMARY);
++  ow_put(a, 0, rv_bytes(64 << 10, 56));
++  store->set_rv_role(pch, ObjectStore::RV_ROLE_RETAINER);
++  ow_put(a, 128 << 10, rv_bytes(64 << 10, 57));
++  ow_put(b, 0, rv_bytes(64 << 10, 58));
++  store->set_rv_role(pch, ObjectStore::RV_ROLE_UNKNOWN);
++  ow_put(c, 0, rv_bytes(64 << 10, 59));
++  store->set_rv_role(pch, ObjectStore::RV_ROLE_NONE);
++  ow_put(d, 0, rv_bytes(64 << 10, 60));
++  store->set_rv_role(pch, ObjectStore::RV_ROLE_RELEASE |
++                          ObjectStore::RV_ROLE_PRIMARY);
++  ow_put(d, 64 << 10, rv_bytes(64 << 10, 61));
++  pch->flush();
++  mch->flush();
++  ASSERT_EQ(e, ow_epoch()) << "epoch rolled during the test";
++  auto ra = records_of(a), rb = records_of(b), rc = records_of(c);
++  ASSERT_EQ(1u, ra.size());
++  ASSERT_EQ(1u, rb.size());
++  ASSERT_EQ(1u, rc.size());
++  ASSERT_EQ(0u, records_of(d).size());
++  ASSERT_EQ("primary,retainer", rattr(ra[0], "rv.role"));
++  ASSERT_EQ("retainer", rattr(rb[0], "rv.role"));
++  ASSERT_EQ("unknown", rattr(rc[0], "rv.role"));
++  for (auto& r : {ra[0], rb[0], rc[0]}) {
++    ASSERT_EQ("record", rattr(r, "rv.kind"));
++    ASSERT_EQ(stringify((e + 1) * 600 * NS), rattr(r, "rv.vt"));
++    ASSERT_EQ(string::npos, r.hobj.oid.name.find("osdmap."));
++  }
++  ASSERT_EQ(string::npos, clock_obj().hobj.oid.name.find("osdmap."));
++  // roles survive a remount within the epoch, and extend from there
++  ow_remount();
++  store->set_rv_role(pch, ObjectStore::RV_ROLE_PRIMARY);
++  ow_put(b, 128 << 10, rv_bytes(64 << 10, 62));
++  pch->flush();
++  mch->flush();
++  ASSERT_EQ(e, ow_epoch()) << "epoch rolled during the test";
++  ASSERT_EQ("primary,retainer", rattr(records_of(b)[0], "rv.role"));
++  pch.reset();
++  mch.reset();
++  ASSERT_EQ(0, store->umount());
++  ASSERT_EQ(0, store->fsck(true));
++  ASSERT_EQ(0, store->mount());
++  ow_reopen();
++}
++
+ INSTANTIATE_TEST_SUITE_P(
+   ObjectStore,
+   RVOverwriteTest,
+@@ -8297,6 +8556,15 @@ INSTANTIATE_TEST_SUITE_P(
+ #endif
+   ));
+ 
++INSTANTIATE_TEST_SUITE_P(
++  ObjectStore,
++  RVReclaimTest,
++  ::testing::Values(
++#if defined(WITH_BLUESTORE)
++    "bluestore"
++#endif
++  ));
++
+ INSTANTIATE_TEST_SUITE_P(
+   ObjectStore,
+   RVMoveTest,
+-- 
+2.43.0
+
