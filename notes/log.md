@@ -1929,3 +1929,67 @@ Build e94457e (header `ceph_git` and `osd_build_marker` both e94457e; sha 22abc9
 - Still no PG names: the lib.sh diagnostics (81c8607) are not on node5 because the chain
   sources lib.sh. Not an fsck failure, so the chain continues.
 - Status: unexplained recurring failure in the final regression. STOP for Vlad.
+
+## 2026-11-23 13:45 (node5 time): deep-scrub stall explained: future stamps left by r03 (environment, not rc)
+
+Vlad (13:0x): let the regression run; capture read-only on a stall; then smoke rerun, the
+osd.2 ow/rc discriminating test, explanation here, build on node0, report placeholders.
+
+**Cause (evidence, all read-only).**
+1. rvtest PGs 2.16 and 2.1d carried `last_deep_scrub_stamp` 2026-11-24T19:41:37.727525 and
+   2026-11-24T19:41:27.712426, about 30 h in the future, in the primary's info, its stats,
+   and in every peer's history (`ceph pg 2.16 query`, `ceph pg 2.1d query`, 13:4x: self,
+   stats, peer 1 and peer 2 / peer 1 and peer 3 all equal). Exactly 2 PGs: the harness's
+   "2 PGs pending".
+2. Origin: r03 (11-21, `results/rc/r03-clock-20261121T193216.json`, `…T202225.json`) ran
+   one OSD under libfaketime at +259200 s (`scripts/scenarios/r03-clock.sh:51`, `:177`,
+   `:249`; verified). The cluster log has 86 lines stamped 2026-11-24, logged by osd.0 and
+   osd.1 on their faked clocks, scheduled scrubs of every overdue PG they were primary for,
+   among them `2026-11-24T19:41:27.712379 osd.0 … 2.1d deep-scrub ok` and
+   `2026-11-24T19:41:37.727513 osd.0 … 2.16 deep-scrub ok` (/data/zc/out/cluster.mon.a.log),
+   matching the stored stamps to within 50 µs.
+3. Why it sticks (upstream v19.2.3, verified): scrub completion sets the stamp to the
+   primary's `ceph_clock_now()` (`src/osd/scrubber/pg_scrubber.cc:1912-1918`); history
+   merge keeps the larger stamp (`src/osd/osd_types.h:2932-2933`); peering copies history
+   into stats (`src/osd/PeeringState.cc:3564`). The replicas keep the future stamp, so the
+   next peering puts it back on the primary.
+4. Why it fails the harness (verified): `deep_scrub_all` (scripts/lib.sh) snapshots the
+   stamps after the run's restart and "clean", i.e. after re-peering restored the future
+   value, then waits for `stamp > before`. A real scrub stamps now < before: pending
+   forever, timeout.
+5. Fits every observation (inferred from 1-4): s01 runs that restart a member of 2.16
+   ([0,1,2]) or 2.1d ([0,1,3]) fail (run 2, run 3: osd.2; run 5: osd.1); run 1 and run 4
+   (osd.5, a member of neither) pass. Smoke restarts osd.5 too and failed; smoke's own
+   restarts and pool use are not yet checked (open; the rerun with the named-PG
+   diagnostics will show it).
+6. Not the build: the rc diff 7eb31e3..e94457e has no write to any scrub stamp (grep of the
+   diff for scrub_stamp / history.last_ / set_last_deep: none; verified); its clock code
+   is the vault clock only. No OSD runs under faketime now (/proc/*/environ, 13:4x).
+   Expectation for the discriminating test: stall on both ow and rc while 2.16/2.1d keep
+   their future stamps.
+7. Other future-stamped PGs now: 9 deep (one each in pools 68 70 82 95 115 134 139 150 151,
+   all leftovers) and 37 shallow; rvtest has none visible at 13:4x because run 6's scrub
+   just re-stamped the primaries, the replicas still hold 11-24.
+
+**Consequence.** Every rvtest scenario that restarts osd.0/1/2/3 and then calls
+deep_scrub_all can fail on the harness's condition without any defect, until 2026-11-24
+19:41 has passed (after that, the next scrub stamps now > before again). Options, for Vlad:
+(a) accept the failures as environmental, with this explanation, and rerun the affected
+steps after 2026-11-24 19:42 node5 time; (b) harness: treat `stamp != before` (or a
+`last_deep_scrub` eversion change) as done; (c) clear the stamps (e.g. recreate rvtest; a
+state change to the cluster, not done).
+
+**Capture.** /data/zc/stallcap.sh (copy: notes/rc/stallcap.sh) runs as vlad777 until
+REGRESSION_EXIT: 5-min samples of every pool's 4 oldest stamps plus every future stamp
+(/data/zc/stallcap/samples.log), and on a stall (most of a pool deep-scrubbed in the last
+1500 s, a PG > 300 s behind or in the future, 300 s with no progress) the full read-only
+set Vlad listed (pg query per stuck PG, pgs_brief, health detail, osd flags, pool flags,
+osd.2 config scrub|recovery, osd df, osd.2 and primaries' logs grep scrub|reserv). The
+first version fired one run late on pool 115 and misparsed the PG list; fixed 13:43.
+
+**Build on node0: needs Vlad.** node0 hosts a live cephadm cluster (fsid 6836bfb8-cda7-
+11f1-8bd6-1418772668ab: containers mon, osd-0, osd-2, … ; sdb and sdc are its BlueStore
+devices; /var/lib/ceph is on /). / has 38 GB free; no cmake, ninja or Ceph build deps are
+installed (install-deps would add a few hundred packages via sudo apt on that host).
+node5's Debug build-pgd tree is 7.3 GB for a partial target set; a ceph-osd + units build
+is likely 20-30 GB (inferred). A full / would take that cluster's mon down. Not started.
