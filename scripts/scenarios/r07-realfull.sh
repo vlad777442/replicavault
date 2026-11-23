@@ -273,6 +273,9 @@ for run in $(seq 1 "$RUNS"); do
     b_restart=null
   fi
   b_out=null; b_resume=null; check5='{"pass": null, "skipped": "X not up"}'
+  # s5 is checked against the last scan before it: s4 if X stopped (offline scan), else
+  # s3 (11-23: on rc X no longer stops, and there is no s4)
+  b_base=s4; $b_down || b_base=s3
   if [[ $b_restart == true || $b_down == false ]] && xup; then
     rc_policy_set "$WORK/short2.conf"
     sleep 40
@@ -281,7 +284,7 @@ for run in $(seq 1 "$RUNS"); do
     [[ $b_out -ge 0 ]] && b_resume=$(plain_put "$L" z2 60)
     sleep 60
     rc_scan s5-$run "$ALL"
-    check5=$(RC_FLOOR=$WORK/vt-short2-$run.json rc_check s4-$run s5-$run "$WORK/short2.conf")
+    check5=$(RC_FLOOR=$WORK/vt-short2-$run.json rc_check "$b_base-$run" s5-$run "$WORK/short2.conf")
   fi
   note b_after "{\"down\": $b_down, \"restart_up\": $b_restart, \"left_full_s\": $b_out, \"plain_put_exit\": $b_resume}"
   # deletes while FULL (A2, A3b) and BlueStore ENOSPC over the whole run, from X's log
@@ -303,7 +306,7 @@ print(json.dumps(c))' "$LID")
   note bluestore_enospc "{\"lines\": $n_enospc}"
   rc_clog "$WORK/clog-$run.txt"
   rc_keep "r07r-$TS-r$run" "$WORK"/scan-*-$run-*.jsonl "$WORK"/scan-*-$run-*.err "$WORK"/check-*-$run-*.json \
-    "$WORK"/*.conf "$WORK/b-crash-$run.txt" "$WORK/clog-$run.txt"
+    "$WORK"/*.conf "$WORK"/vt-*-$run.json "$WORK/b-crash-$run.txt" "$WORK/clog-$run.txt"
 
   rc_run_end "$(python3 - "$RC" "$a_plain" "$a_del" "$((a1 - a0))" "$a_new" "$a_push" "$a_survived" "$check1" \
       "$a_out" "$a_resume" "$check2" "$b_push" "$b_down" "$check4" "$b_restart" "$check5" "$a_up_after_scan" \
