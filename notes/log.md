@@ -1993,3 +1993,16 @@ devices; /var/lib/ceph is on /). / has 38 GB free; no cmake, ninja or Ceph build
 installed (install-deps would add a few hundred packages via sudo apt on that host).
 node5's Debug build-pgd tree is 7.3 GB for a partial target set; a ceph-osd + units build
 is likely 20-30 GB (inferred). A full / would take that cluster's mon down. Not started.
+
+## 2026-11-23 13:55 (node5 time): Vlad's decisions on the stall and the build
+
+- Stall: **(a) + (b)**. (a) deep-scrub timeouts on PGs with r03 future stamps are
+  environmental; the affected steps are rerun after 2026-11-24 19:42 node5 time (when
+  "now" passes the newest future stamp, 19:42:10 on 139.a). (b) `deep_scrub_all` now
+  waits for each stamp to *differ* from its value before the request, not to exceed it
+  (scripts/lib.sh, local; synced to node5 only after REGRESSION_EXIT, since the chain
+  sources lib.sh). Caveat (inferred): a re-peer during the wait can put the future stamp
+  back after the scrub, so a PG could still read "pending"; the named-PG diagnostics
+  would show it.
+- Build: the clean-tree patch build runs **on node5 after the regression**, not on node0
+  (node0 hosts a cephadm cluster with its mon on a 38 GB-free /).

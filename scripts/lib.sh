@@ -200,7 +200,10 @@ for s in json.load(sys.stdin)["pg_stats"]:
 }
 
 # deep_scrub_all <pool> [timeout_s]: request a deep scrub of every PG and wait until
-# every PG's last_deep_scrub_stamp has advanced past the value it had before the request.
+# every PG's last_deep_scrub_stamp differs from the value it had before the request.
+# "Differs", not "advanced past": a stamp written by an OSD under libfaketime (r03) is in
+# the future and survives later scrubs through the history merge (osd_types.h:2932), so a
+# real scrub stamps a value below it (notes/log.md, 2026-11-23 13:45; Vlad, decision (b)).
 deep_scrub_all() {
   local pool=$1 timeout=${2:-900} start=$SECONDS
   local -A before
@@ -211,7 +214,7 @@ deep_scrub_all() {
   while (( SECONDS - start < timeout )); do
     pending=0
     while IFS=$'\t' read -r pg stamp; do
-      [[ -z ${before[$pg]+x} ]] || (( stamp > ${before[$pg]} )) || (( ++pending ))
+      [[ -z ${before[$pg]+x} ]] || (( stamp != ${before[$pg]} )) || (( ++pending ))
     done < <(_pg_deep_stamps "$pool")
     (( pending == 0 )) && { log "deep-scrubbed ${#before[@]} PGs in $((SECONDS - start)) s"; return 0; }
     sleep 3
@@ -219,7 +222,7 @@ deep_scrub_all() {
   log "deep scrub incomplete after $timeout s: $pending PGs pending"
   # name them, with the stamp before and now, and the acting set (mgr view)
   while IFS=$'\t' read -r pg stamp; do
-    [[ -z ${before[$pg]+x} ]] || (( stamp > ${before[$pg]} )) || \
+    [[ -z ${before[$pg]+x} ]] || (( stamp != ${before[$pg]} )) || \
       log "  pending $pg: before ${before[$pg]} now $stamp acting $(ceph pg map "$pg" -f json | python3 -c 'import json,sys; print(json.load(sys.stdin)["acting"])')"
   done < <(_pg_deep_stamps "$pool")
   return 1
