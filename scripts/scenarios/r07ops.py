@@ -48,7 +48,9 @@ def main():
             if a.op == "truncate":
                 op.truncate(a.len)
             else:
-                op.zero(0, a.len)
+                # the v19.2.3 binding swaps WriteOp.zero's arguments (o04ops.zero_op):
+                # zero(a, b) zeroes a bytes at offset b
+                op.zero(a.len, 0)
             cp = io.operate_aio_write_op(op, n)
             wops.append(op)  # alive until completion
         else:

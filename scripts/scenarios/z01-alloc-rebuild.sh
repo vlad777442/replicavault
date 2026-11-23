@@ -41,7 +41,7 @@ FULL_RUNS=" ${Z01_FULL_RUNS:-6 12 15 18 24 30} "
 SIZES=(4096 12345 65536 1048577 4194304 16777216)
 OBJ=$((4 * 1024 * 1024))
 case $MODE in
-  zc|pgd*|ow) EXPECT=rename ;;
+  zc|pgd*|ow|rc) EXPECT=rename ;;
   zccopy) EXPECT=copy ;;
   *) die "z01 needs the zc, zccopy or pgd build (installed: $MODE)" ;;
 esac
@@ -52,7 +52,7 @@ PG_NUM=$(ceph osd pool get "$POOL" pg_num -f json | python3 -c 'import json,sys;
 ART=$RESULTS/z01-artifacts/$TS
 mkdir -p "$ART"
 FILL_POOL=""
-KEEP_FILL=false; [[ $MODE == pgd* || $MODE == ow ]] && KEEP_FILL=true
+KEEP_FILL=false; [[ $MODE == pgd* || $MODE == ow || $MODE == rc ]] && KEEP_FILL=true
 cleanup_fill() {
   if [[ -n $FILL_POOL ]] && ! $KEEP_FILL; then
     ceph osd pool rm "$FILL_POOL" "$FILL_POOL" --yes-i-really-really-mean-it >/dev/null || true

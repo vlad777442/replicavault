@@ -18,7 +18,15 @@
 #
 # On the pgd build there are no records: the same checks run, and the restore
 # failures they show are the baseline losses (CLAUDE.md rule 8).
-export RV_RESULTS_SUBDIR=ow
+#
+# On the rc build (the rc regression) record epochs run on each OSD's own vault clock
+# (`rv clock dump`), so their phases differ: ow_wait_boundary waits until every OSD is in
+# a new epoch with OW_EPOCH_ROOM s (60) left in each (as rcommon's rc_wait_new_epoch),
+# records the per-OSD epochs in $RUN_DIR/epochs-E.json, and returns osd.0's epoch as the
+# label E that the op log and the checks use. Expect lines then carry each holder's own
+# epoch start ("start", vault seconds), and Q2 counts each OSD's records of its own
+# epoch. Results go to RV_RESULTS_SUBDIR if set (results/ow is frozen).
+export RV_RESULTS_SUBDIR=${RV_RESULTS_SUBDIR:-ow}
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 OWS=$SCEN_DIR/..
@@ -29,14 +37,14 @@ RV_SCRUB=${RV_SCRUB:-run}
 ow_init() {
   scenario_init "$@"
   case $MODE in
-    pgd|ow) ;;
-    *) die "overwrite scenarios need the pgd or ow build (installed: $MODE)" ;;
+    pgd|ow|rc) ;;
+    *) die "overwrite scenarios need the pgd, ow or rc build (installed: $MODE)" ;;
   esac
   [[ -x $OWSPARSE ]] || die "owsparse not built (scripts/owsparse.cc)"
   local n v e
   EPOCH_S=${OW_EPOCH_S:-300}
   OW_RETAIN=false
-  if [[ $MODE == ow ]]; then
+  if [[ $MODE == ow || $MODE == rc ]]; then
     for n in $(osd_ids); do
       v=$(ceph tell "osd.$n" config get rv_overwrite_retention -f json | python3 -c 'import json,sys; print(json.load(sys.stdin)["rv_overwrite_retention"])')
       e=$(ceph tell "osd.$n" config get rv_epoch_seconds -f json | python3 -c 'import json,sys; print(json.load(sys.stdin)["rv_epoch_seconds"])')
@@ -50,20 +58,68 @@ ow_init() {
 
 ow_epoch_now() { echo $(( $(date +%s) / EPOCH_S )); }
 
-# ow_wait_boundary -> the new epoch, 2 s after its start
-ow_wait_boundary() {
-  local now next
-  now=$(date +%s)
-  next=$(( (now / EPOCH_S + 1) * EPOCH_S ))
-  sleep $(( next - now + 2 ))
-  echo $(( next / EPOCH_S ))
+# ow_clocks OUT: every OSD's `rv clock dump` (rc)
+ow_clocks() {
+  local n res="{"
+  for n in $(osd_ids); do
+    res+="\"$n\": $(ceph tell "osd.$n" rv clock dump -f json 2>/dev/null || echo '{}'),"
+  done
+  echo "${res%,}}" > "$1"
 }
 
-# ow_seconds_left E -> seconds until epoch E ends
-ow_seconds_left() { echo $(( ($1 + 1) * EPOCH_S - $(date +%s) )); }
+# ow_wait_boundary -> the new epoch, 2 s after its start (rc: see the header)
+ow_wait_boundary() {
+  local now next c w e
+  if [[ $MODE != rc ]]; then
+    now=$(date +%s)
+    next=$(( (now / EPOCH_S + 1) * EPOCH_S ))
+    sleep $(( next - now + 2 ))
+    echo $(( next / EPOCH_S ))
+    return
+  fi
+  c=$RUN_DIR/clock-wait.json
+  ow_clocks "$c"
+  w=$(python3 -c 'import json,sys,math
+c = json.load(open(sys.argv[1])); room = int(sys.argv[2])
+left = [((v["epoch"] + 1) * v["epoch_seconds"] - v["vt_ns"] / 1e9) for v in c.values()]
+es = list(c.values())[0]["epoch_seconds"]
+t0 = max(math.ceil(l / 0.999) for l in left) + 2
+for t in range(t0, t0 + 2 * es):
+    if all(es - ((es - l) + 0.999 * t) % es >= room for l in left):
+        print(t); break
+else:
+    print(-1)' "$c" "${OW_EPOCH_ROOM:-60}")
+  [[ $w -ge 0 ]] || die "no moment with ${OW_EPOCH_ROOM:-60} s left in every OSD's epoch"
+  sleep "$w"
+  ow_clocks "$c"
+  e=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["0"]["epoch"])' "$c")
+  python3 -c 'import json,sys
+c = json.load(open(sys.argv[1]))
+print(json.dumps({**{n: v["epoch"] for n, v in c.items()}, "_es": list(c.values())[0]["epoch_seconds"]}))' "$c" \
+    > "$RUN_DIR/epochs-$e.json"
+  echo "$e"
+}
 
-# ow_check_epoch E: true iff the clock is still in epoch E (the workload fitted)
-ow_check_epoch() { [[ $(ow_epoch_now) == "$1" ]]; }
+# ow_seconds_left E -> seconds until epoch E ends (rc: on the first OSD to leave it)
+ow_seconds_left() {
+  if [[ $MODE != rc ]]; then echo $(( ($1 + 1) * EPOCH_S - $(date +%s) )); return; fi
+  ow_clocks "$RUN_DIR/clock-left.json"
+  python3 -c 'import json,sys
+c = json.load(open(sys.argv[1])); e = json.load(open(sys.argv[2]))
+print(int(min(((e[n] + 1) * v["epoch_seconds"] - v["vt_ns"] / 1e9) for n, v in c.items() if "epoch" in v)))' \
+    "$RUN_DIR/clock-left.json" "$RUN_DIR/epochs-$1.json"
+}
+
+# ow_check_epoch E: true iff the clock is still in epoch E (the workload fitted; rc:
+# every OSD still in its own epoch of E)
+ow_check_epoch() {
+  if [[ $MODE != rc ]]; then [[ $(ow_epoch_now) == "$1" ]]; return; fi
+  ow_clocks "$RUN_DIR/clock-check.json"
+  python3 -c 'import json,sys
+c = json.load(open(sys.argv[1])); e = json.load(open(sys.argv[2]))
+sys.exit(0 if all(c.get(n, {}).get("epoch") == v for n, v in e.items() if n != "_es") else 1)' \
+    "$RUN_DIR/clock-check.json" "$RUN_DIR/epochs-$1.json"
+}
 
 ow_run_begin() {
   run_begin "$@"
@@ -166,7 +222,10 @@ for l in open(sys.argv[2]):
 print("\n".join(sorted(names)))
 EOF
   python3 "$OWS/owrun.py" unique "$ops" "$E" "$m0" > "$d/unique.json"
-  python3 "$OWS/owrun.py" expect "$pid" "$pgn" "$RUN_DIR/holders.json" "$E" "$m0" "$d/names.txt" "$d/exp" >/dev/null
+  local ep=()
+  [[ $MODE == rc ]] && ep=(--epochs "$RUN_DIR/epochs-$E.json")
+  python3 "$OWS/owrun.py" expect "$pid" "$pgn" "$RUN_DIR/holders.json" "$E" "$m0" "$d/names.txt" "$d/exp" \
+    "${ep[@]}" >/dev/null
   OW_EVALS+=("$tag:$E")
   [[ -n ${OW_SCAN_LATER:-} ]] && return 0
   ow_counters "$RUN_DIR/counters.json"
@@ -181,8 +240,10 @@ EOF
   done
   ow_offline "$pid" "$RUN_DIR/exp-all" "$RUN_DIR/scan"
   for t in "${OW_EVALS[@]}"; do
+    ep=()
+    [[ $MODE == rc ]] && ep=(--epochs "$RUN_DIR/epochs-${t##*:}.json")
     python3 "$OWS/owrun.py" evaluate "$RUN_DIR/holders.json" "$RUN_DIR/ev-${t%%:*}/exp" "$RUN_DIR/scan" \
-      "$RUN_DIR/ev-${t%%:*}/unique.json" "${t##*:}" > "$RUN_DIR/eval-${t%%:*}.json" \
+      "$RUN_DIR/ev-${t%%:*}/unique.json" "${t##*:}" "${ep[@]}" > "$RUN_DIR/eval-${t%%:*}.json" \
       || die "evaluate ${t%%:*} failed"
   done
 }
@@ -225,7 +286,7 @@ for f in sorted(os.listdir(sd)) if os.path.isdir(sd) else []:
             notes.setdefault("scan_stderr", {})[f[5:-4]] = t[-500:]
 startup = json.load(open(os.path.join(sd, "startup.json"))) if os.path.exists(os.path.join(sd, "startup.json")) else {}
 counters = json.load(open(os.path.join(rd, "counters.json"))) if os.path.exists(os.path.join(rd, "counters.json")) else {}
-planerr = sum(c.get("rv_planerr", 0) for c in counters.values()) if mode == "ow" else None
+planerr = sum(c.get("rv_planerr", 0) for c in counters.values()) if mode in ("ow", "rc") else None
 q3k = "pass_both" if rule == "both" else "pass_one"
 rec = {"run": int(run), "params": json.loads(params), "notes": notes,
        "epochs": {t: {"epoch": e["epoch"], "q2": e["q2"], "q3": e["q3"], "meta": e["meta"]} for t, e in ev.items()},

@@ -13,10 +13,15 @@
          the union of the changed ranges, intersected with the ranges that held data at
          the epoch start; holes and bytes beyond size0 excluded)
   owrun.py expect <pool_id> <pg_num> <holders> <epoch> <manifest> <names> <outdir>
-                  [--snap-map FILE]
+                  [--snap-map FILE] [--epochs FILE]
       -> outdir/expect-<osd>.jsonl for the object's primary and retainer each
   owrun.py evaluate <holders> <expectdir> <scandir> <unique.json> <epoch> [--build B]
+                  [--epochs FILE]
       -> the run's Q2 and Q3 result (JSON)
+  --epochs (rc build: every OSD's record epoch is on its own vault clock): FILE is
+  {"osd": epoch, ..., "_es": epoch_seconds} for label <epoch>. expect writes each
+  holder's own epoch start as "start" (vault seconds); evaluate counts each OSD's
+  records of its own epoch for Q2.
 
 Op kinds: write, zero (changed range), truncate (off = new size: [off, size0)),
 remove and writefull ([0, size0)); create, omap and xattr change no epoch-start data.
@@ -150,8 +155,14 @@ def unique(args):
     print(json.dumps(out))
 
 
+def opt(args, name):
+    """The value after `name` in args, or None."""
+    return args[args.index(name) + 1] if name in args else None
+
+
 def expect(args):
     pool_id, pg_num, hold, epoch = int(args[0]), int(args[1]), json.load(open(args[2])), int(args[3])
+    eps = json.load(open(opt(args, "--epochs"))) if opt(args, "--epochs") else None
     m0, names, outdir = load_manifest(args[4]), [l.strip() for l in open(args[5]) if l.strip()], args[6]
     os.makedirs(outdir, exist_ok=True)
     files = {}
@@ -165,13 +176,17 @@ def expect(args):
         for role, osd in (("primary", h["primary"]), ("retainer", h["retainer"])):
             if osd not in files:
                 files[osd] = open(os.path.join(outdir, "expect-%d.jsonl" % osd), "w")
-            files[osd].write(json.dumps({**rec, "role": role}) + "\n")
+            x = {**rec, "role": role}
+            if eps is not None:
+                x["start"] = eps[str(osd)] * eps["_es"]
+            files[osd].write(json.dumps(x) + "\n")
     print(json.dumps({"objects": len(names), "osds": sorted(files)}))
 
 
 def evaluate(args):
     hold, expdir, scandir = json.load(open(args[0])), args[1], args[2]
     uniq, epoch = json.load(open(args[3])), int(args[4])
+    eps = json.load(open(opt(args, "--epochs"))) if opt(args, "--epochs") else None
     roles = {}       # (osd, name) -> role
     for f in os.listdir(expdir):
         if f.startswith("expect-"):
@@ -218,7 +233,7 @@ def evaluate(args):
     # per object and in total against unique + one min_alloc_size per range end
     per = {}
     for x in recs:
-        if x["epoch"] != epoch:
+        if x["epoch"] != (eps[str(x["osd"])] if eps is not None else epoch):
             continue
         p = per.setdefault(x["osd"], {"records": 0, "d_bytes": 0, "h_bytes": 0, "d_runs": 0,
                                       "d_footprint": 0, "created": 0, "read_errors": 0,

@@ -329,7 +329,8 @@ print(json.dumps({"copies": copies, "bytes": nbytes}))' "$@"
 
 # vault_mode: true iff the installed OSD build vaults (pilot "rv", phase 2 "p2",
 # zero-copy "zc" or its copy-mode control "zccopy", PG-destruction "pgd", and the
-# overwrite-retention spike "ow", built on pgd with its delete paths unchanged)
+# overwrite-retention spike "ow", built on pgd with its delete paths unchanged, and the
+# reclaimer phase "rc", built on ow)
 vault_mode() {
-  [[ $MODE == rv || $MODE == p2 || $MODE == zc || $MODE == zccopy || $MODE == pgd || $MODE == ow ]]
+  [[ $MODE == rv || $MODE == p2 || $MODE == zc || $MODE == zccopy || $MODE == pgd || $MODE == ow || $MODE == rc ]]
 }

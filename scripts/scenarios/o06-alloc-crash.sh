@@ -124,7 +124,7 @@ print(json.dumps({"client_ops": len(ts), "client_acked_before_kill": before,
                   "client_mid": 0 < before < len(ts),
                   "x_retained_txcs_before_kill": ret,
                   # ow: X committed at least one retained txc and missed the ops after the kill
-                  "landed_mid_workload": (ret > 0 if mode == "ow" else before > 0) and before < len(ts)}))
+                  "landed_mid_workload": (ret > 0 if mode in ("ow", "rc") else before > 0) and before < len(ts)}))
 EOF
 )
   note landed "$landed"
@@ -177,7 +177,7 @@ r = {"fsck_deep": {"pass": "fsck success" in ft, "seconds": int(fsck_s), "tail":
      "qfsck": {"pass": "qfsck success" in qt, "tail": qt[-600:]},
      "free_list": chk,
      "rebuild": {"pass": bool(rebuild["full_recovery_from_onodes"] and rebuild["completed"]), **rebuild}}
-if mode == "ow":
+if mode in ("ow", "rc"):
     r["records_on_x"] = {"pass": chk.get("records", 0) > 0, "records": chk.get("records", 0)}
 r["pass"] = all(v.get("pass") for v in r.values())
 print(json.dumps(r))

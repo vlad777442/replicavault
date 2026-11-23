@@ -64,7 +64,7 @@ a, b = per_osd(mid), per_osd(end)
 cb, ca = json.load(open(cb)), json.load(open(ca))
 ctr = {o: {k: ca[o].get(k, 0) - cb[o].get(k, 0) for k in ca[o] if k.startswith("rv_")} for o in ca}
 same = all(a.get(o) == b.get(o) for o in set(a) | set(b))
-print(json.dumps({"pass": same and (mode != "ow" or bool(a)), "after_pass1": a, "after_pass2": b,
+print(json.dumps({"pass": same and (mode not in ("ow", "rc") or bool(a)), "after_pass1": a, "after_pass2": b,
                   "counter_delta_pass2": ctr}))
 EOF
 )
