@@ -1887,3 +1887,17 @@ r07 twice (a fresh store each); r11 on a fresh rc store (`recreate rc 20`); dest
     entries as late. Fixed: s5 is checked against s3 when X stays up; vt-*.json floor files are kept.
 - rc run 2 (started 09:24) runs the old script and will hit the same flaw. After the chain (r11, destroy):
   `recreate rc 8` + two corrected r07 runs, fresh store each, then destroy. They are the gate runs.
+
+### 2026-11-23 10:12 (node5) — rc run 2 (old script), r11 on e94457e: PASS; iso destroyed; corrected r07 runs and regression launched
+- **rc run 2** (`results/rc/r07-realfull-20261123T092446.json`, old script): the same as run 1. While FULL
+  FULL_TRY overwrites 0/128, truncates 0/16, zeros 0/16 admitted; backstop 16/16 refused (16 lines), removes
+  16/16; B 0/512 admitted, X never stopped, 0 BlueStore ENOSPC lines; way out after A: left FULL 32 s, s2
+  released 5.94 GB, nothing early; deletes while FULL 48, all rename. Recorded fail on the s5 flaw only.
+  Deep fsck success.
+- **r11 on rc e94457e: PASS** (`results/rc/r11-locks-20261123T100032.json`; fresh 20 GiB iso store;
+  `ceph_git` e94457e, marker 22abc9f771cdfa94): guard_not_refused [], deep fsck of osd.6 success.
+- iso osd.6 destroyed 10:11 (DESTROY_EXIT=0).
+- Scripts synced (s5 fix; harness port; rc-regression.sh). 10:12: chain2 (log /data/zc/fulltry-chain2.log):
+  `recreate rc 8` + r07 (×2, fresh store each), destroy, then `rc-regression.sh` (smoke s01 s05 s06 z01×3 g01
+  g03×5 g06 (i) g06 (ii') g07×3 o01 o04×3 o06×5 o07 k01 r08). Deviation from the requested order: r11 ran
+  before the corrected r07 runs (it needs the iso OSD; the r07 s5 fix came after the chain had started).
