@@ -217,6 +217,11 @@ deep_scrub_all() {
     sleep 3
   done
   log "deep scrub incomplete after $timeout s: $pending PGs pending"
+  # name them, with the stamp before and now, and the acting set (mgr view)
+  while IFS=$'\t' read -r pg stamp; do
+    [[ -z ${before[$pg]+x} ]] || (( stamp > ${before[$pg]} )) || \
+      log "  pending $pg: before ${before[$pg]} now $stamp acting $(ceph pg map "$pg" -f json | python3 -c 'import json,sys; print(json.load(sys.stdin)["acting"])')"
+  done < <(_pg_deep_stamps "$pool")
   return 1
 }
 

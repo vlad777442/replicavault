@@ -1911,3 +1911,9 @@ Build e94457e (header `ceph_git` and `osd_build_marker` both e94457e; sha 22abc9
 - Deletes while FULL: 48 rename, 0 copy, 0 bytes (copy share 0.0) in both.
 - fsck: no per-run quick fsck on the iso OSD in r07 (it runs against the iso store only at destroy); deep fsck osd.6 after each run: success (chain log 10:48:36, 11:24:35). JSON `batch_deep_fsck` reads skipped because RV_DEEP_FSCK_BATCH=0; the deep fsck is the iso step's.
 - iso osd.6 destroyed 11:25 (DESTROY_EXIT=0). rc-regression.sh started 11:25:02 (smoke first).
+
+### 2026-11-23 11:50 (node5) — regression: smoke fail on the deep-scrub wait (harness/mgr view, scrubs completed)
+- `results/rc/regression/smoke-20261123T112502.json`: fail, `deep_scrub_all timeout` ("2 PGs pending" after 900 s). Not an fsck failure; the batch went on (s01 started 11:41).
+- The cluster log shows all 32 rvtest PGs `deep-scrub starts` / `deep-scrub ok` between 11:26:03 and 11:26:20, 1–18 s after the requests. So the scrubs completed; the harness's check (`deep_scrub_all`, scripts/lib.sh, comparing `last_deep_scrub_stamp` from `ceph pg ls-by-pool`, the mgr's PG stats) did not see two stamps advance for 15 min. Inferred: stale mgr PG stats for two PGs after osd.5's restart (11:25:38). Not determined which two: the harness did not name them and the mgr log is at default level.
+- s01 run 1's deep scrub (11:41:53-…) completed in 26 s.
+- Harness change (local, synced only after the regression; lib.sh is sourced by the running steps): on timeout, log each pending PG with its before/now stamp and acting set. Smoke reruns after the regression.
