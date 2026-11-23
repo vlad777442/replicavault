@@ -8,6 +8,8 @@ while the pool is full).
         overwrite   L bytes at offset 0 (does not grow the object)
         append      append L bytes (grows it)
         create      write_full L bytes to a new object
+        truncate    truncate to L bytes (shrinks it)
+        zero        zero L bytes at offset 0
 Prints {"op", "results": {name: return code}, "ok", "enospc", "other"}; each op is
 given --timeout seconds (default 60; a timeout is reported as "timeout").
 """
@@ -19,7 +21,7 @@ import sys
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("op", choices=["rm", "overwrite", "append", "create"])
+    ap.add_argument("op", choices=["rm", "overwrite", "append", "create", "truncate", "zero"])
     ap.add_argument("--pool", required=True)
     ap.add_argument("--names", required=True)
     ap.add_argument("--len", type=int, default=65536)
@@ -32,6 +34,7 @@ def main():
     io.set_osdmap_full_try()
     res = {}
     comps = []
+    wops = []
     for n in a.names.split(","):
         data = os.urandom(a.len)
         if a.op == "rm":
@@ -40,6 +43,14 @@ def main():
             cp = io.aio_write(n, data, 0)
         elif a.op == "append":
             cp = io.aio_append(n, data)
+        elif a.op in ("truncate", "zero"):
+            op = io.create_write_op()
+            if a.op == "truncate":
+                op.truncate(a.len)
+            else:
+                op.zero(0, a.len)
+            cp = io.operate_aio_write_op(op, n)
+            wops.append(op)  # alive until completion
         else:
             cp = io.aio_write_full(n, data)
         comps.append((n, cp))

@@ -1785,3 +1785,66 @@ fsck of osd.6 at the end: ow success (23:10:06), rc success (23:48:41). Quick fs
   Recommendation: (a) if Vlad allows the write-path change, else (b).
 - Held until Vlad answers: r11 rerun on a fresh rc store (54e25ff), destroy of iso osd.6, final regression.
   No pools left on rv-iso (rc_finish ran on both).
+
+### 2026-11-23 — Vlad: r07 option (a) approved (narrow PrimaryLogPG op-admission change)
+Decision (Vlad, verbatim rule summarized): the only approved change outside the listed areas; no peering,
+PG log, scrub, backfill or replication messages.
+1. At Ceph's existing FULL_TRY admission on a FULL pool/OSD/cluster (the no-growth check, cite it): with
+   rv_overwrite_retention on, a FULL_TRY op writing into existing bytes counts as growth → ENOSPC. Removes
+   stay admitted (zero-copy move). Truncate/zero stay admitted only if the code confirms they release
+   without allocating; cite either way.
+2. At the failsafe ratio a retaining OSD's primary drops FULL_TRY data writes too (local backstop).
+3. Retainer covered by 1 (MON marks it FULL at 0.95 before failsafe 0.97; primary checks every acting
+   OSD's full state): confirm with a citation.
+Tests: r07 real-full ×2 on a fresh iso store (FULL_TRY overwrites ENOSPC once FULL; FULL_TRY removes
+admitted; store never reaches BlueStore ENOSPC; nothing released early; way out works); report the share of
+deletes that took the copy path at FULL and their bytes. RC_REPORT.md: frozen wording assumed vanilla drops
+FULL_TRY at failsafe (it doesn't, PrimaryLogPG.cc:2110–2111); retention breaks Ceph's FULL_TRY assumption;
+the fix restores the guarantee; keep ow and first rc results as evidence.
+Then: rebuild, units, r07 ×2, destroy iso osd.6, r11 rerun on a fresh rc store, final regression, all on the
+new build. Push when done.
+
+### 2026-11-23 (node5) — FULL_TRY admission under retention: the change
+Code read (all **verified**, /data/ceph at 54e25ff):
+- **Where Ceph decides FULL_TRY on a FULL pool:** `PrimaryLogPG::prepare_transaction`,
+  `src/osd/PrimaryLogPG.cc:8906–8921`: only if `delta_stats.num_bytes > 0 || num_objects > 0` and the
+  pool has `FLAG_FULL`; then MDS/FULL_FORCE proceed, FULL_TRY gets -ENOSPC (-EDQUOT for quota), others
+  -EAGAIN (dropped). An overwrite inside the object's size leaves num_bytes unchanged
+  (`write_update_size_and_usage`, `:8708–8729`: size grows only past `oi.size`), so it passes.
+- **Failsafe:** `do_op`, `PrimaryLogPG.cc:2110–2111`, drops write-ordered ops at the failsafe unless
+  FULL_TRY. Failsafe ratio = max(osd_failsafe_full_ratio, full_ratio) (`OSD.cc:800`), the option read at
+  every check (`OSD.cc:780–785`). **Correction:** this cluster runs osd_failsafe_full_ratio = 0.99
+  (`/data/zc/ceph.conf:12`, written by `src/vstart.sh:814`), not Ceph's default 0.97 — the "99 %" at which
+  r07's failsafe engaged is that ratio, not a 90 s lag as noted on 2026-11-22.
+- **Truncate and zero under retention do not release:** BlueStore `_do_zero` (`BlueStore.cc:17744`) and
+  `_do_truncate` (`:17784`) call `_rv_prepass` like `_do_write` (`:17627`). The prepass retains every
+  epoch-start byte the op destroys: AUs this op frees alone move zero-copy into the record (`:19108–19121`),
+  others (partly covered AUs, AUs still shared) are read and **copied** into the vault
+  (`:19192–19203`, `_rv_vault_write`), plus record omap keys (`:19181`). So a truncate or zero frees nothing
+  while retained and may allocate: per Vlad's rule they count as growth (refused), not admitted.
+- **Retainer coverage (rule 3):** the primary does not read each acting OSD's state. Coverage is through
+  the pool flag: an OSD reports FULL at full_ratio (`OSD::send_full_update`, `OSD.cc:7251–7266`, MOSDFull);
+  the MON sets FLAG_FULL on every pool any up+in FULL OSD's CRUSH rules can map to
+  (`OSDMonitor.cc:1674` → `OSDMap::get_full_pools`, `OSDMap.cc:1582–1617`, `get_pool_ids_by_osd`
+  `:6739–6760`), and prepare_transaction checks that flag. The retainer is acting rank 1
+  (`ReplicaVault.cc:111–125`), so a FULL retainer makes its pools FULL before its own failsafe (0.95 vs
+  0.97 default, 0.99 here). Gap (inferred): the flag arrives with a map epoch, so writes in flight between
+  the OSD crossing full_ratio and the new map are admitted; bounded by the full→failsafe margin.
+Change (uncommitted until the units pass), `src/osd/PrimaryLogPG.cc`, `src/osd/ReplicaVault.{h,cc}`:
+1. `prepare_transaction`, before the full check: with `rv_overwrite_retention` on and the pool FULL, an op
+   on an object that existed and still exists (not a whiteout) whose `modified_ranges` meet
+   [0, old size) counts as growth (`rv_grows`), so FULL_TRY gets ENOSPC; FULL_FORCE and MDS unchanged.
+   Removes (object gone, or whiteout) stay admitted.
+2. `do_op`, after the vanilla failsafe drop: FULL_TRY, failsafe, retention on, and any data-modifying op
+   other than DELETE (`replicavault::has_data_write`: `ceph_osd_op_type_data && ceph_osd_op_mode_modify`)
+   → reply **-ENOSPC** (logged at debug_osd 10). One detail of my own: Vlad wrote "drops"; I reply ENOSPC
+   instead of a silent drop, because a FULL_TRY client is not held by the Objecter and a dropped op would
+   hang until it times out; ENOSPC is what prepare_transaction already answers FULL_TRY.
+- `replicavault::retains_overwrites(cct)` reads `rv_overwrite_retention` (startup, locked).
+Script: r07-realfull A3 rewritten (FULL_TRY overwrite/truncate/zero while FULL; failsafe backstop by
+lowering X's osd_failsafe_full_ratio to 0.951 at runtime, then restoring X's value), B2 expects refusals
+on rc, never-ENOSPC check, copy share of deletes at FULL from X's "vaulted" lines. r07ops.py: truncate,
+zero. `common.sh` runs `set -euo pipefail`: `log_since | grep -q` / `grep -m1` replaced by count-based
+helpers (an early-exiting grep SIGPIPEs awk and fails the pipeline).
+Plan: units; commit; install; ow baseline of the changed script (`recreate ow 8`), then `recreate rc 8` +
+r07 twice (a fresh store each); r11 on a fresh rc store (`recreate rc 20`); destroy iso osd.6; regression.
