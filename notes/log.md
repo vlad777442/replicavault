@@ -1917,3 +1917,15 @@ Build e94457e (header `ceph_git` and `osd_build_marker` both e94457e; sha 22abc9
 - The cluster log shows all 32 rvtest PGs `deep-scrub starts` / `deep-scrub ok` between 11:26:03 and 11:26:20, 1–18 s after the requests. So the scrubs completed; the harness's check (`deep_scrub_all`, scripts/lib.sh, comparing `last_deep_scrub_stamp` from `ceph pg ls-by-pool`, the mgr's PG stats) did not see two stamps advance for 15 min. Inferred: stale mgr PG stats for two PGs after osd.5's restart (11:25:38). Not determined which two: the harness did not name them and the mgr log is at default level.
 - s01 run 1's deep scrub (11:41:53-…) completed in 26 s.
 - Harness change (local, synced only after the regression; lib.sh is sourced by the running steps): on timeout, log each pending PG with its before/now stamp and acting set. Smoke reruns after the regression.
+
+## 2026-11-23 13:00 (node5 time): s01 on e94457e, deep_scrub_all timeouts recur
+
+- s01 run 1: PASS. Runs 2 and 3: FAIL, condition 2 only (1, 3, 4 and fsck ok). Both are
+  "deep scrub incomplete after 1200 s: 2 PGs pending" (chain log /data/zc/fulltry-chain2.log
+  12:09:14, 12:35:27), the same signature as the smoke failure (11:41:02).
+- Runs 2 and 3 both killed osd.2; run 1 and run 4 killed osd.5 and their scrubs finished
+  (run 4: every rvtest PG's last_deep_scrub_stamp is 12:41:47 to 12:42:04 in `ceph pg ls-by-pool`,
+  read at 12:59). Smoke also restarted osd.5, so the victim alone does not explain it (inferred).
+- Still no PG names: the lib.sh diagnostics (81c8607) are not on node5 because the chain
+  sources lib.sh. Not an fsck failure, so the chain continues.
+- Status: unexplained recurring failure in the final regression. STOP for Vlad.
