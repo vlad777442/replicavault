@@ -1,0 +1,293 @@
+2026-11-22T22:26:38.689-0700 70a41618ce00 -1 WARNING: all dangerous and experimental features are enabled.
+2026-11-22T22:26:38.689-0700 70a41618ce00 -1 WARNING: all dangerous and experimental features are enabled.
+2026-11-22T22:26:38.690-0700 70a41618ce00 -1 WARNING: all dangerous and experimental features are enabled.
+2026-11-22T22:26:46.241-0700 70a4128e46c0 -1 bluefs _allocate allocation failed, needed 0x47e000
+/data/ceph/src/os/bluestore/BlueRocksEnv.cc: In function 'rocksdb::Status {anonymous}::err_to_status(int)' thread 70a4128e46c0 time 2026-11-22T22:26:46.242829-0700
+/data/ceph/src/os/bluestore/BlueRocksEnv.cc: 30: ceph_abort_msg("unrecognized error code")
+ ceph version Development (no_version) squid (stable)
+ 1: (ceph::__ceph_abort(char const*, int, char const*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)+0xc6) [0x70a418294599]
+ 2: /data/zc/bin/ceph-bluestore-tool.ow(+0xca873e) [0x5c97d0a5073e]
+ 3: (BlueRocksWritableFile::Allocate(unsigned long, unsigned long)+0x6b) [0x5c97d0a53301]
+ 4: (rocksdb::WritableFile::PrepareWrite(unsigned long, unsigned long)+0x65) [0x5c97d0a5283d]
+ 5: /data/zc/bin/ceph-bluestore-tool.ow(+0x1000cfe) [0x5c97d0da8cfe]
+ 6: (rocksdb::WritableFileWriter::Append(rocksdb::Slice const&, unsigned int, rocksdb::Env::IOPriority)+0x293) [0x5c97d0df1ba5]
+ 7: (rocksdb::BlockBasedTableBuilder::WriteMaybeCompressedBlock(rocksdb::Slice const&, rocksdb::CompressionType, rocksdb::BlockHandle*, rocksdb::BlockType, rocksdb::Slice const*)+0x1f3) [0x5c97d112e5f7]
+ 8: (rocksdb::BlockBasedTableBuilder::WriteBlock(rocksdb::Slice const&, rocksdb::BlockHandle*, rocksdb::BlockType)+0x18c) [0x5c97d112d6ac]
+ 9: (rocksdb::BlockBasedTableBuilder::WriteBlock(rocksdb::BlockBuilder*, rocksdb::BlockHandle*, rocksdb::BlockType)+0x154) [0x5c97d112d4be]
+ 10: (rocksdb::BlockBasedTableBuilder::Flush()+0x1de) [0x5c97d112d35a]
+ 11: (rocksdb::BlockBasedTableBuilder::Add(rocksdb::Slice const&, rocksdb::Slice const&)+0x1ce) [0x5c97d112cc82]
+ 12: (rocksdb::CompactionOutputs::AddToOutput(rocksdb::CompactionIterator const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&)> const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&, rocksdb::Status const&, rocksdb::Slice const&)> const&)+0x269) [0x5c97d10acfe5]
+ 13: (rocksdb::SubcompactionState::AddToOutput(rocksdb::CompactionIterator const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&)> const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&, rocksdb::Status const&, rocksdb::Slice const&)> const&)+0xb9) [0x5c97d10b276f]
+ 14: (rocksdb::CompactionJob::ProcessKeyValueCompaction(rocksdb::SubcompactionState*)+0x1576) [0x5c97d10674a0]
+ 15: (rocksdb::CompactionJob::Run()+0x231) [0x5c97d1063715]
+ 16: (rocksdb::DBImpl::BackgroundCompaction(bool*, rocksdb::JobContext*, rocksdb::LogBuffer*, rocksdb::DBImpl::PrepickedCompaction*, rocksdb::Env::Priority)+0x2593) [0x5c97d0b9c1c3]
+ 17: (rocksdb::DBImpl::BackgroundCallCompaction(rocksdb::DBImpl::PrepickedCompaction*, rocksdb::Env::Priority)+0x1fc) [0x5c97d0b99468]
+ 18: (rocksdb::DBImpl::BGWorkCompaction(void*)+0x98) [0x5c97d0b97e16]
+ 19: (void std::__invoke_impl<void, void (*&)(void*), void*&>(std::__invoke_other, void (*&)(void*), void*&)+0x38) [0x5c97d1165ac4]
+ 20: (std::__invoke_result<void (*&)(void*), void*&>::type std::__invoke<void (*&)(void*), void*&>(void (*&)(void*), void*&)+0x3b) [0x5c97d116594b]
+ 21: (void std::_Bind<void (*(void*))(void*)>::__call<void, , 0ul>(std::tuple<>&&, std::_Index_tuple<0ul>)+0x5b) [0x5c97d11653cb]
+ 22: (void std::_Bind<void (*(void*))(void*)>::operator()<, void>()+0x37) [0x5c97d1164b79]
+ 23: (void std::__invoke_impl<void, std::_Bind<void (*(void*))(void*)>&>(std::__invoke_other, std::_Bind<void (*(void*))(void*)>&)+0x24) [0x5c97d11643b4]
+ 24: (std::enable_if<is_invocable_r_v<void, std::_Bind<void (*(void*))(void*)>&>, void>::type std::__invoke_r<void, std::_Bind<void (*(void*))(void*)>&>(std::_Bind<void (*(void*))(void*)>&)+0x24) [0x5c97d116389e]
+ 25: (std::_Function_handler<void (), std::_Bind<void (*(void*))(void*)> >::_M_invoke(std::_Any_data const&)+0x24) [0x5c97d1162aab]
+ 26: (std::function<void ()>::operator()() const+0x12) [0x5c97d08f8df8]
+ 27: (rocksdb::ThreadPoolImpl::Impl::BGThread(unsigned long)+0x555) [0x5c97d115e96d]
+ 28: (rocksdb::ThreadPoolImpl::Impl::BGThreadWrapper(void*)+0x129) [0x5c97d115eb77]
+ 29: (void std::__invoke_impl<void, void (*)(void*), rocksdb::BGThreadMetadata*>(std::__invoke_other, void (*&&)(void*), rocksdb::BGThreadMetadata*&&)+0x38) [0x5c97d1166058]
+ 30: (std::__invoke_result<void (*)(void*), rocksdb::BGThreadMetadata*>::type std::__invoke<void (*)(void*), rocksdb::BGThreadMetadata*>(void (*&&)(void*), rocksdb::BGThreadMetadata*&&)+0x3b) [0x5c97d1165fdd]
+ 31: (void std::thread::_Invoker<std::tuple<void (*)(void*), rocksdb::BGThreadMetadata*> >::_M_invoke<0ul, 1ul>(std::_Index_tuple<0ul, 1ul>)+0x47) [0x5c97d1165f3d]
+*** Caught signal (Aborted) **
+ in thread 70a4128e46c0 thread_name:rocksdb:low
+2026-11-22T22:26:46.755-0700 70a4128e46c0 -1 /data/ceph/src/os/bluestore/BlueRocksEnv.cc: In function 'rocksdb::Status {anonymous}::err_to_status(int)' thread 70a4128e46c0 time 2026-11-22T22:26:46.242829-0700
+/data/ceph/src/os/bluestore/BlueRocksEnv.cc: 30: ceph_abort_msg("unrecognized error code")
+
+ ceph version Development (no_version) squid (stable)
+ 1: (ceph::__ceph_abort(char const*, int, char const*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)+0xc6) [0x70a418294599]
+ 2: /data/zc/bin/ceph-bluestore-tool.ow(+0xca873e) [0x5c97d0a5073e]
+ 3: (BlueRocksWritableFile::Allocate(unsigned long, unsigned long)+0x6b) [0x5c97d0a53301]
+ 4: (rocksdb::WritableFile::PrepareWrite(unsigned long, unsigned long)+0x65) [0x5c97d0a5283d]
+ 5: /data/zc/bin/ceph-bluestore-tool.ow(+0x1000cfe) [0x5c97d0da8cfe]
+ 6: (rocksdb::WritableFileWriter::Append(rocksdb::Slice const&, unsigned int, rocksdb::Env::IOPriority)+0x293) [0x5c97d0df1ba5]
+ 7: (rocksdb::BlockBasedTableBuilder::WriteMaybeCompressedBlock(rocksdb::Slice const&, rocksdb::CompressionType, rocksdb::BlockHandle*, rocksdb::BlockType, rocksdb::Slice const*)+0x1f3) [0x5c97d112e5f7]
+ 8: (rocksdb::BlockBasedTableBuilder::WriteBlock(rocksdb::Slice const&, rocksdb::BlockHandle*, rocksdb::BlockType)+0x18c) [0x5c97d112d6ac]
+ 9: (rocksdb::BlockBasedTableBuilder::WriteBlock(rocksdb::BlockBuilder*, rocksdb::BlockHandle*, rocksdb::BlockType)+0x154) [0x5c97d112d4be]
+ 10: (rocksdb::BlockBasedTableBuilder::Flush()+0x1de) [0x5c97d112d35a]
+ 11: (rocksdb::BlockBasedTableBuilder::Add(rocksdb::Slice const&, rocksdb::Slice const&)+0x1ce) [0x5c97d112cc82]
+ 12: (rocksdb::CompactionOutputs::AddToOutput(rocksdb::CompactionIterator const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&)> const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&, rocksdb::Status const&, rocksdb::Slice const&)> const&)+0x269) [0x5c97d10acfe5]
+ 13: (rocksdb::SubcompactionState::AddToOutput(rocksdb::CompactionIterator const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&)> const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&, rocksdb::Status const&, rocksdb::Slice const&)> const&)+0xb9) [0x5c97d10b276f]
+ 14: (rocksdb::CompactionJob::ProcessKeyValueCompaction(rocksdb::SubcompactionState*)+0x1576) [0x5c97d10674a0]
+ 15: (rocksdb::CompactionJob::Run()+0x231) [0x5c97d1063715]
+ 16: (rocksdb::DBImpl::BackgroundCompaction(bool*, rocksdb::JobContext*, rocksdb::LogBuffer*, rocksdb::DBImpl::PrepickedCompaction*, rocksdb::Env::Priority)+0x2593) [0x5c97d0b9c1c3]
+ 17: (rocksdb::DBImpl::BackgroundCallCompaction(rocksdb::DBImpl::PrepickedCompaction*, rocksdb::Env::Priority)+0x1fc) [0x5c97d0b99468]
+ 18: (rocksdb::DBImpl::BGWorkCompaction(void*)+0x98) [0x5c97d0b97e16]
+ 19: (void std::__invoke_impl<void, void (*&)(void*), void*&>(std::__invoke_other, void (*&)(void*), void*&)+0x38) [0x5c97d1165ac4]
+ 20: (std::__invoke_result<void (*&)(void*), void*&>::type std::__invoke<void (*&)(void*), void*&>(void (*&)(void*), void*&)+0x3b) [0x5c97d116594b]
+ 21: (void std::_Bind<void (*(void*))(void*)>::__call<void, , 0ul>(std::tuple<>&&, std::_Index_tuple<0ul>)+0x5b) [0x5c97d11653cb]
+ 22: (void std::_Bind<void (*(void*))(void*)>::operator()<, void>()+0x37) [0x5c97d1164b79]
+ 23: (void std::__invoke_impl<void, std::_Bind<void (*(void*))(void*)>&>(std::__invoke_other, std::_Bind<void (*(void*))(void*)>&)+0x24) [0x5c97d11643b4]
+ 24: (std::enable_if<is_invocable_r_v<void, std::_Bind<void (*(void*))(void*)>&>, void>::type std::__invoke_r<void, std::_Bind<void (*(void*))(void*)>&>(std::_Bind<void (*(void*))(void*)>&)+0x24) [0x5c97d116389e]
+ 25: (std::_Function_handler<void (), std::_Bind<void (*(void*))(void*)> >::_M_invoke(std::_Any_data const&)+0x24) [0x5c97d1162aab]
+ 26: (std::function<void ()>::operator()() const+0x12) [0x5c97d08f8df8]
+ 27: (rocksdb::ThreadPoolImpl::Impl::BGThread(unsigned long)+0x555) [0x5c97d115e96d]
+ 28: (rocksdb::ThreadPoolImpl::Impl::BGThreadWrapper(void*)+0x129) [0x5c97d115eb77]
+ 29: (void std::__invoke_impl<void, void (*)(void*), rocksdb::BGThreadMetadata*>(std::__invoke_other, void (*&&)(void*), rocksdb::BGThreadMetadata*&&)+0x38) [0x5c97d1166058]
+ 30: (std::__invoke_result<void (*)(void*), rocksdb::BGThreadMetadata*>::type std::__invoke<void (*)(void*), rocksdb::BGThreadMetadata*>(void (*&&)(void*), rocksdb::BGThreadMetadata*&&)+0x3b) [0x5c97d1165fdd]
+ 31: (void std::thread::_Invoker<std::tuple<void (*)(void*), rocksdb::BGThreadMetadata*> >::_M_invoke<0ul, 1ul>(std::_Index_tuple<0ul, 1ul>)+0x47) [0x5c97d1165f3d]
+
+ ceph version Development (no_version) squid (stable)
+ 1: /data/zc/bin/ceph-bluestore-tool.ow(+0xcd895a) [0x5c97d0a8095a]
+ 2: /lib/x86_64-linux-gnu/libc.so.6(+0x45330) [0x70a417245330]
+ 3: pthread_kill()
+ 4: gsignal()
+ 5: abort()
+ 6: (ceph::__ceph_abort(char const*, int, char const*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)+0x252) [0x70a418294725]
+ 7: /data/zc/bin/ceph-bluestore-tool.ow(+0xca873e) [0x5c97d0a5073e]
+ 8: (BlueRocksWritableFile::Allocate(unsigned long, unsigned long)+0x6b) [0x5c97d0a53301]
+ 9: (rocksdb::WritableFile::PrepareWrite(unsigned long, unsigned long)+0x65) [0x5c97d0a5283d]
+ 10: /data/zc/bin/ceph-bluestore-tool.ow(+0x1000cfe) [0x5c97d0da8cfe]
+ 11: (rocksdb::WritableFileWriter::Append(rocksdb::Slice const&, unsigned int, rocksdb::Env::IOPriority)+0x293) [0x5c97d0df1ba5]
+ 12: (rocksdb::BlockBasedTableBuilder::WriteMaybeCompressedBlock(rocksdb::Slice const&, rocksdb::CompressionType, rocksdb::BlockHandle*, rocksdb::BlockType, rocksdb::Slice const*)+0x1f3) [0x5c97d112e5f7]
+ 13: (rocksdb::BlockBasedTableBuilder::WriteBlock(rocksdb::Slice const&, rocksdb::BlockHandle*, rocksdb::BlockType)+0x18c) [0x5c97d112d6ac]
+ 14: (rocksdb::BlockBasedTableBuilder::WriteBlock(rocksdb::BlockBuilder*, rocksdb::BlockHandle*, rocksdb::BlockType)+0x154) [0x5c97d112d4be]
+ 15: (rocksdb::BlockBasedTableBuilder::Flush()+0x1de) [0x5c97d112d35a]
+ 16: (rocksdb::BlockBasedTableBuilder::Add(rocksdb::Slice const&, rocksdb::Slice const&)+0x1ce) [0x5c97d112cc82]
+ 17: (rocksdb::CompactionOutputs::AddToOutput(rocksdb::CompactionIterator const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&)> const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&, rocksdb::Status const&, rocksdb::Slice const&)> const&)+0x269) [0x5c97d10acfe5]
+ 18: (rocksdb::SubcompactionState::AddToOutput(rocksdb::CompactionIterator const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&)> const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&, rocksdb::Status const&, rocksdb::Slice const&)> const&)+0xb9) [0x5c97d10b276f]
+ 19: (rocksdb::CompactionJob::ProcessKeyValueCompaction(rocksdb::SubcompactionState*)+0x1576) [0x5c97d10674a0]
+ 20: (rocksdb::CompactionJob::Run()+0x231) [0x5c97d1063715]
+ 21: (rocksdb::DBImpl::BackgroundCompaction(bool*, rocksdb::JobContext*, rocksdb::LogBuffer*, rocksdb::DBImpl::PrepickedCompaction*, rocksdb::Env::Priority)+0x2593) [0x5c97d0b9c1c3]
+ 22: (rocksdb::DBImpl::BackgroundCallCompaction(rocksdb::DBImpl::PrepickedCompaction*, rocksdb::Env::Priority)+0x1fc) [0x5c97d0b99468]
+ 23: (rocksdb::DBImpl::BGWorkCompaction(void*)+0x98) [0x5c97d0b97e16]
+ 24: (void std::__invoke_impl<void, void (*&)(void*), void*&>(std::__invoke_other, void (*&)(void*), void*&)+0x38) [0x5c97d1165ac4]
+ 25: (std::__invoke_result<void (*&)(void*), void*&>::type std::__invoke<void (*&)(void*), void*&>(void (*&)(void*), void*&)+0x3b) [0x5c97d116594b]
+ 26: (void std::_Bind<void (*(void*))(void*)>::__call<void, , 0ul>(std::tuple<>&&, std::_Index_tuple<0ul>)+0x5b) [0x5c97d11653cb]
+ 27: (void std::_Bind<void (*(void*))(void*)>::operator()<, void>()+0x37) [0x5c97d1164b79]
+ 28: (void std::__invoke_impl<void, std::_Bind<void (*(void*))(void*)>&>(std::__invoke_other, std::_Bind<void (*(void*))(void*)>&)+0x24) [0x5c97d11643b4]
+ 29: (std::enable_if<is_invocable_r_v<void, std::_Bind<void (*(void*))(void*)>&>, void>::type std::__invoke_r<void, std::_Bind<void (*(void*))(void*)>&>(std::_Bind<void (*(void*))(void*)>&)+0x24) [0x5c97d116389e]
+ 30: (std::_Function_handler<void (), std::_Bind<void (*(void*))(void*)> >::_M_invoke(std::_Any_data const&)+0x24) [0x5c97d1162aab]
+ 31: (std::function<void ()>::operator()() const+0x12) [0x5c97d08f8df8]
+2026-11-22T22:26:46.798-0700 70a4128e46c0 -1 *** Caught signal (Aborted) **
+ in thread 70a4128e46c0 thread_name:rocksdb:low
+
+ ceph version Development (no_version) squid (stable)
+ 1: /data/zc/bin/ceph-bluestore-tool.ow(+0xcd895a) [0x5c97d0a8095a]
+ 2: /lib/x86_64-linux-gnu/libc.so.6(+0x45330) [0x70a417245330]
+ 3: pthread_kill()
+ 4: gsignal()
+ 5: abort()
+ 6: (ceph::__ceph_abort(char const*, int, char const*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)+0x252) [0x70a418294725]
+ 7: /data/zc/bin/ceph-bluestore-tool.ow(+0xca873e) [0x5c97d0a5073e]
+ 8: (BlueRocksWritableFile::Allocate(unsigned long, unsigned long)+0x6b) [0x5c97d0a53301]
+ 9: (rocksdb::WritableFile::PrepareWrite(unsigned long, unsigned long)+0x65) [0x5c97d0a5283d]
+ 10: /data/zc/bin/ceph-bluestore-tool.ow(+0x1000cfe) [0x5c97d0da8cfe]
+ 11: (rocksdb::WritableFileWriter::Append(rocksdb::Slice const&, unsigned int, rocksdb::Env::IOPriority)+0x293) [0x5c97d0df1ba5]
+ 12: (rocksdb::BlockBasedTableBuilder::WriteMaybeCompressedBlock(rocksdb::Slice const&, rocksdb::CompressionType, rocksdb::BlockHandle*, rocksdb::BlockType, rocksdb::Slice const*)+0x1f3) [0x5c97d112e5f7]
+ 13: (rocksdb::BlockBasedTableBuilder::WriteBlock(rocksdb::Slice const&, rocksdb::BlockHandle*, rocksdb::BlockType)+0x18c) [0x5c97d112d6ac]
+ 14: (rocksdb::BlockBasedTableBuilder::WriteBlock(rocksdb::BlockBuilder*, rocksdb::BlockHandle*, rocksdb::BlockType)+0x154) [0x5c97d112d4be]
+ 15: (rocksdb::BlockBasedTableBuilder::Flush()+0x1de) [0x5c97d112d35a]
+ 16: (rocksdb::BlockBasedTableBuilder::Add(rocksdb::Slice const&, rocksdb::Slice const&)+0x1ce) [0x5c97d112cc82]
+ 17: (rocksdb::CompactionOutputs::AddToOutput(rocksdb::CompactionIterator const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&)> const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&, rocksdb::Status const&, rocksdb::Slice const&)> const&)+0x269) [0x5c97d10acfe5]
+ 18: (rocksdb::SubcompactionState::AddToOutput(rocksdb::CompactionIterator const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&)> const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&, rocksdb::Status const&, rocksdb::Slice const&)> const&)+0xb9) [0x5c97d10b276f]
+ 19: (rocksdb::CompactionJob::ProcessKeyValueCompaction(rocksdb::SubcompactionState*)+0x1576) [0x5c97d10674a0]
+ 20: (rocksdb::CompactionJob::Run()+0x231) [0x5c97d1063715]
+ 21: (rocksdb::DBImpl::BackgroundCompaction(bool*, rocksdb::JobContext*, rocksdb::LogBuffer*, rocksdb::DBImpl::PrepickedCompaction*, rocksdb::Env::Priority)+0x2593) [0x5c97d0b9c1c3]
+ 22: (rocksdb::DBImpl::BackgroundCallCompaction(rocksdb::DBImpl::PrepickedCompaction*, rocksdb::Env::Priority)+0x1fc) [0x5c97d0b99468]
+ 23: (rocksdb::DBImpl::BGWorkCompaction(void*)+0x98) [0x5c97d0b97e16]
+ 24: (void std::__invoke_impl<void, void (*&)(void*), void*&>(std::__invoke_other, void (*&)(void*), void*&)+0x38) [0x5c97d1165ac4]
+ 25: (std::__invoke_result<void (*&)(void*), void*&>::type std::__invoke<void (*&)(void*), void*&>(void (*&)(void*), void*&)+0x3b) [0x5c97d116594b]
+ 26: (void std::_Bind<void (*(void*))(void*)>::__call<void, , 0ul>(std::tuple<>&&, std::_Index_tuple<0ul>)+0x5b) [0x5c97d11653cb]
+ 27: (void std::_Bind<void (*(void*))(void*)>::operator()<, void>()+0x37) [0x5c97d1164b79]
+ 28: (void std::__invoke_impl<void, std::_Bind<void (*(void*))(void*)>&>(std::__invoke_other, std::_Bind<void (*(void*))(void*)>&)+0x24) [0x5c97d11643b4]
+ 29: (std::enable_if<is_invocable_r_v<void, std::_Bind<void (*(void*))(void*)>&>, void>::type std::__invoke_r<void, std::_Bind<void (*(void*))(void*)>&>(std::_Bind<void (*(void*))(void*)>&)+0x24) [0x5c97d116389e]
+ 30: (std::_Function_handler<void (), std::_Bind<void (*(void*))(void*)> >::_M_invoke(std::_Any_data const&)+0x24) [0x5c97d1162aab]
+ 31: (std::function<void ()>::operator()() const+0x12) [0x5c97d08f8df8]
+ NOTE: a copy of the executable, or `objdump -rdS <executable>` is needed to interpret this.
+
+   -22> 2026-11-22T22:26:46.241-0700 70a4128e46c0 -1 bluefs _allocate allocation failed, needed 0x47e000
+    -1> 2026-11-22T22:26:46.755-0700 70a4128e46c0 -1 /data/ceph/src/os/bluestore/BlueRocksEnv.cc: In function 'rocksdb::Status {anonymous}::err_to_status(int)' thread 70a4128e46c0 time 2026-11-22T22:26:46.242829-0700
+/data/ceph/src/os/bluestore/BlueRocksEnv.cc: 30: ceph_abort_msg("unrecognized error code")
+
+ ceph version Development (no_version) squid (stable)
+ 1: (ceph::__ceph_abort(char const*, int, char const*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)+0xc6) [0x70a418294599]
+ 2: /data/zc/bin/ceph-bluestore-tool.ow(+0xca873e) [0x5c97d0a5073e]
+ 3: (BlueRocksWritableFile::Allocate(unsigned long, unsigned long)+0x6b) [0x5c97d0a53301]
+ 4: (rocksdb::WritableFile::PrepareWrite(unsigned long, unsigned long)+0x65) [0x5c97d0a5283d]
+ 5: /data/zc/bin/ceph-bluestore-tool.ow(+0x1000cfe) [0x5c97d0da8cfe]
+ 6: (rocksdb::WritableFileWriter::Append(rocksdb::Slice const&, unsigned int, rocksdb::Env::IOPriority)+0x293) [0x5c97d0df1ba5]
+ 7: (rocksdb::BlockBasedTableBuilder::WriteMaybeCompressedBlock(rocksdb::Slice const&, rocksdb::CompressionType, rocksdb::BlockHandle*, rocksdb::BlockType, rocksdb::Slice const*)+0x1f3) [0x5c97d112e5f7]
+ 8: (rocksdb::BlockBasedTableBuilder::WriteBlock(rocksdb::Slice const&, rocksdb::BlockHandle*, rocksdb::BlockType)+0x18c) [0x5c97d112d6ac]
+ 9: (rocksdb::BlockBasedTableBuilder::WriteBlock(rocksdb::BlockBuilder*, rocksdb::BlockHandle*, rocksdb::BlockType)+0x154) [0x5c97d112d4be]
+ 10: (rocksdb::BlockBasedTableBuilder::Flush()+0x1de) [0x5c97d112d35a]
+ 11: (rocksdb::BlockBasedTableBuilder::Add(rocksdb::Slice const&, rocksdb::Slice const&)+0x1ce) [0x5c97d112cc82]
+ 12: (rocksdb::CompactionOutputs::AddToOutput(rocksdb::CompactionIterator const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&)> const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&, rocksdb::Status const&, rocksdb::Slice const&)> const&)+0x269) [0x5c97d10acfe5]
+ 13: (rocksdb::SubcompactionState::AddToOutput(rocksdb::CompactionIterator const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&)> const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&, rocksdb::Status const&, rocksdb::Slice const&)> const&)+0xb9) [0x5c97d10b276f]
+ 14: (rocksdb::CompactionJob::ProcessKeyValueCompaction(rocksdb::SubcompactionState*)+0x1576) [0x5c97d10674a0]
+ 15: (rocksdb::CompactionJob::Run()+0x231) [0x5c97d1063715]
+ 16: (rocksdb::DBImpl::BackgroundCompaction(bool*, rocksdb::JobContext*, rocksdb::LogBuffer*, rocksdb::DBImpl::PrepickedCompaction*, rocksdb::Env::Priority)+0x2593) [0x5c97d0b9c1c3]
+ 17: (rocksdb::DBImpl::BackgroundCallCompaction(rocksdb::DBImpl::PrepickedCompaction*, rocksdb::Env::Priority)+0x1fc) [0x5c97d0b99468]
+ 18: (rocksdb::DBImpl::BGWorkCompaction(void*)+0x98) [0x5c97d0b97e16]
+ 19: (void std::__invoke_impl<void, void (*&)(void*), void*&>(std::__invoke_other, void (*&)(void*), void*&)+0x38) [0x5c97d1165ac4]
+ 20: (std::__invoke_result<void (*&)(void*), void*&>::type std::__invoke<void (*&)(void*), void*&>(void (*&)(void*), void*&)+0x3b) [0x5c97d116594b]
+ 21: (void std::_Bind<void (*(void*))(void*)>::__call<void, , 0ul>(std::tuple<>&&, std::_Index_tuple<0ul>)+0x5b) [0x5c97d11653cb]
+ 22: (void std::_Bind<void (*(void*))(void*)>::operator()<, void>()+0x37) [0x5c97d1164b79]
+ 23: (void std::__invoke_impl<void, std::_Bind<void (*(void*))(void*)>&>(std::__invoke_other, std::_Bind<void (*(void*))(void*)>&)+0x24) [0x5c97d11643b4]
+ 24: (std::enable_if<is_invocable_r_v<void, std::_Bind<void (*(void*))(void*)>&>, void>::type std::__invoke_r<void, std::_Bind<void (*(void*))(void*)>&>(std::_Bind<void (*(void*))(void*)>&)+0x24) [0x5c97d116389e]
+ 25: (std::_Function_handler<void (), std::_Bind<void (*(void*))(void*)> >::_M_invoke(std::_Any_data const&)+0x24) [0x5c97d1162aab]
+ 26: (std::function<void ()>::operator()() const+0x12) [0x5c97d08f8df8]
+ 27: (rocksdb::ThreadPoolImpl::Impl::BGThread(unsigned long)+0x555) [0x5c97d115e96d]
+ 28: (rocksdb::ThreadPoolImpl::Impl::BGThreadWrapper(void*)+0x129) [0x5c97d115eb77]
+ 29: (void std::__invoke_impl<void, void (*)(void*), rocksdb::BGThreadMetadata*>(std::__invoke_other, void (*&&)(void*), rocksdb::BGThreadMetadata*&&)+0x38) [0x5c97d1166058]
+ 30: (std::__invoke_result<void (*)(void*), rocksdb::BGThreadMetadata*>::type std::__invoke<void (*)(void*), rocksdb::BGThreadMetadata*>(void (*&&)(void*), rocksdb::BGThreadMetadata*&&)+0x3b) [0x5c97d1165fdd]
+ 31: (void std::thread::_Invoker<std::tuple<void (*)(void*), rocksdb::BGThreadMetadata*> >::_M_invoke<0ul, 1ul>(std::_Index_tuple<0ul, 1ul>)+0x47) [0x5c97d1165f3d]
+
+     0> 2026-11-22T22:26:46.798-0700 70a4128e46c0 -1 *** Caught signal (Aborted) **
+ in thread 70a4128e46c0 thread_name:rocksdb:low
+
+ ceph version Development (no_version) squid (stable)
+ 1: /data/zc/bin/ceph-bluestore-tool.ow(+0xcd895a) [0x5c97d0a8095a]
+ 2: /lib/x86_64-linux-gnu/libc.so.6(+0x45330) [0x70a417245330]
+ 3: pthread_kill()
+ 4: gsignal()
+ 5: abort()
+ 6: (ceph::__ceph_abort(char const*, int, char const*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)+0x252) [0x70a418294725]
+ 7: /data/zc/bin/ceph-bluestore-tool.ow(+0xca873e) [0x5c97d0a5073e]
+ 8: (BlueRocksWritableFile::Allocate(unsigned long, unsigned long)+0x6b) [0x5c97d0a53301]
+ 9: (rocksdb::WritableFile::PrepareWrite(unsigned long, unsigned long)+0x65) [0x5c97d0a5283d]
+ 10: /data/zc/bin/ceph-bluestore-tool.ow(+0x1000cfe) [0x5c97d0da8cfe]
+ 11: (rocksdb::WritableFileWriter::Append(rocksdb::Slice const&, unsigned int, rocksdb::Env::IOPriority)+0x293) [0x5c97d0df1ba5]
+ 12: (rocksdb::BlockBasedTableBuilder::WriteMaybeCompressedBlock(rocksdb::Slice const&, rocksdb::CompressionType, rocksdb::BlockHandle*, rocksdb::BlockType, rocksdb::Slice const*)+0x1f3) [0x5c97d112e5f7]
+ 13: (rocksdb::BlockBasedTableBuilder::WriteBlock(rocksdb::Slice const&, rocksdb::BlockHandle*, rocksdb::BlockType)+0x18c) [0x5c97d112d6ac]
+ 14: (rocksdb::BlockBasedTableBuilder::WriteBlock(rocksdb::BlockBuilder*, rocksdb::BlockHandle*, rocksdb::BlockType)+0x154) [0x5c97d112d4be]
+ 15: (rocksdb::BlockBasedTableBuilder::Flush()+0x1de) [0x5c97d112d35a]
+ 16: (rocksdb::BlockBasedTableBuilder::Add(rocksdb::Slice const&, rocksdb::Slice const&)+0x1ce) [0x5c97d112cc82]
+ 17: (rocksdb::CompactionOutputs::AddToOutput(rocksdb::CompactionIterator const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&)> const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&, rocksdb::Status const&, rocksdb::Slice const&)> const&)+0x269) [0x5c97d10acfe5]
+ 18: (rocksdb::SubcompactionState::AddToOutput(rocksdb::CompactionIterator const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&)> const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&, rocksdb::Status const&, rocksdb::Slice const&)> const&)+0xb9) [0x5c97d10b276f]
+ 19: (rocksdb::CompactionJob::ProcessKeyValueCompaction(rocksdb::SubcompactionState*)+0x1576) [0x5c97d10674a0]
+ 20: (rocksdb::CompactionJob::Run()+0x231) [0x5c97d1063715]
+ 21: (rocksdb::DBImpl::BackgroundCompaction(bool*, rocksdb::JobContext*, rocksdb::LogBuffer*, rocksdb::DBImpl::PrepickedCompaction*, rocksdb::Env::Priority)+0x2593) [0x5c97d0b9c1c3]
+ 22: (rocksdb::DBImpl::BackgroundCallCompaction(rocksdb::DBImpl::PrepickedCompaction*, rocksdb::Env::Priority)+0x1fc) [0x5c97d0b99468]
+ 23: (rocksdb::DBImpl::BGWorkCompaction(void*)+0x98) [0x5c97d0b97e16]
+ 24: (void std::__invoke_impl<void, void (*&)(void*), void*&>(std::__invoke_other, void (*&)(void*), void*&)+0x38) [0x5c97d1165ac4]
+ 25: (std::__invoke_result<void (*&)(void*), void*&>::type std::__invoke<void (*&)(void*), void*&>(void (*&)(void*), void*&)+0x3b) [0x5c97d116594b]
+ 26: (void std::_Bind<void (*(void*))(void*)>::__call<void, , 0ul>(std::tuple<>&&, std::_Index_tuple<0ul>)+0x5b) [0x5c97d11653cb]
+ 27: (void std::_Bind<void (*(void*))(void*)>::operator()<, void>()+0x37) [0x5c97d1164b79]
+ 28: (void std::__invoke_impl<void, std::_Bind<void (*(void*))(void*)>&>(std::__invoke_other, std::_Bind<void (*(void*))(void*)>&)+0x24) [0x5c97d11643b4]
+ 29: (std::enable_if<is_invocable_r_v<void, std::_Bind<void (*(void*))(void*)>&>, void>::type std::__invoke_r<void, std::_Bind<void (*(void*))(void*)>&>(std::_Bind<void (*(void*))(void*)>&)+0x24) [0x5c97d116389e]
+ 30: (std::_Function_handler<void (), std::_Bind<void (*(void*))(void*)> >::_M_invoke(std::_Any_data const&)+0x24) [0x5c97d1162aab]
+ 31: (std::function<void ()>::operator()() const+0x12) [0x5c97d08f8df8]
+ NOTE: a copy of the executable, or `objdump -rdS <executable>` is needed to interpret this.
+
+   -25> 2026-11-22T22:26:46.241-0700 70a4128e46c0 -1 bluefs _allocate allocation failed, needed 0x47e000
+    -4> 2026-11-22T22:26:46.755-0700 70a4128e46c0 -1 /data/ceph/src/os/bluestore/BlueRocksEnv.cc: In function 'rocksdb::Status {anonymous}::err_to_status(int)' thread 70a4128e46c0 time 2026-11-22T22:26:46.242829-0700
+/data/ceph/src/os/bluestore/BlueRocksEnv.cc: 30: ceph_abort_msg("unrecognized error code")
+
+ ceph version Development (no_version) squid (stable)
+ 1: (ceph::__ceph_abort(char const*, int, char const*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)+0xc6) [0x70a418294599]
+ 2: /data/zc/bin/ceph-bluestore-tool.ow(+0xca873e) [0x5c97d0a5073e]
+ 3: (BlueRocksWritableFile::Allocate(unsigned long, unsigned long)+0x6b) [0x5c97d0a53301]
+ 4: (rocksdb::WritableFile::PrepareWrite(unsigned long, unsigned long)+0x65) [0x5c97d0a5283d]
+ 5: /data/zc/bin/ceph-bluestore-tool.ow(+0x1000cfe) [0x5c97d0da8cfe]
+ 6: (rocksdb::WritableFileWriter::Append(rocksdb::Slice const&, unsigned int, rocksdb::Env::IOPriority)+0x293) [0x5c97d0df1ba5]
+ 7: (rocksdb::BlockBasedTableBuilder::WriteMaybeCompressedBlock(rocksdb::Slice const&, rocksdb::CompressionType, rocksdb::BlockHandle*, rocksdb::BlockType, rocksdb::Slice const*)+0x1f3) [0x5c97d112e5f7]
+ 8: (rocksdb::BlockBasedTableBuilder::WriteBlock(rocksdb::Slice const&, rocksdb::BlockHandle*, rocksdb::BlockType)+0x18c) [0x5c97d112d6ac]
+ 9: (rocksdb::BlockBasedTableBuilder::WriteBlock(rocksdb::BlockBuilder*, rocksdb::BlockHandle*, rocksdb::BlockType)+0x154) [0x5c97d112d4be]
+ 10: (rocksdb::BlockBasedTableBuilder::Flush()+0x1de) [0x5c97d112d35a]
+ 11: (rocksdb::BlockBasedTableBuilder::Add(rocksdb::Slice const&, rocksdb::Slice const&)+0x1ce) [0x5c97d112cc82]
+ 12: (rocksdb::CompactionOutputs::AddToOutput(rocksdb::CompactionIterator const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&)> const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&, rocksdb::Status const&, rocksdb::Slice const&)> const&)+0x269) [0x5c97d10acfe5]
+ 13: (rocksdb::SubcompactionState::AddToOutput(rocksdb::CompactionIterator const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&)> const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&, rocksdb::Status const&, rocksdb::Slice const&)> const&)+0xb9) [0x5c97d10b276f]
+ 14: (rocksdb::CompactionJob::ProcessKeyValueCompaction(rocksdb::SubcompactionState*)+0x1576) [0x5c97d10674a0]
+ 15: (rocksdb::CompactionJob::Run()+0x231) [0x5c97d1063715]
+ 16: (rocksdb::DBImpl::BackgroundCompaction(bool*, rocksdb::JobContext*, rocksdb::LogBuffer*, rocksdb::DBImpl::PrepickedCompaction*, rocksdb::Env::Priority)+0x2593) [0x5c97d0b9c1c3]
+ 17: (rocksdb::DBImpl::BackgroundCallCompaction(rocksdb::DBImpl::PrepickedCompaction*, rocksdb::Env::Priority)+0x1fc) [0x5c97d0b99468]
+ 18: (rocksdb::DBImpl::BGWorkCompaction(void*)+0x98) [0x5c97d0b97e16]
+ 19: (void std::__invoke_impl<void, void (*&)(void*), void*&>(std::__invoke_other, void (*&)(void*), void*&)+0x38) [0x5c97d1165ac4]
+ 20: (std::__invoke_result<void (*&)(void*), void*&>::type std::__invoke<void (*&)(void*), void*&>(void (*&)(void*), void*&)+0x3b) [0x5c97d116594b]
+ 21: (void std::_Bind<void (*(void*))(void*)>::__call<void, , 0ul>(std::tuple<>&&, std::_Index_tuple<0ul>)+0x5b) [0x5c97d11653cb]
+ 22: (void std::_Bind<void (*(void*))(void*)>::operator()<, void>()+0x37) [0x5c97d1164b79]
+ 23: (void std::__invoke_impl<void, std::_Bind<void (*(void*))(void*)>&>(std::__invoke_other, std::_Bind<void (*(void*))(void*)>&)+0x24) [0x5c97d11643b4]
+ 24: (std::enable_if<is_invocable_r_v<void, std::_Bind<void (*(void*))(void*)>&>, void>::type std::__invoke_r<void, std::_Bind<void (*(void*))(void*)>&>(std::_Bind<void (*(void*))(void*)>&)+0x24) [0x5c97d116389e]
+ 25: (std::_Function_handler<void (), std::_Bind<void (*(void*))(void*)> >::_M_invoke(std::_Any_data const&)+0x24) [0x5c97d1162aab]
+ 26: (std::function<void ()>::operator()() const+0x12) [0x5c97d08f8df8]
+ 27: (rocksdb::ThreadPoolImpl::Impl::BGThread(unsigned long)+0x555) [0x5c97d115e96d]
+ 28: (rocksdb::ThreadPoolImpl::Impl::BGThreadWrapper(void*)+0x129) [0x5c97d115eb77]
+ 29: (void std::__invoke_impl<void, void (*)(void*), rocksdb::BGThreadMetadata*>(std::__invoke_other, void (*&&)(void*), rocksdb::BGThreadMetadata*&&)+0x38) [0x5c97d1166058]
+ 30: (std::__invoke_result<void (*)(void*), rocksdb::BGThreadMetadata*>::type std::__invoke<void (*)(void*), rocksdb::BGThreadMetadata*>(void (*&&)(void*), rocksdb::BGThreadMetadata*&&)+0x3b) [0x5c97d1165fdd]
+ 31: (void std::thread::_Invoker<std::tuple<void (*)(void*), rocksdb::BGThreadMetadata*> >::_M_invoke<0ul, 1ul>(std::_Index_tuple<0ul, 1ul>)+0x47) [0x5c97d1165f3d]
+
+    -3> 2026-11-22T22:26:46.798-0700 70a4128e46c0 -1 *** Caught signal (Aborted) **
+ in thread 70a4128e46c0 thread_name:rocksdb:low
+
+ ceph version Development (no_version) squid (stable)
+ 1: /data/zc/bin/ceph-bluestore-tool.ow(+0xcd895a) [0x5c97d0a8095a]
+ 2: /lib/x86_64-linux-gnu/libc.so.6(+0x45330) [0x70a417245330]
+ 3: pthread_kill()
+ 4: gsignal()
+ 5: abort()
+ 6: (ceph::__ceph_abort(char const*, int, char const*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)+0x252) [0x70a418294725]
+ 7: /data/zc/bin/ceph-bluestore-tool.ow(+0xca873e) [0x5c97d0a5073e]
+ 8: (BlueRocksWritableFile::Allocate(unsigned long, unsigned long)+0x6b) [0x5c97d0a53301]
+ 9: (rocksdb::WritableFile::PrepareWrite(unsigned long, unsigned long)+0x65) [0x5c97d0a5283d]
+ 10: /data/zc/bin/ceph-bluestore-tool.ow(+0x1000cfe) [0x5c97d0da8cfe]
+ 11: (rocksdb::WritableFileWriter::Append(rocksdb::Slice const&, unsigned int, rocksdb::Env::IOPriority)+0x293) [0x5c97d0df1ba5]
+ 12: (rocksdb::BlockBasedTableBuilder::WriteMaybeCompressedBlock(rocksdb::Slice const&, rocksdb::CompressionType, rocksdb::BlockHandle*, rocksdb::BlockType, rocksdb::Slice const*)+0x1f3) [0x5c97d112e5f7]
+ 13: (rocksdb::BlockBasedTableBuilder::WriteBlock(rocksdb::Slice const&, rocksdb::BlockHandle*, rocksdb::BlockType)+0x18c) [0x5c97d112d6ac]
+ 14: (rocksdb::BlockBasedTableBuilder::WriteBlock(rocksdb::BlockBuilder*, rocksdb::BlockHandle*, rocksdb::BlockType)+0x154) [0x5c97d112d4be]
+ 15: (rocksdb::BlockBasedTableBuilder::Flush()+0x1de) [0x5c97d112d35a]
+ 16: (rocksdb::BlockBasedTableBuilder::Add(rocksdb::Slice const&, rocksdb::Slice const&)+0x1ce) [0x5c97d112cc82]
+ 17: (rocksdb::CompactionOutputs::AddToOutput(rocksdb::CompactionIterator const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&)> const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&, rocksdb::Status const&, rocksdb::Slice const&)> const&)+0x269) [0x5c97d10acfe5]
+ 18: (rocksdb::SubcompactionState::AddToOutput(rocksdb::CompactionIterator const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&)> const&, std::function<rocksdb::Status (rocksdb::CompactionOutputs&, rocksdb::Status const&, rocksdb::Slice const&)> const&)+0xb9) [0x5c97d10b276f]
+ 19: (rocksdb::CompactionJob::ProcessKeyValueCompaction(rocksdb::SubcompactionState*)+0x1576) [0x5c97d10674a0]
+ 20: (rocksdb::CompactionJob::Run()+0x231) [0x5c97d1063715]
+ 21: (rocksdb::DBImpl::BackgroundCompaction(bool*, rocksdb::JobContext*, rocksdb::LogBuffer*, rocksdb::DBImpl::PrepickedCompaction*, rocksdb::Env::Priority)+0x2593) [0x5c97d0b9c1c3]
+ 22: (rocksdb::DBImpl::BackgroundCallCompaction(rocksdb::DBImpl::PrepickedCompaction*, rocksdb::Env::Priority)+0x1fc) [0x5c97d0b99468]
+ 23: (rocksdb::DBImpl::BGWorkCompaction(void*)+0x98) [0x5c97d0b97e16]
+ 24: (void std::__invoke_impl<void, void (*&)(void*), void*&>(std::__invoke_other, void (*&)(void*), void*&)+0x38) [0x5c97d1165ac4]
+ 25: (std::__invoke_result<void (*&)(void*), void*&>::type std::__invoke<void (*&)(void*), void*&>(void (*&)(void*), void*&)+0x3b) [0x5c97d116594b]
+ 26: (void std::_Bind<void (*(void*))(void*)>::__call<void, , 0ul>(std::tuple<>&&, std::_Index_tuple<0ul>)+0x5b) [0x5c97d11653cb]
+ 27: (void std::_Bind<void (*(void*))(void*)>::operator()<, void>()+0x37) [0x5c97d1164b79]
+ 28: (void std::__invoke_impl<void, std::_Bind<void (*(void*))(void*)>&>(std::__invoke_other, std::_Bind<void (*(void*))(void*)>&)+0x24) [0x5c97d11643b4]
+ 29: (std::enable_if<is_invocable_r_v<void, std::_Bind<void (*(void*))(void*)>&>, void>::type std::__invoke_r<void, std::_Bind<void (*(void*))(void*)>&>(std::_Bind<void (*(void*))(void*)>&)+0x24) [0x5c97d116389e]
+ 30: (std::_Function_handler<void (), std::_Bind<void (*(void*))(void*)> >::_M_invoke(std::_Any_data const&)+0x24) [0x5c97d1162aab]
+ 31: (std::function<void ()>::operator()() const+0x12) [0x5c97d08f8df8]
+ NOTE: a copy of the executable, or `objdump -rdS <executable>` is needed to interpret this.
+
