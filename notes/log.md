@@ -1848,3 +1848,16 @@ zero. `common.sh` runs `set -euo pipefail`: `log_since | grep -q` / `grep -m1` r
 helpers (an early-exiting grep SIGPIPEs awk and fails the pipeline).
 Plan: units; commit; install; ow baseline of the changed script (`recreate ow 8`), then `recreate rc 8` +
 r07 twice (a fresh store each); r11 on a fresh rc store (`recreate rc 20`); destroy iso osd.6; regression.
+
+### 2026-11-23 08:10 (node5) — e94457e installed; chain running
+- Ceph commit **`e94457e`** on `replicavault-rc`. Units 42/42, 449 s
+  (`results/rc/unit/RVReclaimTest-RVOverwriteTest-RVMoveTest-e94457e-20261123.gtest.txt`).
+- Binaries: `bin/ceph-osd.rc-e94457e` = `ceph-osd.rc` (22abc9f771cdfa94), `ceph-osd.rc-libc`
+  (58295093fc7ec0dd, build-libc at e94457e). `use-build.sh rc` 08:06–08:09: OSDs 0–5 on 22abc9f771cdfa94.
+- **Metadata slip:** I installed by hand and did not update `bin/ceph-osd.rc.commit`, so use-build logged
+  "installed rc (54e25ff…)" and `ceph-osd.build` read 54e25ff although the binary was e94457e (sha256
+  checked: `ceph-osd` = `ceph-osd.rc` = `ceph-osd.rc-e94457e` = 22abc9f771cdfa94). Fixed at 08:13 (`.commit`
+  files for rc, rc-e94457e, rc-libc; `ceph-osd.build`). The ow baseline run below started at 08:10 and
+  records `ceph=54e25ff` in its header: the cluster OSDs were on e94457e; X runs ceph-osd.ow.
+- Chain (log /data/zc/fulltry-chain.log): `recreate ow 8` + r07; `recreate rc 8` + r07 (×2);
+  `recreate rc 20` + r11; `destroy`.
