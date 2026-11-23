@@ -1901,3 +1901,13 @@ r07 twice (a fresh store each); r11 on a fresh rc store (`recreate rc 20`); dest
   `recreate rc 8` + r07 (×2, fresh store each), destroy, then `rc-regression.sh` (smoke s01 s05 s06 z01×3 g01
   g03×5 g06 (i) g06 (ii') g07×3 o01 o04×3 o06×5 o07 k01 r08). Deviation from the requested order: r11 ran
   before the corrected r07 runs (it needs the iso OSD; the r07 s5 fix came after the chain had started).
+
+## 2026-11-23 11:30 (node5) — r07 real-full rc runs 3 and 4 (corrected s5): PASS x2
+
+Build e94457e (header `ceph_git` and `osd_build_marker` both e94457e; sha 22abc9f771cdfa94). Each run on a fresh 8 GiB iso osd.6 (`rc-iso-osd.sh recreate rc 8`).
+- `results/rc/r07-realfull-20261123T101305.json`: pass. `results/rc/r07-realfull-20261123T104928.json`: pass.
+- Both runs: FULL_TRY overwrites at FULL 0/128 admitted (128 ENOSPC); truncate 0/16, zero 0/16; failsafe (ratio lowered to 0.951): overwrites 0/16, backstop lines 16, removes 16/16 admitted; B: FULL_TRY overwrites 0/512, X never stopped, BlueStore ENOSPC lines 0.
+- Way out: A left FULL in 11 s / 33 s, plain write 0; B left FULL in 22 s / 11 s; check_s5 pass (against s3, X up) in both.
+- Deletes while FULL: 48 rename, 0 copy, 0 bytes (copy share 0.0) in both.
+- fsck: no per-run quick fsck on the iso OSD in r07 (it runs against the iso store only at destroy); deep fsck osd.6 after each run: success (chain log 10:48:36, 11:24:35). JSON `batch_deep_fsck` reads skipped because RV_DEEP_FSCK_BATCH=0; the deep fsck is the iso step's.
+- iso osd.6 destroyed 11:25 (DESTROY_EXIT=0). rc-regression.sh started 11:25:02 (smoke first).
