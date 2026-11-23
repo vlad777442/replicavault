@@ -1750,3 +1750,38 @@ logs in `results/rc/logs/r07r-20261122T214938-r1/`, osd.6's crash lines in `osd6
 - Fixes in r07-realfull.sh: 384 o-objects; push wraps around past N (up to 2N) and stops one batch after the
   engagement, recording X's message; the restart after the deep fsck runs in a subshell.
 - 22:30: `recreate ow 8` + r07 real-full, then `recreate rc 8` + r07 real-full (log /data/zc/r07r-both.log).
+
+### 2026-11-22 23:50 (node5) — r07 real-full, ow and rc: STOP (FULL_TRY past the failsafe)
+Results: ow `results/rc/r07-realfull-20261122T223038.json` (pass, 2230 s), rc
+`results/rc/r07-realfull-20261122T231057.json` (**fail**, 2186 s). Fresh 8 GiB iso osd.6 for each. Deep
+fsck of osd.6 at the end: ow success (23:10:06), rc success (23:48:41). Quick fsck per scan as in the script.
+- **A, both builds:** FULL at 0.963 (ow) / 0.961 (rc), only the four iso pools FULL. Plain write held (124);
+  32 deletes admitted, 0 bytes allocated; 16 creates ENOSPC. FULL_TRY non-growing overwrites admitted in
+  every batch, 0.96 → 0.99. X logged "full status failsafe engaged, dropping updates, now 99% full" at batch
+  16 (ow) / 17 (rc); **the batch after the engagement was admitted in full on both (16/16)**, frac 0.9922 /
+  0.9925. X up 60 s later (survived). s1: nothing released on either (ow 4120 → 4424 items, rc 4112 → 4432).
+- **Way out (rc):** short.conf (V 60 s): left FULL after 32 s, plain put then succeeded; s2 released 1384
+  deletes + 1384 records, 5.80 GB, frac 0.992 → 0.916, 0 early, 0 late (80 late_strict, within the floor).
+  ow: still FULL after 300 s, nothing released (expected).
+- **B:** ow still FULL from A, so no fills; rc filled W to 0.850 and live to FULL at 0.975. FULL_TRY pushes:
+  rc engaged at batch 9, **batches 10–14 admitted after the engagement** (0.994 → 0.999); on both, the next
+  batch hit BlueStore ENOSPC and X stopped. Offline s4: nothing released (ow 4424 → 4489, rc 4065 → 4289,
+  the new records). Restart up on both this time (the first ow run's wedged store did not recur). rc: short2
+  (V, W 60 s), left FULL after 43 s, plain put ok, s5 released 1094 + 1094, 4.59 GB, 0 early, 0 late.
+- **rc fails only on `failsafe_drops_all_writes`**: everything else in the r07 checks holds (nothing released
+  early, the OSD survives the failsafe, root shortens a window, release frees space, writes resume, also after
+  ENOSPC). ow shows the same admission, so it is not an rc regression; it is the retention itself: without a
+  vault, a non-growing overwrite frees the old extent; with retention it keeps it, so FULL_TRY overwrites grow
+  the store past the failsafe (`PrimaryLogPG.cc:2110–2111` skips the drop for FULL_TRY, verified earlier).
+- **STOP.** The frozen criterion and design.md §5 say "until the failsafe ratio drops all writes"; on these
+  builds it drops none from a FULL_TRY client. Options for Vlad:
+  (a) Ceph change in the PrimaryLogPG write path: at failsafe, drop FULL_TRY writes too when the OSD retains
+      (or always). Small, but outside the listed areas, so not done without approval.
+  (b) Accept as a known limitation: FULL_TRY is an admin-only librados flag; document it in RC_REPORT.md as
+      a deployment rule ("no FULL_TRY clients on retaining pools") plus the ENOSPC recovery path that r07 B
+      shows (restart, shorten a window, release). The criterion text stays frozen; the report states the gap.
+  (c) Release early at failsafe: breaks "nothing released early"; not recommended.
+  Not viable: refusing in the store layer (a failed transaction asserts the OSD).
+  Recommendation: (a) if Vlad allows the write-path change, else (b).
+- Held until Vlad answers: r11 rerun on a fresh rc store (54e25ff), destroy of iso osd.6, final regression.
+  No pools left on rv-iso (rc_finish ran on both).

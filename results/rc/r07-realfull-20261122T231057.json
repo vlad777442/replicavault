@@ -1,0 +1,642 @@
+{
+ "scenario": "r07-realfull",
+ "timestamp": "20261122T231057",
+ "mode": "rc (iso osd.6)",
+ "ceph_git": "54e25ffa94ae200c58b2ac95a55ae046e947f34f",
+ "osd_build_marker": "rc 54e25ffa94ae200c58b2ac95a55ae046e947f34f 88ce75b021efb3f7",
+ "command": "scripts/scenarios/r07-realfull.sh ",
+ "duration_s": 2280,
+ "summary": {
+  "runs": 1,
+  "runs_passed": 0
+ },
+ "batch_deep_fsck": {
+  "pass": null,
+  "skipped": "RV_DEEP_FSCK_BATCH=0"
+ },
+ "result": "fail",
+ "runs": [
+  {
+   "run": 1,
+   "duration_s": 2186,
+   "rc": true,
+   "a": {
+    "plain_write_held": true,
+    "deletes_admitted_zero_copy": true,
+    "creates_refused": true,
+    "failsafe_engaged": true,
+    "failsafe_msg": "full status failsafe engaged, dropping updates, now 99% full",
+    "fulltry_admitted_after_failsafe": 16,
+    "survived_failsafe": true,
+    "no_release_s1": {
+     "pass": true,
+     "per_osd": {
+      "6": {
+       "pass": true,
+       "error": null,
+       "h": 1795415275638839181,
+       "items_before": 4112,
+       "items_after": 4432,
+       "released": {},
+       "released_bytes": 0,
+       "early_count": 0,
+       "late_count": 0,
+       "due_present": 0,
+       "never": 4432,
+       "rerecord": [],
+       "early": [],
+       "late": [],
+       "late_strict": {},
+       "present_by_kind_role": {
+        "record:primary,retainer": 2936,
+        "delete:primary,retainer": 1496
+       }
+      }
+     }
+    },
+    "left_full_s": 32,
+    "plain_write_after": 0,
+    "check_s2": {
+     "pass": true,
+     "per_osd": {
+      "6": {
+       "pass": true,
+       "error": null,
+       "h": 1795415421599392531,
+       "items_before": 4432,
+       "items_after": 1665,
+       "released": {
+        "delete": 1384,
+        "record": 1384
+       },
+       "released_bytes": 5804916736,
+       "early_count": 0,
+       "late_count": 0,
+       "due_present": 160,
+       "never": 0,
+       "rerecord": [],
+       "early": [],
+       "late": [],
+       "late_strict": {
+        "delete:primary,retainer": 80
+       },
+       "present_by_kind_role": {
+        "record:primary,retainer": 1553,
+        "delete:primary,retainer": 112
+       }
+      }
+     }
+    }
+   },
+   "b": {
+    "stopped_at_enospc": true,
+    "no_release_s4": {
+     "pass": true,
+     "per_osd": {
+      "6": {
+       "pass": true,
+       "error": null,
+       "h": 1795415969145852996,
+       "items_before": 4065,
+       "items_after": 4289,
+       "released": {},
+       "released_bytes": 0,
+       "early_count": 0,
+       "late_count": 0,
+       "due_present": 0,
+       "never": 4289,
+       "rerecord": [],
+       "early": [],
+       "late": [],
+       "late_strict": {},
+       "present_by_kind_role": {
+        "record:primary,retainer": 3121,
+        "delete:primary,retainer": 1168
+       }
+      }
+     }
+    },
+    "restart_up": "true",
+    "check_s5": {
+     "pass": true,
+     "per_osd": {
+      "6": {
+       "pass": true,
+       "error": null,
+       "h": 1795416114735738385,
+       "items_before": 4289,
+       "items_after": 2102,
+       "released": {
+        "delete": 1094,
+        "record": 1094
+       },
+       "released_bytes": 4588568576,
+       "early_count": 0,
+       "late_count": 0,
+       "due_present": 42,
+       "never": 0,
+       "rerecord": [],
+       "early": [],
+       "late": [],
+       "late_strict": {},
+       "present_by_kind_role": {
+        "record:primary,retainer": 2028,
+        "delete:primary,retainer": 74
+       }
+      }
+     }
+    },
+    "batches": 15,
+    "engaged_at_batch": 9
+   },
+   "failsafe_drops_all_writes": false,
+   "way_out": true,
+   "pass": false,
+   "notes": {
+    "pools": {
+     "v": 206,
+     "w": 207,
+     "l": 208,
+     "m": 209
+    },
+    "start": {
+     "frac": 0.213
+    },
+    "a_vfill": {
+     "objects": 1464,
+     "refused": 0,
+     "frac": 0.8501
+    },
+    "a_livefill": {
+     "objects": 256,
+     "refused": 1,
+     "frac": 0.9612
+    },
+    "a_full": {
+     "frac": 0.9612,
+     "full_pools": [
+      "r07rv-20261122T231057-1",
+      "r07rw-20261122T231057-1",
+      "r07rl-20261122T231057-1",
+      "r07rm-20261122T231057-1"
+     ]
+    },
+    "a_ops": {
+     "plain_put_exit": 124,
+     "delete": {
+      "op": "rm",
+      "ok": 32,
+      "enospc": 0,
+      "other": 0
+     },
+     "delete_alloc_delta": 0,
+     "create": {
+      "op": "create",
+      "ok": 0,
+      "enospc": 16,
+      "other": 0
+     }
+    },
+    "a_push": {
+     "batches": [
+      {
+       "batch": 1,
+       "first": 0,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.963,
+       "up": 1
+      },
+      {
+       "batch": 2,
+       "first": 16,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9647,
+       "up": 1
+      },
+      {
+       "batch": 3,
+       "first": 32,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9665,
+       "up": 1
+      },
+      {
+       "batch": 4,
+       "first": 48,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9682,
+       "up": 1
+      },
+      {
+       "batch": 5,
+       "first": 64,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9699,
+       "up": 1
+      },
+      {
+       "batch": 6,
+       "first": 80,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9717,
+       "up": 1
+      },
+      {
+       "batch": 7,
+       "first": 96,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9734,
+       "up": 1
+      },
+      {
+       "batch": 8,
+       "first": 112,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9751,
+       "up": 1
+      },
+      {
+       "batch": 9,
+       "first": 128,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9769,
+       "up": 1
+      },
+      {
+       "batch": 10,
+       "first": 144,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9786,
+       "up": 1
+      },
+      {
+       "batch": 11,
+       "first": 160,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9803,
+       "up": 1
+      },
+      {
+       "batch": 12,
+       "first": 176,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9821,
+       "up": 1
+      },
+      {
+       "batch": 13,
+       "first": 192,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9838,
+       "up": 1
+      },
+      {
+       "batch": 14,
+       "first": 208,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9856,
+       "up": 1
+      },
+      {
+       "batch": 15,
+       "first": 224,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9873,
+       "up": 1
+      },
+      {
+       "batch": 16,
+       "first": 240,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.989,
+       "up": 1
+      },
+      {
+       "batch": 17,
+       "first": 256,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9908,
+       "up": 1
+      },
+      {
+       "batch": 18,
+       "first": 272,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9925,
+       "up": 1
+      }
+     ],
+     "engaged_at_batch": 17,
+     "engaged_msg": "full status failsafe engaged, dropping updates, now 99% full",
+     "stopped": false
+    },
+    "a_after_failsafe": {
+     "up_60s": true,
+     "frac": 0.9925
+    },
+    "a_way_out": {
+     "left_full_s": 32,
+     "plain_put_exit": 0,
+     "frac": 0.9161
+    },
+    "b_fill": {
+     "w": {
+      "objects": 1136,
+      "refused": 0,
+      "frac": 0.8502
+     },
+     "live": {
+      "objects": 288,
+      "refused": 1,
+      "frac": 0.9752
+     },
+     "frac": 0.9752,
+     "full": true
+    },
+    "b_push": {
+     "batches": [
+      {
+       "batch": 1,
+       "first": 0,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9765,
+       "up": 1
+      },
+      {
+       "batch": 2,
+       "first": 16,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9785,
+       "up": 1
+      },
+      {
+       "batch": 3,
+       "first": 32,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9802,
+       "up": 1
+      },
+      {
+       "batch": 4,
+       "first": 48,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9819,
+       "up": 1
+      },
+      {
+       "batch": 5,
+       "first": 64,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9837,
+       "up": 1
+      },
+      {
+       "batch": 6,
+       "first": 80,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9854,
+       "up": 1
+      },
+      {
+       "batch": 7,
+       "first": 96,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9871,
+       "up": 1
+      },
+      {
+       "batch": 8,
+       "first": 112,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9889,
+       "up": 1
+      },
+      {
+       "batch": 9,
+       "first": 128,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9906,
+       "up": 1
+      },
+      {
+       "batch": 10,
+       "first": 144,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9923,
+       "up": 1
+      },
+      {
+       "batch": 11,
+       "first": 160,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9941,
+       "up": 1
+      },
+      {
+       "batch": 12,
+       "first": 176,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9941,
+       "up": 1
+      },
+      {
+       "batch": 13,
+       "first": 192,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9976,
+       "up": 1
+      },
+      {
+       "batch": 14,
+       "first": 208,
+       "r": {
+        "op": "overwrite",
+        "ok": 16,
+        "enospc": 0,
+        "other": 0
+       },
+       "frac": 0.9993,
+       "up": 1
+      },
+      {
+       "batch": 15,
+       "first": 224,
+       "r": {
+        "op": "overwrite",
+        "ok": 0,
+        "enospc": 0,
+        "other": 16
+       },
+       "frac": null,
+       "up": 0
+      }
+     ],
+     "engaged_at_batch": 9,
+     "engaged_msg": "full status failsafe engaged, dropping updates, now 99% full",
+     "stopped": true
+    },
+    "b_after": {
+     "down": true,
+     "restart_up": true,
+     "left_full_s": 43,
+     "plain_put_exit": 0
+    }
+   }
+  }
+ ]
+}
