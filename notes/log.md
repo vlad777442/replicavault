@@ -1861,3 +1861,29 @@ r07 twice (a fresh store each); r11 on a fresh rc store (`recreate rc 20`); dest
   records `ceph=54e25ff` in its header: the cluster OSDs were on e94457e; X runs ceph-osd.ow.
 - Chain (log /data/zc/fulltry-chain.log): `recreate ow 8` + r07; `recreate rc 8` + r07 (×2);
   `recreate rc 20` + r11; `destroy`.
+
+### 2026-11-23 09:25 (node5) — r07 real-full on e94457e: ow baseline, rc run 1 (harness flaw in s5)
+- **ow baseline** (`results/rc/r07-realfull-20261123T081047.json`, pass as the ow baseline): while FULL,
+  FULL_TRY overwrites 128/128, truncates 16/16, zeros 16/16 **admitted**; at the failsafe (X's ratio
+  lowered to 0.951; X logged "engaged … 98 %") FULL_TRY overwrites 16/16 admitted, removes 16/16; no
+  backstop line (ow has none). B: 11 batches admitted, then BlueStore ENOSPC (6 lines) and X stopped;
+  s4/s5 nothing released. The store wedged again: deep fsck aborted, X did not restart (as on 11-22).
+  Deletes while FULL: 48, all rename (copy share 0).
+- **rc run 1** (`results/rc/r07-realfull-20261123T084856.json`, recorded **fail**, on a harness flaw only):
+  - A: FULL at 0.963. Plain write held; 32 deletes, 0 bytes allocated; 16 creates ENOSPC.
+    **FULL_TRY overwrites 0/128 admitted (128 ENOSPC), truncates 0/16, zeros 0/16.**
+  - Backstop: X logged "failsafe engaged … 96 %"; **FULL_TRY overwrites 0/16 admitted (16 ENOSPC), 16
+    backstop lines** ("fail-safe full, retaining: refusing FULL_TRY data write"); removes 16/16 admitted;
+    disengaged after the ratio was restored; X up.
+  - s0→s1 nothing released. Way out: short.conf, left FULL after 33 s, plain write ok, s2 released
+    6.09 GB, 0 early, 0 late.
+  - B: W filled, live to FULL at 0.963; **FULL_TRY overwrites 0/512 admitted (512 ENOSPC); X never
+    stopped; 0 BlueStore ENOSPC lines over the run.** short2.conf: left FULL after 22 s, plain write ok.
+  - Deletes while FULL (A2 + A3b, X's vaulted lines): 48, **all rename, copy share 0, 0 copy bytes**.
+  - Deep fsck of osd.6 at the end: success.
+  - **Flaw:** `check_s5` compared s4 with s5, but s4 (the offline scan) exists only if X stopped. On rc
+    X no longer stops, so the check errored ("Expecting value"), and `way_out` (which includes s5) is false.
+    The floor file was not kept, so s5 cannot be re-checked from the kept scans without counting due
+    entries as late. Fixed: s5 is checked against s3 when X stays up; vt-*.json floor files are kept.
+- rc run 2 (started 09:24) runs the old script and will hit the same flaw. After the chain (r11, destroy):
+  `recreate rc 8` + two corrected r07 runs, fresh store each, then destroy. They are the gate runs.
