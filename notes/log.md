@@ -2006,3 +2006,16 @@ is likely 20-30 GB (inferred). A full / would take that cluster's mon down. Not 
   would show it.
 - Build: the clean-tree patch build runs **on node5 after the regression**, not on node0
   (node0 hosts a cephadm cluster with its mon on a 38 GB-free /).
+
+## 2026-11-23 14:00 (node5 time): correction to the 13:45 entry, item 5
+
+Item 5 was wrong: s01 run 4 (osd.5 killed) **failed** too (chain log 13:01:47, "2 PGs
+pending"); I had read the 12:59 sample (the 4 oldest stamps, all 12:41-12:42) as a pass.
+Runs 2-5 all failed; run 1 passed. The victim does not matter (inferred): each run ends
+with a restart of the old primary ("clean after" before the run's result line), which
+re-peers 2.16 and 2.1d and puts the replicas' future stamp back on the primary, so the
+next run's "before" is in the future whichever OSD it kills. Items 1-4 and 6 stand:
+the future stamps are read directly from every peer's history. Why run 1 passed (its
+"before" presumably the primary's real stamp from smoke's scrub, with no re-peer of those
+PGs in between) is inferred, not checked. With (b), a run passes as long as the scrub's
+real stamp is still on the primary when the harness polls.
