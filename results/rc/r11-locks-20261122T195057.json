@@ -1,0 +1,179 @@
+{
+ "scenario": "r11-locks",
+ "timestamp": "20261122T195057",
+ "mode": "rc (iso osd.6)",
+ "ceph_git": "07649e697b2409c0f007735d7fdeaf02976b30bc",
+ "osd_build_marker": "rc 07649e697b2409c0f007735d7fdeaf02976b30bc a49ea2ece3950bf2",
+ "command": "scripts/scenarios/r11-locks.sh ",
+ "duration_s": 645,
+ "summary": {
+  "runs": 1,
+  "runs_passed": 1
+ },
+ "batch_deep_fsck": {
+  "pass": null,
+  "skipped": "RV_DEEP_FSCK_BATCH=0"
+ },
+ "result": "pass",
+ "runs": [
+  {
+   "run": 1,
+   "duration_s": 617,
+   "locked_options": 39,
+   "lock_changed": [],
+   "lock_accepted": [],
+   "mon_restart_up": true,
+   "mon_changed": [],
+   "guard": {
+    "truncobj r11p-20261122T195057-1 o0 0": {
+     "exit": 1,
+     "eperm": true,
+     "up_after": 1
+    },
+    "setomapval r11p-20261122T195057-1 o0 rvk rvv": {
+     "exit": 1,
+     "eperm": true,
+     "up_after": 1
+    },
+    "rmomapkey r11p-20261122T195057-1 o0 rvk": {
+     "exit": 1,
+     "eperm": true,
+     "up_after": 1
+    },
+    "setomapheader r11p-20261122T195057-1 o0 rvh": {
+     "exit": 1,
+     "eperm": true,
+     "up_after": 1
+    },
+    "injectdataerr r11p-20261122T195057-1 o0": {
+     "exit": 1,
+     "eperm": true,
+     "up_after": 1
+    },
+    "injectmdataerr r11p-20261122T195057-1 o0": {
+     "exit": 1,
+     "eperm": true,
+     "up_after": 1
+    },
+    "trim stale osdmaps": {
+     "exit": 1,
+     "eperm": true,
+     "up_after": 1
+    },
+    "bench 4096 4096 4096 1": {
+     "exit": 1,
+     "eperm": true,
+     "up_after": 1
+    },
+    "bluefs debug_inject_read_zeros": {
+     "exit": 1,
+     "eperm": true,
+     "up_after": 1
+    },
+    "assert": {
+     "exit": 1,
+     "eperm": true,
+     "up_after": 1
+    },
+    "abort": {
+     "exit": 1,
+     "eperm": true,
+     "up_after": 1
+    }
+   },
+   "guard_not_refused": [],
+   "guard_down_after": [],
+   "chain": {
+    "step": "chain",
+    "mon_set": {
+     "exit": 22,
+     "out": "Error EINVAL: unrecognized config option 'rv_overwrite_retention'"
+    },
+    "assert_abort_set": {
+     "exit": 1,
+     "out": "Error EPERM: error setting 'debug_asok_assert_abort' to 'true': (1) Operation not permitted"
+    },
+    "abort": {
+     "exit": 1,
+     "out": "Error EPERM: abort: refused by the ReplicaVault command guard: it destroys data or writes the meta collection outside the PG path"
+    },
+    "crashed": 0,
+    "up": 1,
+    "rv_overwrite_retention": "true"
+   },
+   "vault_s0": 26,
+   "vault_s1": 28,
+   "missing": [],
+   "missing_n": 0,
+   "changed": [],
+   "changed_n": 0,
+   "new": 2,
+   "new_record_c": true,
+   "new_entry_d0": true,
+   "restores_s0": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "restores_s1": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "live": {
+    "o0": 1,
+    "o1": 1,
+    "o2": 1,
+    "o3": 1,
+    "o4": 1,
+    "o5": 1,
+    "c": 1
+   },
+   "no_release": {
+    "pass": true,
+    "per_osd": {
+     "6": {
+      "pass": true,
+      "error": null,
+      "h": 1795402815616394080,
+      "items_before": 26,
+      "items_after": 28,
+      "released": {},
+      "released_bytes": 0,
+      "early_count": 0,
+      "late_count": 0,
+      "due_present": 0,
+      "never": 28,
+      "rerecord": [],
+      "early": [],
+      "late": [],
+      "late_strict": {},
+      "present_by_kind_role": {
+       "delete:primary,retainer": 7,
+       "record:primary,retainer": 21
+      }
+     }
+    }
+   },
+   "fsck_quick": "fsck success",
+   "pass_rc": true,
+   "pass": true,
+   "rc": true,
+   "notes": {
+    "workload": {
+     "pool": 197,
+     "epoch": 5984675,
+     "epoch_after": 5984675,
+     "left_after": 297
+    }
+   }
+  }
+ ]
+}

@@ -1653,3 +1653,39 @@ no production use, root can still kill the process, and the build should not dep
 conf for a guard the criteria require.
 A new rc build means r11 rc reruns (iso recreated), and the regression and r07 run on the
 new build. State now: iso osd.6 (rc) up, its pool dropped; cluster clean; nothing running.
+
+### 2026-11-22 19:21 (node5) — r11 STOP answered: code fix (option 2)
+Vlad: "go with code fix". Change on `replicavault-rc` (uncommitted until the build and tests pass):
+- `src/common/ceph_context.cc` `CephContext::_do_command`: in an OSD (`_conf->name.get_type() == CEPH_ENTITY_TYPE_OSD`), a command on the guard list (`os/RVGuard.h`; of those, only `assert` and `abort` are registered here, `ceph_context.cc:749–750`, verified) returns -EPERM with `GUARD_REFUSAL`, before the option is read.
+- `src/common/config.cc` `md_config_t::_set_val`: in an OSD daemon, `debug_asok_assert_abort` is pinned to false whatever the source (local conf included). Belt and braces: with the first check it no longer has any effect in a classic OSD; the only other reader is crimson (`src/crimson/admin/osd_admin.cc:204`, verified), not built.
+- `RVReclaimTest.LockedOptionsAndGuard`: the conf value stays false in an OSD (true in a MON); an OSD CephContext refuses assert and abort with the option on.
+- Deployment rule for the report anyway: local `ceph.conf` sets `debug_asok_assert_abort = false`.
+Building `build` (ceph-osd, ceph_test_objectstore) and `build-libc` (ceph-osd). Then: unit tests, install, recreate iso osd.6 on rc, rerun r11 rc.
+- 19:34: the first unit run aborted in `LockedOptionsAndGuard`: the check used `_conf->name.get_type()`,
+  and a test `CephContext(CEPH_ENTITY_TYPE_OSD)` keeps the default name (client), so `assert` reached
+  `ceph_assert_always`. A real OSD's name is osd.N, but the check now uses `get_module_type()`, fixed at
+  construction (`ceph_osd.cc:134` passes `CEPH_ENTITY_TYPE_OSD`, verified) and not reachable through config.
+  The aborted run left its `bluestore.test_temp_dir` (mine, not a mount), so the second run failed every
+  test in SetUp (EEXIST); removed, rerun.
+- **Ceph commit `07649e6`** on `replicavault-rc` ("refuse tell assert / abort in an OSD (r11)").
+  Unit tests: `results/rc/unit/RVReclaimTest-RVOverwriteTest-RVMoveTest-07649e6-20261122.gtest.txt`,
+  42/42, 460 s.
+- Binaries: `bin/ceph-osd.rc-07649e6` = `ceph-osd.rc` (a49ea2ece3950bf2), `ceph-osd.rc-libc`
+  (97f29031c10568c1, build-libc at 07649e6); installed by rename (osd.6 was running ceph-osd.rc). The
+  c4c5720 builds stay as `ceph-osd.rc-c4c5720`; the old rc-libc (be0b1099a486561a) was replaced.
+- `use-build.sh rc` started (log /data/zc/use-build-07649e6.log).
+- 19:49: all six OSDs on 07649e6 (`rc 07649e6… a49ea2ece3950bf2`), clean after each restart.
+
+### 2026-11-22 20:01 (node5) — r11 on rc (07649e6): PASS
+`results/rc/r11-locks-20261122T195057.json` (iso osd.6 recreated on a fresh 20 GiB store, `bin/ceph-osd.rc` at 07649e6).
+- 39 locked options: none changed. Restart with every MON value set: up=1, none took effect.
+- Guard: all 11 commands, `tell assert` and `tell abort` included, exit 1 with EPERM, and the OSD stays up after each.
+- Chain: MON set of `rv_overwrite_retention` → EINVAL; `config set debug_asok_assert_abort true` → EPERM;
+  `tell abort` → "EPERM: abort: refused by the ReplicaVault command guard…"; not crashed, up, retention still true.
+- Vault: 0 missing, 0 changed; new record c and entry d0 present; restores 6 + 7 exact; quick fsck and
+  deep fsck of osd.6 clean (per-run deep fsck on the iso OSD; no batch deep fsck on the main OSDs, none touched).
+- Pool 197 dropped through the site base (300 s).
+- Deployment rule for the report: local `ceph.conf` sets `debug_asok_assert_abort = false` (vstart's default
+  is true, `/data/zc/ceph.conf:23`); the rc build pins it anyway.
+- Next: recreate iso osd.6 on rc for r07 real-full (script to write), then destroy the iso OSD, o07 rerun,
+  full regression on 07649e6, report.
