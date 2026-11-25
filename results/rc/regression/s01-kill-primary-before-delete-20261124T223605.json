@@ -1,0 +1,1293 @@
+{
+ "scenario": "s01-kill-primary-before-delete",
+ "timestamp": "20261124T223605",
+ "mode": "rc",
+ "ceph_git": "e94457eae8cb995b98c94030932bf6cdcf91b2c1",
+ "osd_build_marker": "rc e94457eae8cb995b98c94030932bf6cdcf91b2c1 22abc9f771cdfa94",
+ "command": "scripts/scenarios/s01-kill-primary-before-delete.sh ",
+ "pool": "rvtest",
+ "duration_s": 5682,
+ "summary": {
+  "runs": 10,
+  "runs_passed": 10,
+  "1_no_resurrection": {
+   "pass": 10,
+   "fail": 0,
+   "skipped": 0
+  },
+  "2_no_inconsistency": {
+   "pass": 10,
+   "fail": 0,
+   "skipped": 0
+  },
+  "3_vault_intact": {
+   "pass": 10,
+   "fail": 0,
+   "skipped": 0
+  },
+  "4_live_intact": {
+   "pass": 10,
+   "fail": 0,
+   "skipped": 0
+  }
+ },
+ "batch_deep_fsck": {
+  "pass": true,
+  "deep": true,
+  "osds": {
+   "0": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 388
+   },
+   "1": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 285
+   },
+   "2": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 166
+   },
+   "3": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 175
+   },
+   "4": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 160
+   },
+   "5": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 368
+   }
+  }
+ },
+ "result": "pass",
+ "runs": [
+  {
+   "run": 1,
+   "params": {},
+   "notes": {
+    "acting_before": [
+     4,
+     1,
+     5
+    ],
+    "pg": "2.1c",
+    "acting_at_delete": [
+     1,
+     5
+    ],
+    "killed": 4
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 1,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 1,
+     "failures": [],
+     "entries": [
+      {
+       "object": "rvtest:s01-kill-primary-before-delete-20261124T223605-r1-target",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "primary",
+         "v": "22888'57",
+         "acting": "1,5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "recovery",
+         "v": "22888'57",
+         "acting": "4,1,5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "22888'57",
+         "acting": "1,5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      }
+     ],
+     "vault_lines_in_run": 3,
+     "disk_scan": "all",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 3,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 410,
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 20
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 19
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 20
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 19
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 2,
+   "params": {},
+   "notes": {
+    "acting_before": [
+     5,
+     3,
+     0
+    ],
+    "pg": "2.1b",
+    "acting_at_delete": [
+     3,
+     0
+    ],
+    "killed": 5
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 1,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 1,
+     "failures": [],
+     "entries": [
+      {
+       "object": "rvtest:s01-kill-primary-before-delete-20261124T223605-r2-target",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "22988'51",
+         "acting": "3,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "22988'51",
+         "acting": "3,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "recovery",
+         "v": "22988'51",
+         "acting": "5,3,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      }
+     ],
+     "vault_lines_in_run": 3,
+     "disk_scan": "all",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 3,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 409,
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 19
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 17
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 3,
+   "params": {},
+   "notes": {
+    "acting_before": [
+     5,
+     4,
+     1
+    ],
+    "pg": "2.3",
+    "acting_at_delete": [
+     4,
+     1
+    ],
+    "killed": 5
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 1,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 1,
+     "failures": [],
+     "entries": [
+      {
+       "object": "rvtest:s01-kill-primary-before-delete-20261124T223605-r3-target",
+       "vault": [
+        {
+         "osd": 1,
+         "path": "repop",
+         "v": "23088'47",
+         "acting": "4,1",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "primary",
+         "v": "23088'47",
+         "acting": "4,1",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "recovery",
+         "v": "23088'47",
+         "acting": "5,4,1",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      }
+     ],
+     "vault_lines_in_run": 3,
+     "disk_scan": "all",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 3,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 411,
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 19
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 19
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 19
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 19
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 17
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 19
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 4,
+   "params": {},
+   "notes": {
+    "acting_before": [
+     2,
+     0,
+     5
+    ],
+    "pg": "2.c",
+    "acting_at_delete": [
+     0,
+     5
+    ],
+    "killed": 2
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 1,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 1,
+     "failures": [],
+     "entries": [
+      {
+       "object": "rvtest:s01-kill-primary-before-delete-20261124T223605-r4-target",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "23188'63",
+         "acting": "0,5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "recovery",
+         "v": "23188'63",
+         "acting": "2,0,5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "repop",
+         "v": "23188'63",
+         "acting": "0,5",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      }
+     ],
+     "vault_lines_in_run": 3,
+     "disk_scan": "all",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 3,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 410,
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 17
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 17
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 5,
+   "params": {},
+   "notes": {
+    "acting_before": [
+     1,
+     0,
+     2
+    ],
+    "pg": "2.4",
+    "acting_at_delete": [
+     0,
+     2
+    ],
+    "killed": 1
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 1,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 1,
+     "failures": [],
+     "entries": [
+      {
+       "object": "rvtest:s01-kill-primary-before-delete-20261124T223605-r5-target",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "23288'65",
+         "acting": "0,2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 1,
+         "path": "recovery",
+         "v": "23288'65",
+         "acting": "1,0,2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "repop",
+         "v": "23288'65",
+         "acting": "0,2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      }
+     ],
+     "vault_lines_in_run": 3,
+     "disk_scan": "all",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 3,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 402,
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 16
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 17
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 17
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 6,
+   "params": {},
+   "notes": {
+    "acting_before": [
+     0,
+     5,
+     4
+    ],
+    "pg": "2.f",
+    "acting_at_delete": [
+     5,
+     4
+    ],
+    "killed": 0
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 1,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 1,
+     "failures": [],
+     "entries": [
+      {
+       "object": "rvtest:s01-kill-primary-before-delete-20261124T223605-r6-target",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "recovery",
+         "v": "23388'79",
+         "acting": "0,5,4",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "repop",
+         "v": "23388'79",
+         "acting": "5,4",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "primary",
+         "v": "23388'79",
+         "acting": "5,4",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      }
+     ],
+     "vault_lines_in_run": 3,
+     "disk_scan": "all",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 3,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 395,
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 17
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 19
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 19
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 7,
+   "params": {},
+   "notes": {
+    "acting_before": [
+     4,
+     3,
+     0
+    ],
+    "pg": "2.1f",
+    "acting_at_delete": [
+     3,
+     0
+    ],
+    "killed": 4
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 1,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 1,
+     "failures": [],
+     "entries": [
+      {
+       "object": "rvtest:s01-kill-primary-before-delete-20261124T223605-r7-target",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "23488'62",
+         "acting": "3,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "23488'62",
+         "acting": "3,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "recovery",
+         "v": "23488'62",
+         "acting": "4,3,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      }
+     ],
+     "vault_lines_in_run": 3,
+     "disk_scan": "all",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 3,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 398,
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 19
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 19
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 8,
+   "params": {},
+   "notes": {
+    "acting_before": [
+     5,
+     0,
+     2
+    ],
+    "pg": "2.1e",
+    "acting_at_delete": [
+     0,
+     2
+    ],
+    "killed": 5
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 1,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 1,
+     "failures": [],
+     "entries": [
+      {
+       "object": "rvtest:s01-kill-primary-before-delete-20261124T223605-r8-target",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "23588'60",
+         "acting": "0,2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "repop",
+         "v": "23588'60",
+         "acting": "0,2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "recovery",
+         "v": "23588'60",
+         "acting": "5,0,2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      }
+     ],
+     "vault_lines_in_run": 3,
+     "disk_scan": "all",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 3,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 429,
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 17
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 16
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 9,
+   "params": {},
+   "notes": {
+    "acting_before": [
+     5,
+     0,
+     2
+    ],
+    "pg": "2.1e",
+    "acting_at_delete": [
+     0,
+     2
+    ],
+    "killed": 5
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 1,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 1,
+     "failures": [],
+     "entries": [
+      {
+       "object": "rvtest:s01-kill-primary-before-delete-20261124T223605-r9-target",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "primary",
+         "v": "23688'65",
+         "acting": "0,2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 2,
+         "path": "repop",
+         "v": "23688'65",
+         "acting": "0,2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 5,
+         "path": "recovery",
+         "v": "23688'65",
+         "acting": "5,0,2",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      }
+     ],
+     "vault_lines_in_run": 3,
+     "disk_scan": "all",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 3,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 426,
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 17
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 19
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 17
+     }
+    }
+   },
+   "pass": true
+  },
+  {
+   "run": 10,
+   "params": {},
+   "notes": {
+    "acting_before": [
+     4,
+     3,
+     0
+    ],
+    "pg": "2.1f",
+    "acting_at_delete": [
+     3,
+     0
+    ],
+    "killed": 4
+   },
+   "invariants": {
+    "1_no_resurrection": {
+     "pass": true,
+     "checked": 1,
+     "failures": []
+    },
+    "2_no_inconsistency": {
+     "pass": true,
+     "deep_scrub_completed": true,
+     "findings": ""
+    },
+    "3_vault_intact": {
+     "pass": true,
+     "checked": 1,
+     "failures": [],
+     "entries": [
+      {
+       "object": "rvtest:s01-kill-primary-before-delete-20261124T223605-r10-target",
+       "vault": [
+        {
+         "osd": 0,
+         "path": "repop",
+         "v": "23788'67",
+         "acting": "3,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 3,
+         "path": "primary",
+         "v": "23788'67",
+         "acting": "3,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        },
+        {
+         "osd": 4,
+         "path": "recovery",
+         "v": "23788'67",
+         "acting": "4,3,0",
+         "mode": "rename",
+         "log_sha_match": null,
+         "found": true,
+         "intact": true,
+         "data_sha_match": true
+        }
+       ],
+       "ok": true
+      }
+     ],
+     "vault_lines_in_run": 3,
+     "disk_scan": "all",
+     "unlogged_copies": 0
+    },
+    "4_live_intact": {
+     "pass": true,
+     "checked": 3,
+     "failures": []
+    }
+   },
+   "clean_after": true,
+   "duration_s": 407,
+   "fsck_all": {
+    "pass": true,
+    "deep": false,
+    "osds": {
+     "0": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "1": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "2": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "3": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "4": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     },
+     "5": {
+      "pass": true,
+      "output": "fsck success",
+      "seconds": 18
+     }
+    }
+   },
+   "pass": true
+  }
+ ]
+}

@@ -2094,3 +2094,13 @@ Vlad approved my recommendations ("proceed"):
 - Queued: `rc-regression.sh o06 o07` (log /data/zc/o06o07-chain.log), started by a node0
   waiter once the rerun chain prints REGRESSION_EXIT; the harness is synced at that point.
 - Chain so far: g01 3/3 and g03 5/5, batch deep fsck True on both; g07 running.
+
+## 2026-11-25 10:30 (node5 time): rerun chain on harness (b), e94457e — all pass
+
+`rc-regression.sh smoke s01 s05 s06 z01 g01 g03 g07 k01` (22:34 on 11-24 to 10:21),
+REGRESSION_EXIT=0. Every step was started after 19:42 on 11-24, when the r03 future stamps had passed.
+Checked in the result files, not the log: smoke pass; s01 10/10, s05 3/3, s06 5/5, z01 3/3,
+g01 3/3, g03 5/5, g07 3/3, k01 3/3; quick fsck per run and the batch deep fsck pass in every
+step. No "PGs pending" line in the chain log: no deep-scrub wait timed out. Together with
+the earlier regression this completes the gate's regression list except o06 (Q2) and
+o07 (epoch_fit), which started at 10:26 (log /data/zc/o06o07-chain.log).
