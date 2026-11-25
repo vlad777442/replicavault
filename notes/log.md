@@ -2075,3 +2075,22 @@ Results: results/rc/regression/*-2026112{3,4}T*.json; r08 in results/rc/.
   ceph-patch/README.md (zc paragraph) already requires. Rerun with
   `--plugin_dir build-rc/lib`: **42/42 pass**. Both outputs and the build log in results/rc/unit/.
 - ceph-patch/README.md: rc row and paragraph.
+
+## 2026-11-25 08:50 (node5 time): Vlad's decisions on the three open items
+
+Vlad approved my recommendations ("proceed"):
+- **osd.2 ow/rc test: dropped.** The r03 future stamps had passed by 19:42 on 11-24, so
+  the test can no longer tell rc from ow. The stall is explained instead by the stamp
+  match with the r03 cluster log line, the cited upstream paths that keep the larger stamp,
+  the rc diff writing no scrub stamps, s01 run 4 (osd.5 killed) failing the same way, and
+  k01 failing before 19:42 and passing after. The rerun chain on harness (b) is the check.
+- **o06: rerun x5 with the object sizes recorded** (38df50e: `note sizes`, and the
+  post-workload sizes in work.json). The bound is per OSD: CLAUDE.md Phase 0 and the gate say
+  "at most one epoch-start object size more per promoted OSD per epoch". The regression's
+  run dirs were in mktemp dirs that are gone, so the sizes cannot be recovered.
+- **o07: one rerun at 1 GiB on a quiet cluster.** It stays at 1 GiB, not 512 MiB, so the
+  test isn't shrunk until it passes. If trim is still over 300 s, the report gives the time
+  with Q2/Q3, and against ow (388 s) and pgd (80 s).
+- Queued: `rc-regression.sh o06 o07` (log /data/zc/o06o07-chain.log), started by a node0
+  waiter once the rerun chain prints REGRESSION_EXIT; the harness is synced at that point.
+- Chain so far: g01 3/3 and g03 5/5, batch deep fsck True on both; g07 running.
