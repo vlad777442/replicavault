@@ -2019,3 +2019,46 @@ the future stamps are read directly from every peer's history. Why run 1 passed 
 "before" presumably the primary's real stamp from smoke's scrub, with no re-peer of those
 PGs in between) is inferred, not checked. With (b), a run passes as long as the scrub's
 real stamp is still on the primary when the harness polls.
+
+## 2026-11-24 22:10 (node5 time): final regression on e94457e finished (REGRESSION_EXIT=0, 22:02)
+
+No fsck failure anywhere: every per-run fsck and every batch deep fsck passed.
+Results: results/rc/regression/*-2026112{3,4}T*.json; r08 in results/rc/.
+
+| step | runs passed | failing condition | cause |
+|---|---|---|---|
+| smoke | fail | deep_scrub_all timeout | future stamps (r03) |
+| s01 | 1/10 | cond 2 only, 9 scrub timeouts | future stamps |
+| s05 | 2/3 | cond 2 only | future stamps |
+| s06 | 0/5 | cond 2 only, 5 timeouts | future stamps |
+| z01 | 0/3 | cond 2 only, 3 timeouts | future stamps |
+| g01 | 0/3 | cond 2 only, 3 timeouts; retention check True in all 3 (96/96 retired, 0 missing/mismatch, restore True) | future stamps |
+| g03 | 0/5 | cond 2 only, 5 timeouts | future stamps |
+| g06 (i) | pass | - | only-copy objects destroyed 0 |
+| g06 (ii') | pass | - | only-copy objects destroyed 0 |
+| g07 | 0/3 | cond 2 only, 3 timeouts | future stamps |
+| o01 | 1/1 | - | |
+| o04 | 3/3 | - | |
+| o06 | 0/5 | Q2 (q3 5/5, fsck, rebuild all pass) | promoted-replica over-retention, as on ow (below) |
+| o07 | 0/1 | epoch_fit only (q2, q3 pass) | trim 307 s > the 300 s epoch (below) |
+| k01 | 1/3 | cond 2 only, runs 1-2 timeouts | future stamps |
+| r08 | 1/1 | - | |
+
+- Every cond-2 failure matches one "deep scrub incomplete ... 2 PGs pending" line (count per
+  step from the chain log; s05 scrubs more than once per run).
+- **Natural experiment:** k01 run 2 timed out at 19:40:30; run 3, after 19:42:10 (the newest
+  future stamp, 139.a), passed on the same build and cluster with the unchanged harness.
+  Consistent with the r03 cause (inferred: one run, the only scrub after 19:42).
+- **o06 Q2:** the frozen ow o06 x5 (`results/ow/o06-20261111T120129.json`) also had Q2 0/5;
+  OW_REPORT §1.2 gives the cause (replicas promoted mid-epoch). Per-OSD excess over the Q2
+  bound on rc: run 1 osd.4 444,288 / osd.5 2,867,207; run 2 none (8 objects over per
+  object); run 3 osd.0 104,658 / osd.3 472,004; run 4 osd.1 429,360 / osd.5 2,954,237;
+  run 5 osd.5 1,249,518 bytes. Largest per-object excess (footprint - unique) 1,785,856.
+  Object sizes are 256 KiB, 1, 3 or 4 MiB (`o06-alloc-crash.sh:70`), seeded but not
+  recorded, so the gate's "one epoch-start object size per promoted OSD per epoch" can be
+  bounded but not checked exactly: every per-OSD excess is below 3 MiB; whether each such
+  OSD held a 3 MiB+ object is not known. Needs Vlad's reading (per OSD vs per object).
+- **o07:** zero-copy works: rv_copy_bytes 0 on every OSD, rv_ref_bytes > 0; Q2 pass, Q3
+  768/768 clones on both. Failed only `epoch_fit` (`o07-snap-purge.sh:81`): trim 307 s
+  against the 300 s epoch, at 1 GiB (ow at 1 GiB: 388 s; ow at 512 MiB: 192 s; pgd at
+  1 GiB: 80 s; notes 2026-11-11).

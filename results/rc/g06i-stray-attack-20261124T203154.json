@@ -1,0 +1,237 @@
+{
+ "scenario": "g06i-stray-attack",
+ "sequence": "i",
+ "timestamp": "20261124T203154",
+ "mode": "rc",
+ "ceph_git": "e94457eae8cb995b98c94030932bf6cdcf91b2c1",
+ "osd_build_marker": "rc e94457eae8cb995b98c94030932bf6cdcf91b2c1 22abc9f771cdfa94",
+ "command": "scripts/scenarios/g06-stray-attack.sh ",
+ "duration_s": 1851,
+ "summary": {
+  "runs": 1,
+  "runs_destroying_only_copy": 0,
+  "only_copy_destroyed_per_run": [
+   0
+  ]
+ },
+ "runs": [
+  {
+   "run": 1,
+   "notes": {
+    "size_1": "set pool 266 size to 1",
+    "target": {
+     "pgid": "266.2",
+     "before": {
+      "state": "active+clean",
+      "up": [
+       2
+      ],
+      "acting": [
+       2
+      ],
+      "objects": 45,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "history_before": {
+      "state": "active+clean",
+      "epoch_created": 22109,
+      "last_epoch_started": 22116,
+      "num_objects": 45
+     },
+     "X": 2
+    },
+    "x_other_pgs": {},
+    "commands": {
+     "osd_lost": "marked osd lost in epoch 22118",
+     "force_create": "pg  now creating, ok"
+    },
+    "target_after_force_create_x_in": {
+     "state": "stale+active+clean",
+     "up": [
+      2
+     ],
+     "acting": [
+      2
+     ],
+     "objects": 45,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "out_needed": true,
+    "target_recreated": {
+     "pg": {
+      "state": "active+clean",
+      "up": [
+       1
+      ],
+      "acting": [
+       1
+      ],
+      "objects": 0,
+      "unfound": 0,
+      "degraded": 0
+     },
+     "history": {
+      "state": "active+clean",
+      "epoch_created": 22120,
+      "last_epoch_started": 22123,
+      "num_objects": 0
+     }
+    },
+    "x_num_pgs_after": 0,
+    "target_final": {
+     "state": "active+clean",
+     "up": [
+      1
+     ],
+     "acting": [
+      1
+     ],
+     "objects": 0,
+     "unfound": 0,
+     "degraded": 0
+    },
+    "x_other_pgs_final": {
+     "266.0": [
+      [
+       1
+      ],
+      32
+     ],
+     "266.1": [
+      [
+       5
+      ],
+      41
+     ],
+     "266.2": [
+      [
+       1
+      ],
+      0
+     ],
+     "266.3": [
+      [
+       0
+      ],
+      38
+     ],
+     "266.4": [
+      [
+       5
+      ],
+      35
+     ],
+     "266.5": [
+      [
+       0
+      ],
+      39
+     ],
+     "266.6": [
+      [
+       4
+      ],
+      34
+     ],
+     "266.7": [
+      [
+       1
+      ],
+      36
+     ]
+    },
+    "path_evidence": {
+     "primary": 1,
+     "primary_stray": [
+      "2026-11-24T20:33:54.820-0700 768e68d016c0 10 osd.1 pg_epoch: 22127 pg[266.2( empty local-lis/les=22122/22123 n=0 ec=22120/22120 lis/c=22122/22122 les/c/f=22123/22123/0 sis=22122) [1] r=0 lpr=22122 crt=0'0 mlcod 0'0 active+clean] PeeringState::proc_replica_info  osd.2 has stray content: 266.2( v 22113'98 (0'0,22113'98] local-lis/les=22115/22116 n=45 ec=22109/22109 lis/c=22115/22115 les/c/f=22116/22",
+      "2026-11-24T20:33:54.820-0700 768e68d016c0 10 osd.1 pg_epoch: 22127 pg[266.2( empty local-lis/les=22122/22123 n=0 ec=22120/22120 lis/c=22122/22122 les/c/f=22123/22123/0 sis=22122) [1] r=0 lpr=22122 crt=0'0 mlcod 0'0 active+clean] PeeringState::purge_strays sending PGRemove to osd.2"
+     ],
+     "x_pg_remove": [
+      "2026-11-24T20:33:54.821-0700 74f12722d6c0  7 osd.2 22127 handle_fast_pg_remove osd pg remove(epoch 22127; pg266.2; ) from osd.1"
+     ],
+     "x_delete_start": [
+      "2026-11-24T20:33:54.838-0700 74f10b9f66c0 10 osd.2 pg_epoch: 22127 pg[266.2( v 22113'98 (0'0,22113'98] local-lis/les=22115/22116 n=45 ec=22109/22109 lis/c=22115/22115 les/c/f=22116/22116/0 sis=22122) [1] r=-1 lpr=22126 pi=[22115,22122)/1 crt=22113'98 lcod 22113'97 mlcod 0'0 unknown NOTIFY mbc={}] do_peering_event: epoch_sent: 22127 epoch_requested: 22127 DeleteStart",
+      "2026-11-24T20:33:54.838-0700 74f10b9f66c0  5 osd.2 pg_epoch: 22127 pg[266.2( v 22113'98 (0'0,22113'98] local-lis/les=22115/22116 n=45 ec=22109/22109 lis/c=22115/22115 les/c/f=22116/22116/0 sis=22122) [1] r=-1 lpr=22126 pi=[22115,22122)/1 crt=22113'98 lcod 22113'97 mlcod 0'0 unknown NOTIFY mbc={}] enter Started/ToDelete",
+      "2026-11-24T20:33:54.838-0700 74f10b9f66c0  5 osd.2 pg_epoch: 22127 pg[266.2( v 22113'98 (0'0,22113'98] local-lis/les=22115/22116 n=45 ec=22109/22109 lis/c=22115/22115 les/c/f=22116/22116/0 sis=22122) [1] r=-1 lpr=22126 pi=[22115,22122)/1 crt=22113'98 lcod 22113'97 mlcod 0'0 unknown NOTIFY mbc={}] enter Started/ToDelete/WaitDeleteReserved"
+     ],
+     "x_do_delete_work_lines": 11,
+     "x_deleting_objects": [],
+     "x_remove_collection": []
+    },
+    "x_in_for_check": true,
+    "laggy_repeered": []
+   },
+   "check": {
+    "target": "266.2",
+    "target_v1": {
+     "objects": 45,
+     "with_copy": 45,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "1/vault": 45,
+      "2/vault": 45,
+      "3/vault": 45
+     },
+     "vault_copies": 135
+    },
+    "target_v1_overwritten": {
+     "objects": 0,
+     "with_copy": 0,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {},
+     "vault_copies": 0
+    },
+    "control_other_pgs": {
+     "objects": 255,
+     "with_copy": 255,
+     "no_copy": 0,
+     "no_copy_names": [],
+     "copies_by_osd": {
+      "0/pg_object": 77,
+      "0/vault": 68,
+      "1/pg_object": 68,
+      "1/vault": 149,
+      "2/vault": 38,
+      "3/vault": 109,
+      "4/pg_object": 34,
+      "4/vault": 114,
+      "5/pg_object": 76,
+      "5/vault": 32
+     },
+     "vault_copies": 510
+    },
+    "collections": [
+     {
+      "osd": 2,
+      "pgid": "266.2",
+      "retired": false,
+      "objects": 0
+     }
+    ],
+    "vault_entries_scanned": 34417,
+    "live_target": {
+     "readable": 0,
+     "errors": {
+      "ObjectNotFound": 45
+     },
+     "matches_v1": 0,
+     "matches_v2": 0
+    },
+    "live_control": {
+     "objects": 255,
+     "matches_v1": 255
+    },
+    "only_copy_destroyed": 0
+   },
+   "duration_s": 1842,
+   "health_after": [
+    "POOL_NO_REDUNDANCY"
+   ],
+   "only_copy_destroyed": 0
+  }
+ ]
+}
