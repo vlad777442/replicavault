@@ -9,6 +9,7 @@ These patches reproduce the ReplicaVault prototype from this repository alone. E
 | `zc/` | 7 | `33b89ae8660c5816e494890c1be5d1f987232599` | Zero-copy pilot: the five `p2` commits, then the BlueStore metadata-only move of an unshared object into the meta collection (`5b0dac5`, `notes/zc/phase2.md`) and the ReplicaVault rename integration with copy as the fallback (`33b89ae`, `notes/zc/phase3.md`) |
 | `pgd/` | 10 | `01d1398f30b9ffab1540651fd2ec323f17258171` | PG-level destruction: the seven `zc` commits, then retired PG collections for pool deletion (`7cc2f22`), the sole-owner unshare (`83219fc`), and stray retention plus recovery deletes on every holder (`01d1398`); evaluated in `results/pgd/PGD_REPORT.md` |
 | `ow/` | 13 | `7eb31e335c4db6a3ab2ed943b64d02977d1a66e8` | Overwrite-retention spike: the ten `pgd` commits, then overwrite retention behind `rv_overwrite_retention` (`3d2f1cc`), the record omap value fix (`157d7f7`) and the extending-truncate fix (`7eb31e3`); evaluated in `results/ow/OW_REPORT.md` |
+| `rc/` | 21 | `e94457eae8cb995b98c94030932bf6cdcf91b2c1` | Reclaimer, fixed windows: the thirteen `ow` commits, then the vault clock, policy file, release, freeze and fail-closed, clone zero-copy and deletion counters, and four fixes from the r-scenarios; evaluated in `results/rc/RC_REPORT.md` |
 
 `p2/0001` and `p2/0002` have the same content as `pilot/0001` and `pilot/0002`; only the `[PATCH n/5]` numbering in the subject differs. Apply either series to a clean v19.2.3, not one on top of the other. `p2/0003` (`ef0be10`) replaces the acting-rank rule with `retainer_osd` and adds the primary's vault hook in `ReplicatedBackend::submit_transaction`, logged `path=fallback`. `p2/0004` (`25b9d8d`) emits the `vaulted` log line from the vault transaction's commit callback. `p2/0005` (`05289b5`, F1) makes the primary vault every delete (`path=primary`), as well as on the recovery path. Build the phase 2 binary from branch `replicavault-p2` and save it as `bin/ceph-osd.p2`, which `scripts/use-build.sh p2` expects.
 
@@ -29,6 +30,20 @@ These patches reproduce the ReplicaVault prototype from this repository alone. E
 There is no on-disk format change. Build it from branch `replicavault-ow` and save it as `bin/ceph-osd.ow`, which `scripts/use-build.sh ow` expects. Then set `rv_overwrite_retention = true` (and `rv_epoch_seconds`) in each OSD host's local `ceph.conf` (`scripts/ow-switch.sh on`). Do not set them through the MON (`OW_REPORT.md` §1.4).
 
 Applied to a clean v19.2.3 with the patch author's identity and `--committer-date-is-author-date`, the series reproduces `7eb31e3` and its tree `c744464560bfb30cb618a0609618e3c365a85dba` exactly (verified 2026-11-12).
+
+`rc/0001`–`rc/0013` are the `ow` series, identical in content. The reclaimer (`notes/rc/design.md`) follows:
+- `rc/0014` (`72b3b13`, rc step 1): the per-OSD vault clock and the entry xattrs (kind, role, vault time, pool ID and name, stray lost);
+- `rc/0015` (`e199c10`, steps 2–4): the root-owned policy file (parse, validate, reload, fail closed), the locked `rv_*` options and command guard, release of every entry kind (retired collections resumable), freeze, the vault warning and the fail-closed behaviour;
+- `rc/0016` (`50de50a`, step 5): zero-copy for snapshot clones with reference ranges, and the `RVReclaimTest` unit tests;
+- `rc/0017` (`b58dd6c`, step 6): the per-pool deletion counters and `rv clock dump`;
+- `rc/0018` (`c4c5720`, r04): the last valid policy is stored, for the change log;
+- `rc/0019` (`07649e6`, r11): `tell assert` / `abort` are refused in an OSD;
+- `rc/0020` (`54e25ff`): the reclaimer starts after the cluster log is set up;
+- `rc/0021` (`e94457e`, r07): FULL_TRY writes into existing bytes are refused while retention is on.
+
+There is no on-disk format change. Build it from branch `replicavault-rc` and save it as `bin/ceph-osd.rc` (with its commit in `bin/ceph-osd.rc.commit`), which `scripts/use-build.sh rc` expects. The OSD reads its windows from the root-owned policy file (compiled-in path `/etc/ceph/replicavault-policy.conf`, root-owned, 0644, re-read every 30 s; `RC_REPORT.md` §3 and §8), and the retention options stay startup-only in the local `ceph.conf`, as for `ow`.
+
+Applied to a clean v19.2.3 with the patch author's identity and `--committer-date-is-author-date`, the series reproduces `e94457e` and its tree `8b8107afb7165005fac3ef8de197dcdeb3c6b27e` exactly. Rebuilt from that tree on node5 on 2026-11-24 (`/data/verify-ceph`, branch `verify-rc`, fresh `build-rc` with the options of the working build plus `-DENABLE_GIT_VERSION=OFF -DWITH_TESTS=ON`): cmake 34 s, `ninja ceph-osd ceph_test_objectstore` 516 s, rc 0. `RVReclaimTest`, `RVOverwriteTest` and `RVMoveTest` pass 42/42 with `--plugin_dir <build>/lib` (`results/rc/unit/RVReclaimTest-RVOverwriteTest-RVMoveTest-verify-rc-e94457e-20261124.gtest.txt`). Without `--plugin_dir`, the two compression cases fail because no compressor plugin loads (`…-noplugindir-20261124.gtest.txt`, kept for the record).
 
 `pilot/0001` (`ca2a5b2`) adds `src/osd/ReplicaVault.{h,cc}` and the two hooks, in `ReplicatedBackend::do_repop` and `PrimaryLogPG::remove_missing_object`. `pilot/0002` (`17451c9`) queues the vault copy as its own transaction on the PG's sequencer.
 

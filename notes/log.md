@@ -2062,3 +2062,16 @@ Results: results/rc/regression/*-2026112{3,4}T*.json; r08 in results/rc/.
   768/768 clones on both. Failed only `epoch_fit` (`o07-snap-purge.sh:81`): trim 307 s
   against the 300 s epoch, at 1 GiB (ow at 1 GiB: 388 s; ow at 512 MiB: 192 s; pgd at
   1 GiB: 80 s; notes 2026-11-11).
+
+## 2026-11-24 22:45 (node5 time): ceph-patch/rc rebuilt from the clean tree
+
+- /data/verify-ceph, branch verify-rc (v19.2.3 + ceph-patch/rc, HEAD e94457e, tree 8b8107af),
+  fresh build-rc with the 93 options of /data/ceph/build plus ENABLE_GIT_VERSION=OFF and
+  WITH_TESTS=ON: cmake 34 s, `ninja ceph-osd ceph_test_objectstore` 516 s, rc 0; 16
+  `replicavault` strings in ceph-osd (sha256 e0369930303c1812; Debug binaries embed source
+  paths, so not byte-identical to the working build, as for zc and pgd).
+- Units: first run 40/42, both compression cases failed: no compressor plugin loaded
+  (dlopen from /usr/local/lib/ceph), because I ran without `--plugin_dir`, which
+  ceph-patch/README.md (zc paragraph) already requires. Rerun with
+  `--plugin_dir build-rc/lib`: **42/42 pass**. Both outputs and the build log in results/rc/unit/.
+- ceph-patch/README.md: rc row and paragraph.
