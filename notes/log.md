@@ -2104,3 +2104,25 @@ g01 3/3, g03 5/5, g07 3/3, k01 3/3; quick fsck per run and the batch deep fsck p
 step. No "PGs pending" line in the chain log: no deep-scrub wait timed out. Together with
 the earlier regression this completes the gate's regression list except o06 (Q2) and
 o07 (epoch_fit), which started at 10:26 (log /data/zc/o06o07-chain.log).
+
+## 2026-11-25 13:40 (node5 time): o06 rerun with sizes — Q2 against the per-OSD bound (needs Vlad)
+
+`o06-20261125T102607.json`: 0/5 (Q2 0/5, Q3 5/5: 24/24 objects restorable from both holders).
+In every run, fsck, qfsck, allocator rebuild and the batch deep fsck pass, with no free-list overlap.
+Per-OSD excess = d_footprint - bound (owrun.py:251-266). The epoch-start sizes are in
+`notes.sizes`, the post-workload sizes in `work.sizes`.
+- Within one epoch-start object size: run 1 osd.5 +232,733 (o06-r1-47, start 1 MiB).
+- **Over it:** run 2 osd.4 +1,104,785 (o06-r2-2, start 256 KiB, end 2,825,359); run 3
+  osd.4 +709,987 (o06-r3-47, 256 KiB, end 2,920,448); run 3 osd.5 +426,465 (o06-r3-56,
+  256 KiB, end 1,617,410). All other per-OSD totals are within the bound (only per-object
+  overs, offset within the OSD).
+- Each over-bound record holds more than the object's epoch-start size (e.g. footprint
+  1,388,544 for a 256 KiB object), so it captured a mid-epoch state. **Inferred:** an OSD
+  that takes a retaining role mid-epoch while X is down records the object at its first
+  touch after promotion (OW_REPORT §1.2), so the excess is bounded by the object's size at
+  promotion, not at epoch start. Every excess is below that object's end size and below
+  the largest object in the run (4 MiB).
+- Reading: by the gate's wording ("one epoch-start object size per promoted OSD per epoch")
+  o06 fails the capacity condition in 3 OSD-runs. By "one object size at promotion"
+  it passes. The criterion is frozen, so the report states the discrepancy either way. No ow
+  comparison with sizes exists. Waiting for Vlad.
