@@ -6,7 +6,8 @@
 Until <seconds> have passed: pick an object, then write (4 KiB .. 1 MiB, half of them
 unaligned), zero (4 KiB .. 256 KiB) or, rarely, truncate (shrink by up to a quarter).
 Every op is logged with its completion time ("t"), so the kill can be placed against
-the ops acknowledged before it. Prints {"ops", "first_t", "last_t"}.
+the ops acknowledged before it. Prints {"ops", "first_t", "last_t", "sizes"}, sizes
+being each object's logical size after the workload.
 """
 import json
 import os
@@ -73,7 +74,7 @@ def main():
             n += 1
     io.close()
     c.shutdown()
-    print(json.dumps({"ops": n, "first_t": first, "last_t": last}))
+    print(json.dumps({"ops": n, "first_t": first, "last_t": last, "sizes": sizes}))
 
 
 if __name__ == "__main__":

@@ -60,12 +60,15 @@ while len(out) < n:
     i += 1
 print("\n".join(out))
 EOF
-  python3 - "$CEPH_CONF" "$POOL" "$RUN_DIR/objs.txt" "$run" <<'EOF'
-import os, random, sys
+  # the sizes go in the run's notes: the Q2 bound under failures is one epoch-start
+  # object size per promoted OSD (2026-11-25: the regression's o06 runs lacked them)
+  sizes=$(python3 - "$CEPH_CONF" "$POOL" "$RUN_DIR/objs.txt" "$run" <<'EOF'
+import json, os, random, sys
 import rados
 conf, pool, names, seed = sys.argv[1:5]
 rng = random.Random(int(seed))
 c = rados.Rados(conffile=conf); c.connect(); io = c.open_ioctx(pool)
+sizes = {}
 for i, n in enumerate(l.strip() for l in open(names) if l.strip()):
     size = rng.choice([256 << 10, 1 << 20, 3 << 20, 4 << 20])
     if i % 6 == 5:
@@ -73,8 +76,12 @@ for i, n in enumerate(l.strip() for l in open(names) if l.strip()):
         io.write(n, os.urandom(size // 4), size - size // 4)
     else:
         io.write_full(n, os.urandom(size))
+    sizes[n] = size
 io.close(); c.shutdown()
+print(json.dumps(sizes))
 EOF
+) || die "o06 object writes failed"
+  note sizes "$sizes"
   wait_clean 600 || die "not clean after the objects"
   # the whole pool: ow_evaluate diffs this against a whole-pool manifest after the
   # epoch, so earlier runs' objects must be in both (2026-11-11: with --names, runs
