@@ -2230,3 +2230,25 @@ must run on the final build.
   client timeouts) and FULL_FORCE|FULL_TRY 0/16 admitted (16 ENOSPC, backstop lines 32 in
   all). Deep fsck osd.6: success. iso destroyed 10:28.
 - The chain continues: r01 (10:28), r05, r06 x3, r03 R03_PLAIN (log /data/zc/final-chain.log).
+
+## 2026-11-26 15:47 (node5 time): final reruns on e94457e: r01, r05, r06 x3, r03 part B all pass
+
+Vlad's item 3. Every file records `ceph_git` e94457e and binary sha256 prefix `22abc9f771cdfa94`.
+Batch deep fsck clean on all six OSDs in each. Across all four files: early 0, due_present 0,
+read_errors 0, and no check with `pass: false`.
+- `r01-expiry-20261126T102824.json`: **pass**. Every kind was created (delete primary/retainer,
+  recovery, record, retired collections, strays). Restores 21/21 at s1, content s0 39/39 + 36
+  retired and s1 28/28 + 36. At s2, 0 items left on every OSD, late 0, rerecord empty. Quick
+  fsck s2 clean.
+- `r05-freeze-20261126T120032.json`: **pass**. Global freeze: 144 due, 0 released at s1.
+  Pool A frozen and B open: B's 72 released, A's 72 kept. After unfreeze, A's 72 were released
+  by s3. Freeze and unfreeze logged.
+- `r06-crash-release-20261126T130737.json`: **pass, 3/3**, kill mid-release 3/3 (670, 1420
+  and 687 release lines after the restart). Onode-walk rebuild at each restart. Free list:
+  no overlap. Per-run deep fsck 510/417/313 s, qfsck clean. C's entries match client checksums
+  (16/14/21). Late 0.
+- `r03-clock-20261126T150956.json` (`R03_PLAIN=1`: part B only, rc binary, no libc or
+  libfaketime build; the `command` field does not show the env, but part_a records "skipped").
+  **pass.** X = osd.0. After 194.9 s of downtime, V advanced 7.5 s against 10.9 s running
+  time. bad_pairs empty, H non-decreasing over 312 s, nothing released early.
+- r02, r09 and r10 were not rerun, by Vlad's decision.
