@@ -2155,3 +2155,63 @@ clones from both holders. rv_copy_bytes is 0 on every OSD, so the copy share is 
   go, with two stated deviations: o06 Q2 is not met as worded (bound restated as one object
   size at the takeover), and o07 fails only `epoch_fit` (clone condition met). §10 has
   remarks on both and on the scrub wait. Left uncommitted for Vlad to read.
+
+## 2026-11-26 (node5 time): Vlad's review items; FULL_FORCE / MDS at v19.2.3 — needs Vlad
+
+Vlad (2026-11-26): report reviewed, go, both deviations accepted. Four items before
+commit: (1) FULL_FORCE/MDS check, with one approved code change if reachable; (2) §7
+wording; (3) reruns of r01, r05, r06 x3 and r03 part B on the final build; (4) §12
+records the acceptance and the restated bound. Then commit, re-export if the code changed,
+verify the clean rebuild, and push.
+
+**(a) FULL_FORCE** (v19.2.3 source, `git show v19.2.3:…` on node5):
+- It bypasses the pool FULL check in `prepare_transaction` (`src/osd/PrimaryLogPG.cc:8905-8912`,
+  verified), and the full-transition discard in `do_op` (`:2098-2100`, verified).
+- Any client can set it: the public flag is `LIBRADOS_OPERATION_FULL_FORCE`
+  (`src/include/rados/librados.h:133`), mapped in `src/librados/librados_util.cc:53-54`, and set on
+  every op when `honor_pool_full` is off (`src/osdc/Objecter.cc:3218-3219`). The Objecter does not
+  hold it on a FULL pool (`Objecter.h:1901-1905`). Nothing in `src/osd` checks it against caps:
+  the only uses are `:2100` and `:8910` (git grep, verified).
+- **It does not bypass the failsafe:** `do_op` drops every write-ordered op without FULL_TRY at the
+  failsafe, whatever its other flags (`:2109-2113`, verified; `rwordered()` is true for every
+  write, `osd_op_util.cc:30-31`). FULL_FORCE|FULL_TRY passes that drop, and rc's backstop
+  then refuses it with ENOSPC (e94457e, `PrimaryLogPG.cc:2121-2129`, `has_data_write`
+  `ReplicaVault.cc:132-142`: any data-modify sub-op except DELETE).
+
+**(b) The MDS exemption:**
+- `prepare_transaction` tests `ctx->reqid.name.is_mds()` (`:8909`). `ctx->reqid` is
+  `m->get_reqid()` (`:2411`), which returns the reqid **encoded by the client** whenever it is
+  non-null (`src/messages/MOSDOp.h:107-117`, encode `:336-338`, verified). I found no check of
+  it against the authenticated source in `src/osd` (git grep, **inferred**). So a client with
+  osd write caps and its own build of the client can claim the exemption **without** an mds key.
+- Separately, client.admin can create an mds.* key with `auth get-or-create`
+  (`src/mon/MonCommands.h:175`; inferred from mon caps `allow *`). The exemption in `do_op`
+  (`:2098`) uses the authenticated `m->get_source()`, but it covers only the full-transition discard.
+- Neither path bypasses the failsafe drop at `:2109`.
+
+**What is reachable under retention:**
+1. Between full_ratio and the primary's failsafe, FULL_FORCE (or MDS-claimed) overwrites,
+   truncates and zeros into existing bytes are admitted on a FULL pool and allocate. They are
+   bounded by the primary's own failsafe.
+2. **At a retaining primary's failsafe, every op that writes into existing bytes is already
+   refused, whatever its flags:** without FULL_TRY it is dropped by vanilla `:2109`, and with
+   FULL_TRY it gets ENOSPC from the backstop. Removes stay admitted. So the approved change is already
+   in effect at the primary (by code; untested for FULL_FORCE).
+3. **Not covered by the approved change: the retainer.** A replica applies repops with no full
+   or failsafe check: ReplicatedBackend checks the failsafe only for push and pull
+   (`ReplicatedBackend.cc:791, 869`, verified; none in the repop path). FULL_FORCE ignores the
+   pool FULL flag that a FULL retainer sets (§2.3 of the report). So FULL_FORCE overwrites
+   through a primary below its failsafe can push the retainer to BlueStore ENOSPC, which is the
+   wedge of report §6.1. **Inferred:** vanilla has the same hole with FULL_FORCE appends;
+   retention widens it to overwrites.
+
+Options, for Vlad:
+- (i) No code change, since (2) already holds. Add the r07 FULL_FORCE variant x1 to show it, plus
+  a unit test of the admission predicate if it is factored out. Report (1) and (3) as residual
+  gaps, and keep and widen the deployment rule.
+- (ii) Also cover (3): the primary refuses a FULL_FORCE/MDS data write into existing bytes when
+  any acting OSD is marked FULL in its OSDMap (state `CEPH_OSD_FULL`, set from MOSDFull at
+  full_ratio). This reads only the local map and adds no messages. It is beyond the change
+  Vlad approved, so it needs his OK.
+Items 2 and 4 (report text) go ahead now. Item 3's reruns wait for this answer, because they
+must run on the final build.
