@@ -2126,3 +2126,22 @@ Per-OSD excess = d_footprint - bound (owrun.py:251-266). The epoch-start sizes a
   o06 fails the capacity condition in 3 OSD-runs. By "one object size at promotion"
   it passes. The criterion is frozen, so the report states the discrepancy either way. No ow
   comparison with sizes exists. Waiting for Vlad.
+
+## 2026-11-25 17:30 (node5 time): o07 rerun at 1 GiB, quiet cluster
+
+`o07-20261125T130514.json`: 0/1, failed only on `epoch_fit`. Q2 passes. Q3 restores 768/768
+clones from both holders. rv_copy_bytes is 0 on every OSD, so the copy share is 0 %
+(rv_ref_bytes 0.59-1.25 GB per OSD). The batch deep fsck passes.
+**Trim 288 s** (11-24 run: 307 s; ow 1 GiB 388 s; pgd 1 GiB 80 s).
+- Why epoch_fit fails with the trim under 300 s: on rc, `ow_check_epoch` requires every
+  OSD's vault-clock epoch to be unchanged (`ocommon.sh:115-121`), and `ow_wait_boundary`
+  only guarantees `OW_EPOCH_ROOM` = 60 s left in every OSD's epoch (`ocommon.sh:82-92`).
+  The vault clocks are not phase-aligned, because downtime does not count by design. Read now
+  with `rv clock dump`, the phases are 137-251 s into the 300 s epoch, so the longest stretch
+  in which no OSD crosses a boundary is 186 s. o07's own OSD restarts shifted the phases, so the
+  value at the trim is not known (**inferred**: similar). So under rc's clock, a 288 s
+  trim cannot fit one epoch on every OSD unless the phases happen to be within 12 s of
+  each other. This is a harness limit, not a release or retention fault. Q2 still passed.
+- Gate reading: the clone condition ("copy share at most [threshold], every clone
+  restores exactly") is met. The regression entry "o07 pass" is not, by epoch_fit alone. Trim is
+  3.6x pgd's 80 s, against the design target of "near pgd's". Waiting for Vlad.
