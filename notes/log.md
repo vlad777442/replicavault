@@ -2215,3 +2215,18 @@ Options, for Vlad:
   Vlad approved, so it needs his OK.
 Items 2 and 4 (report text) go ahead now. Item 3's reruns wait for this answer, because they
 must run on the final build.
+
+## 2026-11-26 10:30 (node5 time): Vlad chose "no code change"; r07 real-full FULL_FORCE x1: pass
+
+- Vlad: option (i), no code change, e94457e stays final. Correction to the 11-26 entry: the
+  backstop is `PrimaryLogPG.cc:2115-2129` on e94457e (not 2121-2129). The replica path
+  `ReplicatedBackend::do_repop` (`:1063`, v19.2.3) has no failsafe check (verified).
+- Harness (previous commit): `r07ops.py --flags`, `R07R_FORCE=1`, `R03_PLAIN=1`.
+- `results/rc/r07-realfull-20261126T095018.json` (fresh 8 GiB iso osd.6, e94457e): **pass**.
+  Everything from the earlier runs holds: FULL_TRY 0 admitted while FULL and at the failsafe,
+  backstop fired, removes 16/16 at the failsafe, way out, BlueStore ENOSPC lines 0, deletes
+  while FULL 48 rename / 0 copy. FULL_FORCE: while FULL **16/16 admitted, X allocated +16 MiB**
+  (the residual gap, report only). At the failsafe, FULL_FORCE-only 0/16 admitted (16 dropped,
+  client timeouts) and FULL_FORCE|FULL_TRY 0/16 admitted (16 ENOSPC, backstop lines 32 in
+  all). Deep fsck osd.6: success. iso destroyed 10:28.
+- The chain continues: r01 (10:28), r05, r06 x3, r03 R03_PLAIN (log /data/zc/final-chain.log).
