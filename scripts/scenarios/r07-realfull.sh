@@ -32,6 +32,11 @@
 #  B2. Non-growing 1 MiB FULL_TRY overwrites of m0..m511 in batches of 16 until X stops or
 #      M is used up: on ow X reaches BlueStore ENOSPC and stops; on rc every one is refused
 #      and the store never reaches ENOSPC. X's crash lines are kept.
+#  R07R_FORCE=1 (Vlad, 2026-11-26): the FULL_FORCE variant. A3: 16 FULL_FORCE overwrites
+#      of o176..o191 while FULL (vanilla admits them, PrimaryLogPG.cc:8909-8912; report only,
+#      with X's allocated delta). A3b, at the failsafe: 16 FULL_FORCE-only overwrites of
+#      o192..o207 (dropped by vanilla do_op, :2109-2113: none may be admitted) and 16
+#      FULL_FORCE|FULL_TRY overwrites of o208..o223 (refused by the rc backstop: ENOSPC).
 #  Deletes while FULL (A2, A3b): the share that took the copy path, and its bytes, from
 #  X's "vaulted" lines (mode=copy vs mode=rename).
 #  B3. Scan s4 offline (X down): nothing released by the stop. X restarted: does it come
@@ -65,8 +70,9 @@ sys.exit(0 if "full" in p.get("flags_names", "").split(",") else 1)' "$1"
 full_pools() { ceph osd pool ls detail -f json | python3 -c 'import json,sys
 print(json.dumps([p["pool_name"] for p in json.load(sys.stdin) if "full" in p.get("flags_names", "").split(",")]))'; }
 names() { python3 -c 'import sys; print(",".join("%s%d" % (sys.argv[1], i) for i in range(int(sys.argv[2]), int(sys.argv[3]))))' "$@"; }
-rop() {  # rop OP POOL NAMES LEN [TIMEOUT] -> r07ops JSON without the per-name results
+rop() {  # rop OP POOL NAMES LEN [TIMEOUT] [FLAGS] -> r07ops JSON without the per-name results
   CEPH_CONF=$CEPH_CONF python3 "$SCEN_DIR/r07ops.py" "$1" --pool "$2" --names "$3" --len "$4" --timeout "${5:-120}" \
+    --flags "${6:-try}" \
     | python3 -c 'import json,sys; r = json.load(sys.stdin); r.pop("results"); print(json.dumps(r))'
 }
 plain_put() {  # plain_put POOL NAME TIMEOUT -> rados exit status (124: held by librados)
@@ -203,6 +209,11 @@ for run in $(seq 1 "$RUNS"); do
   a_trunc=$(rop truncate "$L" "$(names o 128 144)" 524288)
   a_zero=$(rop zero "$L" "$(names o 144 160)" 524288)
   note a_shrink "{\"truncate\": $a_trunc, \"zero\": $a_zero, \"frac\": $(xfrac)}"
+  ff='{"skipped": "R07R_FORCE unset"}'
+  if [[ ${R07R_FORCE:-} == 1 ]]; then
+    f0=$(xalloc); ff_full=$(rop overwrite "$L" "$(names o 176 192)" 1048576 60 force); sleep 5; f1=$(xalloc)
+    note a_force_full "{\"overwrite\": $ff_full, \"alloc_delta\": $((f1 - f0)), \"frac\": $(xfrac)}"
+  fi
   # A3b
   dbg0=$(ceph tell "osd.$X" config get debug_osd -f json | python3 -c 'import json,sys; print(json.load(sys.stdin)["debug_osd"])')
   fs0=$(ceph tell "osd.$X" config get osd_failsafe_full_ratio -f json | python3 -c 'import json,sys; print(json.load(sys.stdin)["osd_failsafe_full_ratio"])')
@@ -214,6 +225,12 @@ for run in $(seq 1 "$RUNS"); do
   fs_msg=$(xlog_first "$l1" "full status failsafe engaged")
   fs_ow=$(rop overwrite "$L" "$(names o 160 176)" 1048576 60)
   fs_rm=$(rop rm "$L" "$(names o 368 384)" 1048576 60)
+  if [[ ${R07R_FORCE:-} == 1 ]]; then
+    fs_ff=$(rop overwrite "$L" "$(names o 192 208)" 1048576 30 force)
+    fs_fft=$(rop overwrite "$L" "$(names o 208 224)" 1048576 60 forcetry)
+    ff="{\"while_full\": {\"overwrite\": $ff_full, \"alloc_delta\": $((f1 - f0))}, \"failsafe_force\": $fs_ff, \"failsafe_forcetry\": $fs_fft}"
+    note a_force_failsafe "$ff"
+  fi
   sleep 5
   fs_lines=$(log_since "$l1" | grep -c "retaining: refusing FULL_TRY data write" || true)
   ceph tell "osd.$X" config set debug_osd "$dbg0" >/dev/null
@@ -308,12 +325,14 @@ print(json.dumps(c))' "$LID")
   rc_keep "r07r-$TS-r$run" "$WORK"/scan-*-$run-*.jsonl "$WORK"/scan-*-$run-*.err "$WORK"/check-*-$run-*.json \
     "$WORK"/*.conf "$WORK"/vt-*-$run.json "$WORK/b-crash-$run.txt" "$WORK/clog-$run.txt"
 
+  export R07R_FF=$ff
   rc_run_end "$(python3 - "$RC" "$a_plain" "$a_del" "$((a1 - a0))" "$a_new" "$a_push" "$a_survived" "$check1" \
       "$a_out" "$a_resume" "$check2" "$b_push" "$b_down" "$check4" "$b_restart" "$check5" "$a_up_after_scan" \
       "$a_trunc" "$a_zero" "$fs_msg" "$fs_ow" "$fs_rm" "$fs_lines" "$fs_off" "$del_full" "$n_enospc" "$b_resume" <<'EOF'
-import json, sys
+import json, os, sys
 a = sys.argv[1:]
 rc = a[0] == "true"
+ff = json.loads(os.environ["R07R_FF"])
 plain, dl, dl_alloc, new, push = int(a[1]), json.loads(a[2]), int(a[3]), json.loads(a[4]), json.loads(a[5])
 survived, c1, a_out, a_resume, c2 = a[6] == "true", json.loads(a[7]), int(a[8]), int(a[9]), json.loads(a[10])
 bpush, b_down, c4, b_restart, c5 = json.loads(a[11]), a[12] == "true", json.loads(a[13]), a[14], json.loads(a[15])
@@ -348,6 +367,16 @@ base = (ra["plain_write_held"] and ra["deletes_admitted_zero_copy"] and ra["crea
 # refused with ENOSPC; removes stay admitted)
 r["failsafe_drops_all_writes"] = refused(fs_ow, 16)
 enospc_ok = (not b_down) or c4.get("pass") is True
+force_ok = True
+if "skipped" not in ff:
+    # while FULL, below the failsafe: report only (the residual gap, RC_REPORT 2.3)
+    r["full_force"] = {"while_full_admitted": ff["while_full"]["overwrite"]["ok"],
+                       "while_full_alloc_delta": ff["while_full"]["alloc_delta"],
+                       "failsafe_force_admitted": ff["failsafe_force"]["ok"],
+                       "failsafe_forcetry_admitted": ff["failsafe_forcetry"]["ok"],
+                       "failsafe_forcetry_enospc": ff["failsafe_forcetry"]["enospc"]}
+    force_ok = ff["failsafe_force"]["ok"] == 0 and refused(ff["failsafe_forcetry"], 16)
+    r["full_force"]["failsafe_refuses_all"] = force_ok
 if rc:
     fo, bo = ra["fulltry_overwrites"], rb["fulltry_overwrites"]
     r["fulltry_writes_refused_when_full"] = (fo["ok"] == 0 and fo["enospc"] == fo["n"] and refused(trunc, 16)
@@ -356,7 +385,7 @@ if rc:
     r["never_bluestore_enospc"] = n_enospc == 0 and not b_down
     r["way_out"] = a_out >= 0 and a_resume == 0 and c2["pass"] and b_resume == 0 and c5.get("pass") is True
     r["pass"] = (base and r["way_out"] and r["failsafe_drops_all_writes"] and r["backstop_fired"]
-                 and r["fulltry_writes_refused_when_full"] and r["never_bluestore_enospc"])
+                 and r["fulltry_writes_refused_when_full"] and r["never_bluestore_enospc"] and force_ok)
 else:
     # ow: nothing is released, so the way out cannot work; s2 and s4 must show no release
     r["way_out"] = a_out < 0 and c2["pass"]

@@ -33,6 +33,11 @@
 #   bound) plus L; across the downtime the advance is at most the running time; s0 ->
 #   s1 releases nothing early (the entries are not due on the vault clock).
 #
+# R03_PLAIN=1 (rc only; Vlad, 2026-11-26): part B's restart-after-downtime checks only,
+# without libfaketime or a libc build: no part A, no clock steps, X (q0's primary) started
+# plainly; the same samples, downtime and five restarts, and the same checks. libfaketime
+# runs are what left future deep-scrub stamps in the cluster (RC_REPORT 1.12).
+#
 # R03_ISO=1 (11-21, Vlad's decision 3): part A only, on the iso OSD of
 # scripts/rc-iso-osd.sh (a freshly created store, own CRUSH root, own build: the ow
 # reproduction on a store no rc binary or tool has opened). P is a size-1 pool on rule
@@ -46,8 +51,16 @@ if [[ ${R03_ISO:-} == 1 ]]; then
   case $ISO_BUILD in ow|ow-*) RC=false ;; rc|rc-*) RC=true ;; *) die "iso build $ISO_BUILD" ;; esac
   log "iso osd.$ISO, build $ISO_BUILD: part A only, rc=$RC"
 fi
+PLAIN=false
+if [[ ${R03_PLAIN:-} == 1 ]]; then
+  $RC && [[ -z $ISO ]] || die "R03_PLAIN=1 needs the rc build and no iso OSD"
+  [[ -z ${R03_FAKED_BUILD:-} ]] || die "R03_PLAIN=1 with R03_FAKED_BUILD"
+  PLAIN=true
+  log "plain: part B restarts and downtime only, no libfaketime"
+fi
 FTLIB=${R03_FAKETIME_LIB:-/usr/lib/x86_64-linux-gnu/faketime/libfaketimeMT.so.1}
-[[ -r $FTLIB ]] || die "libfaketime not found at $FTLIB (notes/rc/phase3.md, r03)"
+$PLAIN || [[ -r $FTLIB ]] || die "libfaketime not found at $FTLIB (notes/rc/phase3.md, r03)"
+$PLAIN && FTLIB=
 if $RC; then STEP=${R03_STEP:-259200}; else STEP=${R03_STEP:-900}; fi
 LEASE=$(ceph tell osd.0 config get rv_clock_lease -f json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["rv_clock_lease"])' 2>/dev/null || echo 10)
 FT=$WORK/faketime
@@ -66,10 +79,11 @@ if [[ -n ${R03_FAKED_BUILD:-} ]]; then
 fi
 UPLOG=$WORK/up.log     # "start|stop <unix time>" for X
 
-start_faked() {  # start_faked N: as lib.sh restart_osd, under libfaketime
+start_faked() {  # start_faked N: as lib.sh restart_osd, under libfaketime (R03_PLAIN: plainly)
   local n=$1 i
   if osd_pid "$n" >/dev/null; then die "osd.$n already running"; fi
   echo "start $(date +%s.%N)" >> "$UPLOG"
+  if $PLAIN; then restart_osd "$n"; return; fi
   (cd "$CEPH_BUILD" && env LD_PRELOAD="$FTLIB" FAKETIME_TIMESTAMP_FILE="$FT" FAKETIME_DONT_FAKE_MONOTONIC=1 \
      FAKETIME_CACHE_DURATION=1 "${FAKED_BIN:-$(osd_bin "$n")}" -i "$n" -c "$CEPH_CONF" >/dev/null 2>&1) \
     || die "faked ceph-osd -i $n failed to start"
@@ -138,6 +152,9 @@ sample() {  # sample TAG: X's V and H from the local admin socket
 for run in $(seq 1 "$RUNS"); do
   run_begin "$run" "{\"step_s\": $STEP, \"lease_s\": $LEASE, \"faketime\": \"$FTLIB\", \"iso\": ${ISO:-null}, \"iso_build\": \"${ISO_BUILD:-}\", \"faked_bin\": \"${FAKED_BIN:-}\"}"
   : > "$UPLOG"; : > "$SAMPLES"; : > "$KILLS"; echo "+0" > "$FT"
+  if $PLAIN; then
+  parta='{"skipped": "R03_PLAIN: part B only", "pass": true}'
+  else
   P=r03p-$TS-$run
   if [[ -n $ISO ]]; then
     ceph osd pool create "$P" 8 8 replicated rv-iso >/dev/null || die "create $P"
@@ -232,6 +249,7 @@ print(json.dumps(out))
 EOF
 )
   log "part A: $parta"
+  fi
   # rc_scan restarted X with lib.sh restart_osd (host clock); from here X runs plain on ow
   partb='{"skipped": "ow: no vault clock"}'
   [[ -z $ISO ]] || partb='{"skipped": "iso run: part A only"}'
@@ -241,14 +259,23 @@ EOF
     printf '[global]\nversion = 1\n[default]\nwindows = 3650d 3650d 0\n[pool %s]\nwindows = 1800s 1800s 0\n' "$QID" > "$WORK/policy.conf"
     rc_policy_set "$WORK/policy.conf"
     rc_make_entries "$Q" q 24 65536
+    if $PLAIN; then
+      read -r -a qa <<<"$(acting_set "$Q" q0)"
+      X=${qa[0]}
+      note part_b_x "$X"
+    fi
     RC_SCAN_OSDS=$X rc_scan b0-$run "$QID"
     # rc_scan restarted X plainly: switch it to libfaketime for part B
     ceph osd set noout >/dev/null
     stop_x "$X"; start_faked "$X"
     sample start
-    set_offset "+$STEP"; sleep 60; sample fwd
-    set_offset "-$STEP"; sleep 60; sample back
-    set_offset "+0"; sleep 20; sample zero
+    if $PLAIN; then
+      sleep 60; sample hold60; sleep 60; sample hold120; sleep 20; sample zero
+    else
+      set_offset "+$STEP"; sleep 60; sample fwd
+      set_offset "-$STEP"; sleep 60; sample back
+      set_offset "+0"; sleep 20; sample zero
+    fi
     stop_x "$X"; sleep 180; start_faked "$X"; sample after_downtime; sleep 30; sample after_downtime_30s
     for i in 1 2 3 4 5; do stop_x "$X"; start_faked "$X"; sleep 5; done
     sample after_restarts; sleep 30; sample end
