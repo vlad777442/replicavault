@@ -2145,3 +2145,13 @@ clones from both holders. rv_copy_bytes is 0 on every OSD, so the copy share is 
 - Gate reading: the clone condition ("copy share at most [threshold], every clone
   restores exactly") is met. The regression entry "o07 pass" is not, by epoch_fit alone. Trim is
   3.6x pgd's 80 s, against the design target of "near pgd's". Waiting for Vlad.
+
+## 2026-11-25 18:00 (node5 time): RC_REPORT.md filled in (not committed); a log correction
+
+- **Correction to the 11-24 22:10 table:** s05's first run was **0/3**, not 2/3:
+  `s05-deep-scrub-with-vault-20261123T161327.json` has `pass` false and
+  `second_deep_scrub_clean` false in all three runs. The report uses the file.
+- RC_REPORT.md: every placeholder is filled in, by Vlad's decisions of 11-25. Recommendation:
+  go, with two stated deviations: o06 Q2 is not met as worded (bound restated as one object
+  size at the takeover), and o07 fails only `epoch_fit` (clone condition met). §10 has
+  remarks on both and on the scrub wait. Left uncommitted for Vlad to read.
