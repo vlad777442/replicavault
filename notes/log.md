@@ -2252,3 +2252,22 @@ read_errors 0, and no check with `pass: false`.
   **pass.** X = osd.0. After 194.9 s of downtime, V advanced 7.5 s against 10.9 s running
   time. bad_pairs empty, H non-decreasing over 312 s, nothing released early.
 - r02, r09 and r10 were not rerun, by Vlad's decision.
+
+## 2026-11-29 — eval Phase 0: STOP before any change (environment does not match CLAUDE.md)
+
+Read-only checks from `node0` (`node0.vlad777-321020.scidm.emulab.net`). Nothing was modified
+on any node; no `ceph` command was run.
+- `notes/eval/environment.md` does not exist, so ground rule 1 has no recorded node list.
+  `notes/eval/baselines-research-2026-11-29.md` is also missing.
+- The experiment's nodes are `node0`-`node5` (10.10.1.1-.6), not n1-n6. `node5` is the vstart
+  host that CLAUDE.md says never to touch, so only five usable nodes are visible.
+- `node0` runs a **live cephadm cluster**, fsid `6836bfb8-cda7-11f1-8bd6-1418772668ab` (docker,
+  `quay.io/ceph/ceph:v19`): mon, mgr, osd.0, osd.2, grafana, alertmanager, exporters. Both HDDs
+  (`sdb`, `sdc`) are LVM OSD volumes of that cluster. The fsid differs from the cephadm cluster
+  recorded in `notes/environment.md` (`e9577c99-...`), so it was redeployed since September.
+  Deploying config A/B here would destroy it, and rule 2 forbids cephadm in this phase anyway.
+- `ssh node1`-`node5` as vlad777: `Permission denied (publickey)`. I cannot survey the others.
+- `node0` hardware matches a d430: 32 threads, 62 GiB, SSD `sda` 186 GiB (OS boots from it:
+  `/`=sda3 64 GiB, swap 8 GiB, ~114 GiB unpartitioned), two 1 TB 7200 rpm HDDs.
+Needs Vlad: which six nodes are the eval experiment; whether the cephadm cluster on node0 may be
+torn down (whose is it?); SSH access to the others; the baselines research note.
