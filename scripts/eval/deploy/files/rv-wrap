@@ -1,0 +1,6 @@
+#!/bin/bash
+# /usr/local/bin/<tool> -> rv-wrap: run <tool> from the build /opt/ceph points to.
+. /usr/local/lib/rv-env
+t=$(basename "$0")
+for d in bin sbin; do [ -x "$RV_CEPH_ROOT/$d/$t" ] && exec "$RV_CEPH_ROOT/$d/$t" "$@"; done
+echo "rv-wrap: $t not in $RV_CEPH_ROOT" >&2; exit 127

@@ -1,0 +1,8 @@
+# sourced by rv-wrap and rv-daemon: the environment of the build that /opt/ceph points to
+RV_CEPH_ROOT=${RV_CEPH_ROOT:-/opt/ceph}
+export LD_LIBRARY_PATH=$RV_CEPH_ROOT/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+for _p in "$RV_CEPH_ROOT"/lib/python3*/site-packages "$RV_CEPH_ROOT"/lib/python3/dist-packages "$RV_CEPH_ROOT"/local/lib/python3*/dist-packages; do
+  [ -d "$_p" ] && PYTHONPATH=$_p${PYTHONPATH:+:$PYTHONPATH}
+done
+export PYTHONPATH
+export PATH=$RV_CEPH_ROOT/bin:$RV_CEPH_ROOT/sbin:$PATH

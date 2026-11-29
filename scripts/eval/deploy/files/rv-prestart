@@ -1,0 +1,14 @@
+#!/bin/bash
+# root, before every daemon start: ownership of its data dir and (OSD) devices
+CLUSTER=ceph; [ -r /etc/default/rv-ceph ] && . /etc/default/rv-ceph
+type=${1%%.*}; id=${1#*.}
+install -d -o ceph -g ceph /var/run/ceph /var/log/ceph
+case $type in
+  rgw|rbd-mirror|cephfs-mirror) d=/var/lib/ceph/$type/$CLUSTER-$id ;;
+  *) d=/var/lib/ceph/$type/$CLUSTER-$id ;;
+esac
+[ -d "$d" ] && chown -R ceph:ceph "$d"
+if [ "$type" = osd ]; then
+  for l in block block.db block.wal; do [ -L "$d/$l" ] && chown ceph:ceph "$(readlink -f "$d/$l")"; done
+fi
+exit 0

@@ -1,0 +1,17 @@
+[Unit]
+Description=Ceph %i (ReplicaVault eval, build at /opt/ceph)
+After=network-online.target time-sync.target
+Wants=network-online.target
+
+[Service]
+ExecStartPre=+/usr/local/sbin/rv-prestart %i
+ExecStart=/usr/local/sbin/rv-daemon %i
+Restart=no
+LimitNOFILE=1048576
+LimitNPROC=1048576
+TasksMax=infinity
+TimeoutStopSec=180
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+#!/bin/bash
+# rv-daemon <type>.<id> : foreground Ceph daemon for systemd unit rv-ceph@<type>.<id>
+. /usr/local/lib/rv-env
+CLUSTER=ceph; [ -r /etc/default/rv-ceph ] && . /etc/default/rv-ceph
+type=${1%%.*}; id=${1#*.}
+common=(-f --cluster "$CLUSTER" --setuser ceph --setgroup ceph)
+case $type in
+  mon|mgr|osd|mds) exec "$RV_CEPH_ROOT/bin/ceph-$type" "${common[@]}" --id "$id" ;;
+  rgw)             exec "$RV_CEPH_ROOT/bin/radosgw" "${common[@]}" --name "client.rgw.$id" ;;
+  rbd-mirror)      exec "$RV_CEPH_ROOT/bin/rbd-mirror" "${common[@]}" --id "$id" ;;
+  cephfs-mirror)   exec "$RV_CEPH_ROOT/bin/cephfs-mirror" "${common[@]}" --id "$id" ;;
+  *) echo "rv-daemon: unknown type $type" >&2; exit 2 ;;
+esac
