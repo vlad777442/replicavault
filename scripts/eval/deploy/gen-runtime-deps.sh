@@ -6,8 +6,9 @@ set -euo pipefail
 B=/opt/ceph-${1:?build}
 OUT=$(dirname "$(readlink -f "$0")")/runtime-deps.txt
 libs=$(find "$B" -type f \( -perm -u+x -o -name '*.so*' \) -print0 | xargs -0 -n 50 env LD_LIBRARY_PATH=$B/lib ldd 2>/dev/null \
-       | awk '$2=="=>" && $3 ~ /^\// {print $3}' | grep -v "^$B" | sort -u)
-pk=$(for l in $libs; do dpkg -S "$(readlink -f "$l")" 2>/dev/null || dpkg -S "$l" 2>/dev/null; done | cut -d: -f1 | sort -u)
+       | awk '$2=="=>" && $3 ~ /^\// {print $3}' | grep -v "^$B" | sort -u || true)
+pk=$(for l in $libs; do dpkg -S "$l" 2>/dev/null || dpkg -S "/usr$l" 2>/dev/null || dpkg -S "$(readlink -f "$l")" 2>/dev/null \
+       || echo "UNOWNED:$l" >&2; done | cut -d: -f1 | sort -u || true)
 {
   echo "# generated $(date -u +%FT%TZ) from $B"
   echo "$pk"
