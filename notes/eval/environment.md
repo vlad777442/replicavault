@@ -63,7 +63,8 @@ iperf3 (4 streams, 10 s) and ping (20 × 0.2 s), 2026-11-29:
 | node3 → node4 | 9.41 Gb/s | 0.190 ms (0.143/0.408) |
 | node4 → node1 | 9.41 Gb/s | 0.177 ms (0.173/0.191) |
 | node1 → node5 | 9.41 Gb/s | 0.167 ms (0.134/0.217) |
-| node0 ↔ others | measured after the build (node0 was compiling) | |
+| node0 ↔ node2, node3, node4, node5 (both directions, `-R`; 2026-11-30, 50 × 0.05 s ping) | 9.41 Gb/s each way | 0.162 / 0.128 / 0.189 / 0.141 ms |
+| node0 ↔ node1 | not measured (node1 held for imaging); node1's links above are at line rate | |
 
 ## Clocks
 
@@ -78,6 +79,10 @@ Built on node0 in `/build/src/ceph-<name>/build` (RelWithDebInfo, `WITH_RADOSGW=
 | vanilla | clean `git clone --depth 1 --branch v19.2.3 --recurse-submodules` | `c92aebb279828e9c3c1f5d24613efca272649e62` |
 | rc | the same tree + `ceph-patch/rc/*.patch` (`git am --committer-date-is-author-date`, author identity) | **`e94457eae8cb995b98c94030932bf6cdcf91b2c1`, tree `8b8107afb7165005fac3ef8de197dcdeb3c6b27e`**: reproduces `e94457e` exactly |
 | rc-eval | rc + approved ablation options | after Phase 1 approval |
+
+- Installed by a staged `DESTDIR` install (sysconfdir stays `/etc`, so binaries read `/etc/ceph/ceph.conf`); 186 binaries in each `BUILDINFO`. `radosgw`, `rbd-mirror`, `cephfs-mirror` and `ceph_test_objectstore` present in both. Compressor and other plugins are in `/opt/ceph-<build>/lib/ceph` (the compiled-in plugin dir).
+- Pushed to node1–node5 2026-11-30 (`push-build.sh`, sha256 checked against node0). Runtime packages: `scripts/eval/deploy/runtime-deps.txt` (111, from the build's `ldd`), installed by `prep-hosts.sh` on all six.
+- **Unit tests on release rc: 42/42 pass** (`ceph_test_objectstore --gtest_filter='ObjectStore/RV*' --plugin-dir /opt/ceph-rc/lib/ceph`, 420 s, `results/eval/phase0/unittest-rc-RV-20261130T214302Z.gtest.txt.xz`). A first run with `--plugin-dir /opt/ceph-rc/lib` failed 2 compression tests on missing compressor plugins; kept as `.wrong-plugin-dir`.
 
 ## Differences from node5 (earlier phases)
 
