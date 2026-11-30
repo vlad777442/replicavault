@@ -29,7 +29,12 @@ commit=$(git rev-parse HEAD); tree=$(git rev-parse 'HEAD^{tree}')
   ninja -j "$jobs"
   t2=$(date +%s)
   sudo rm -rf "$prefix"; sudo mkdir -p "$prefix"; sudo chown "$USER": "$prefix"
-  ninja install >/dev/null
+  # staged install: sysconfdir stays /etc (binaries read /etc/ceph/ceph.conf), but nothing is
+  # written to node0's /etc; python modules install with --root (no .pth check)
+  stage=/build/stage/$name; rm -rf "$stage"
+  DESTDIR=$stage ninja install >/dev/null
+  cp -a "$stage$prefix/." "$prefix/"
+  echo "== staged outside the prefix (not deployed): $(cd "$stage" && find . -mindepth 1 -maxdepth 2 ! -path "./opt*" | tr '\n' ' ')"
   # test and tool binaries the eval needs that `install` leaves out
   for b in ceph_test_objectstore; do cp -a bin/$b "$prefix/bin/"; done
   t3=$(date +%s)
