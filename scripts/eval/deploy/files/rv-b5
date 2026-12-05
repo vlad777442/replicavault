@@ -1,0 +1,116 @@
+#!/bin/bash
+# B5: root-taken LVM thin snapshots under the OSDs (notes/eval/b5-snapshots.md). Root only.
+#   rv-b5 setup LABEL...   per OSD partition (GPT name, rv-part): PV, VG rvb5-LABEL, a thin
+#                          pool, a thin LV "vol" of B5_VOL_PCT % of the pool (default 60: the
+#                          rest holds what snapshots keep), and the device the OSD uses,
+#                          /dev/mapper/rvb5top-LABEL, a dm-linear map of the whole LV
+#   rv-b5 up               after a reboot: activate the VGs, recreate the top devices
+#   rv-b5 snap TAG         one frozen instant for every rvb5 device on this host: suspend all
+#                          top devices (the OSDs' I/O stops), lvcreate -s each LV, resume all
+#   rv-b5 list             snapshots, as JSON lines {tag, label, lv, time}
+#   rv-b5 rm TAG           remove one snapshot tag
+#   rv-b5 expose TAG LABEL activate that snapshot (read-only) and print its device path
+#   rv-b5 hide TAG LABEL   deactivate it again
+#   rv-b5 teardown         remove every top device and rvb5 VG (the data is gone)
+# LVM is always run with a filter that admits only this host's rv-* partitions, so that it
+# never opens a suspended top device (it would block until resume).
+set -euo pipefail
+PCT=${B5_VOL_PCT:-60}
+TOP=rvb5top
+filter() {
+  local pats="" l p
+  for l in rv-hdd0 rv-hdd1 rv-db0 rv-db1 rv-flash; do
+    p=$(rv-part "$l" 2>/dev/null) || continue
+    pats="$pats\"a|^$(readlink -f "$p")\$|\", "
+  done
+  echo "devices { global_filter = [ $pats\"r|.*|\" ] }"
+}
+LVMF=$(filter)
+lvm_() { "$@" --config "$LVMF"; }
+tops() { dmsetup ls 2>/dev/null | awk -v t="$TOP-" 'index($1, t) == 1 {print $1}'; }
+
+case ${1:-} in
+setup)
+  shift
+  for L in "$@"; do
+    p=$(readlink -f "$(rv-part "$L")")
+    vg=rvb5-$L
+    if ! lvm_ vgs "$vg" >/dev/null 2>&1; then
+      wipefs -aq "$p"
+      lvm_ pvcreate -q -y "$p"
+      lvm_ vgcreate -q "$vg" "$p"
+      lvm_ lvcreate -q -y -T "$vg/pool" -l 95%FREE --zero n
+      psz=$(lvm_ lvs --noheadings --units b --nosuffix -o lv_size "$vg/pool" | tr -d ' ')
+      vsz=$(( psz * PCT / 100 / 4194304 * 4194304 ))
+      lvm_ lvcreate -q -y -V "${vsz}b" -T "$vg/pool" -n vol
+    fi
+    "$0" up >/dev/null
+    echo "/dev/mapper/$TOP-$L"
+  done
+  ;;
+up)
+  for vg in $(lvm_ vgs --noheadings -o vg_name 2>/dev/null | grep -o 'rvb5-[a-z0-9-]*'); do
+    lvm_ vgchange -q -ay "$vg" >/dev/null
+    L=${vg#rvb5-}
+    if ! dmsetup info "$TOP-$L" >/dev/null 2>&1; then
+      sz=$(blockdev --getsz "/dev/$vg/vol")
+      dmsetup create "$TOP-$L" --table "0 $sz linear /dev/$vg/vol 0"
+    fi
+    # BlueStore picks its HDD or SSD tuning from the device's rotational flag (some of it
+    # fixed at mkfs): the stacked devices must report what the disk underneath is
+    disk=$(lsblk -no PKNAME "$(readlink -f "$(rv-part "$L")")" | head -1)
+    rot=$(cat "/sys/block/$disk/queue/rotational")
+    for d in "/dev/mapper/$TOP-$L" "/dev/$vg/vol" "/dev/mapper/$vg-pool-tpool" "/dev/mapper/$vg-pool_tdata"; do
+      k=$(basename "$(readlink -f "$d")")
+      [ -w "/sys/block/$k/queue/rotational" ] && echo "$rot" > "/sys/block/$k/queue/rotational"
+    done
+  done
+  ;;
+snap)
+  TAG=${2:?tag}
+  [[ $TAG =~ ^[a-zA-Z0-9_]+$ ]] || { echo "tag: letters, digits, _" >&2; exit 1; }
+  T=$(tops)
+  [ -n "$T" ] || { echo "no rvb5 devices" >&2; exit 1; }
+  t0=$(date +%s.%N)
+  resume() { for d in $T; do dmsetup resume "$d" 2>/dev/null || true; done; }
+  trap resume EXIT
+  for d in $T; do dmsetup suspend "$d"; done
+  t1=$(date +%s.%N)
+  for d in $T; do
+    L=${d#$TOP-}
+    lvm_ lvcreate -q -y -s -n "s_$TAG" "rvb5-$L/vol" 2>&1 | grep -v -e WARNING -e 'Logical volume' >&2 || true
+    lvm_ lvchange -q --addtag "rvb5t_$(date +%s)" "rvb5-$L/s_$TAG" 2>/dev/null || true
+  done
+  resume; trap - EXIT
+  t2=$(date +%s.%N)
+  printf '{"tag": "%s", "host": "%s", "devices": %d, "suspend_start": %s, "frozen": %s, "resumed": %s, "frozen_s": %s}\n' \
+    "$TAG" "$(hostname -s)" "$(echo "$T" | wc -w)" "$t0" "$t1" "$t2" "$(echo "$t2 - $t1" | bc)"
+  ;;
+list)
+  lvm_ lvs --noheadings --separator ' ' -o vg_name,lv_name,lv_tags,origin 2>/dev/null | \
+    awk '$2 ~ /^s_/ {t=$3; sub(/.*rvb5t_/, "", t); printf "{\"label\": \"%s\", \"tag\": \"%s\", \"time\": %s}\n", substr($1, 6), substr($2, 3), (t ~ /^[0-9]+$/ ? t : "null")}'
+  ;;
+rm)
+  TAG=${2:?tag}
+  for vg in $(lvm_ vgs --noheadings -o vg_name | grep -o 'rvb5-[a-z0-9-]*'); do
+    lvm_ lvs "$vg/s_$TAG" >/dev/null 2>&1 && lvm_ lvremove -q -y "$vg/s_$TAG" >/dev/null
+  done
+  true
+  ;;
+expose)
+  lvm_ lvchange -q -ay -K -p r "rvb5-${3:?label}/s_${2:?tag}" >/dev/null
+  echo "/dev/rvb5-$3/s_$2"
+  ;;
+hide)
+  lvm_ lvchange -q -an "rvb5-${3:?label}/s_${2:?tag}"
+  ;;
+teardown)
+  for d in $(tops); do dmsetup remove "$d"; done
+  for vg in $(lvm_ vgs --noheadings -o vg_name 2>/dev/null | grep -o 'rvb5-[a-z0-9-]*'); do
+    pv=$(lvm_ pvs --noheadings -o pv_name -S "vg_name=$vg" | tr -d ' ')
+    lvm_ vgremove -q -y -f "$vg" >/dev/null
+    lvm_ pvremove -q -y "$pv" >/dev/null
+  done
+  ;;
+*) sed -n '2,17p' "$0"; exit 1 ;;
+esac

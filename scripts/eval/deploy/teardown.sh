@@ -15,6 +15,7 @@ for h in "${ALL_PRIMARY[@]}"; do
     rm -f /etc/systemd/system/multi-user.target.wants/rv-ceph@*.service; systemctl daemon-reload; true"
 done
 for h in "${OSD_HOSTS[@]}"; do
+  on "$h" "command -v rv-b5 >/dev/null && rv-b5 teardown; true"   # B5's LVM layer, if any
   host_devices_safe "$h" || die "$h devices in use"
   # every OSD partition of either config, by GPT name: an OSD's own link may point at a
   # by-partlabel path that udev has dropped (lib-osd.sh)

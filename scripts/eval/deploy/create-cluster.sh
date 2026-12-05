@@ -15,7 +15,7 @@ CONFIG=${1:?config A|B}; BUILD=${2:?build}
 case $BUILD in vanilla*) defp=vanilla;; *) defp=rv-full;; esac
 PROFILE=${3:-$defp}
 PROF=$EVAL_DEPLOY/profiles/$PROFILE.conf
-[[ $CONFIG == A || $CONFIG == B ]] || die "config A or B"
+[[ $CONFIG == A || $CONFIG == B || $CONFIG == A5 ]] || die "config A, B or A5 (A on B5's LVM thin volumes)"
 [[ -r $PROF ]] || die "no profile $PROF"
 [[ $(hostname -s) == "$CLIENT_HOST" ]] || die "run on $CLIENT_HOST"
 sudo test -e "$STATE" && die "$STATE exists (fsid $(expected_fsid)): teardown first"
@@ -113,6 +113,9 @@ for h in "${MGR_HOSTS[@]}"; do
 done
 
 # --- OSDs -----------------------------------------------------------------------------------
+if [[ $CONFIG == A5 ]]; then   # B5: thin pools and the OSDs' top devices first
+  for h in "${OSD_HOSTS[@]}"; do on "$h" "rv-b5 setup $PL_HDD0 $PL_DB0 $PL_HDD1 $PL_DB1" >/dev/null || die "$h: rv-b5 setup"; done
+fi
 pids=()
 for h in "${OSD_HOSTS[@]}"; do
   (
@@ -123,7 +126,7 @@ for h in "${OSD_HOSTS[@]}"; do
 done
 for p in "${pids[@]}"; do wait "$p" || die "OSD creation failed"; done
 
-want=$(( ${#OSD_HOSTS[@]} * $([[ $CONFIG == A ]] && echo 2 || echo 1) ))
+want=$(( ${#OSD_HOSTS[@]} * $([[ $CONFIG == B ]] && echo 1 || echo 2) ))
 for i in $(seq 1 120); do
   up=$(ceph osd stat -f json | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["num_up_osds"])')
   [[ $up == "$want" ]] && break; sleep 5

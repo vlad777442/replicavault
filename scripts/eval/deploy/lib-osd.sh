@@ -10,7 +10,10 @@ config_devsets() {
     A) echo "$PL_HDD0 $PL_DB0"
        echo "$PL_HDD1 $PL_DB1" ;;
     B) echo "$PL_FLASH -" ;;
-    *) die "config must be A or B" ;;
+    A5) # config A on B5's LVM thin volumes (files/rv-b5 setup): the dm-linear top devices
+       echo "/dev/mapper/rvb5top-$PL_HDD0 /dev/mapper/rvb5top-$PL_DB0"
+       echo "/dev/mapper/rvb5top-$PL_HDD1 /dev/mapper/rvb5top-$PL_DB1" ;;
+    *) die "config must be A, B or A5" ;;
   esac
 }
 
@@ -29,9 +32,12 @@ host_devices_safe() {   # host_devices_safe HOST
 # partitions are accepted.
 wipe_dev() {   # wipe_dev HOST LABEL|PATH
   on "$1" "set -e; x=$2
-    case \$x in /*) d=\$(readlink -f \$x) ;; *) d=\$(readlink -f \$(/usr/local/sbin/rv-part \$x)) ;; esac
-    l=\$(/usr/local/sbin/rv-part --label \$d)
-    case \$l in rv-hdd[01]|rv-db[01]|rv-flash) ;; *) echo \"refuse \$d (partlabel '\$l')\" >&2; exit 1;; esac
+    case \$x in
+      /dev/mapper/rvb5top-rv-*) d=\$(readlink -f \$x); l=b5 ;;   # B5's top device (files/rv-b5)
+      /*) d=\$(readlink -f \$x); l=\$(/usr/local/sbin/rv-part --label \$d) ;;
+      *) d=\$(readlink -f \$(/usr/local/sbin/rv-part \$x)); l=\$(/usr/local/sbin/rv-part --label \$d) ;;
+    esac
+    case \$l in rv-hdd[01]|rv-db[01]|rv-flash|b5) ;; *) echo \"refuse \$d (partlabel '\$l')\" >&2; exit 1;; esac
     wipefs -aq \$d; sz=\$(blockdev --getsize64 \$d)
     dd if=/dev/zero of=\$d bs=1M count=200 oflag=direct status=none
     for g in 1 10 100; do
@@ -42,8 +48,9 @@ wipe_dev() {   # wipe_dev HOST LABEL|PATH
 # create_osd HOST BLOCK_LABEL DB_LABEL|- : manual BlueStore mkfs, then start the unit. Prints the id.
 create_osd() {
   local h=$1 block db uuid secret id
-  block=$(on "$h" "/usr/local/sbin/rv-part $2") || die "$h: no partition $2"
-  db=-; [[ $3 == - ]] || db=$(on "$h" "/usr/local/sbin/rv-part $3") || die "$h: no partition $3"
+  resolve() { case $1 in /*) on "$h" "test -b $1" && echo "$1" ;; *) on "$h" "/usr/local/sbin/rv-part $1" ;; esac; }
+  block=$(resolve "$2") || die "$h: no device $2"
+  db=-; [[ $3 == - ]] || db=$(resolve "$3") || die "$h: no device $3"
   uuid=$(uuidgen)
   secret=$(/usr/local/bin/ceph-authtool --gen-print-key)
   id=$(echo "{\"cephx_secret\": \"$secret\"}" | ceph osd new "$uuid" -i -)
