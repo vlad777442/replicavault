@@ -18,17 +18,23 @@ RADOS objects
   rados-read    --pool P --manifest M.json [--pool-out Q] --out R.json
       Read back every object named in M (from pool P, or Q for a restore).
 
-RBD images, with an XFS guest filesystem
+RBD images, with a guest filesystem (ext4 by default, as EVAL_CRITERIA_P0.md
+specifies; xfs optional). Every RBD manifest also holds "image_objects": the
+sha256 of every 4 MiB image object that is not all zeros, read through librbd
+after the image is unmapped (EVAL_CRITERIA_P0.md, definition of M0 and M1).
   rbd-create    --pool P --image I --size G --files N [--file-size S] [--seed K]
-                --out M0.json
-      Create the image, map it (krbd), mkfs.xfs, write N files, fsync,
-      freeze/thaw (so the on-disk filesystem is clean), unmap.
+                [--fs ext4|xfs] [--big-files 4 --big-size 12M] --out M0.json
+      Create the image, map it (krbd), mkfs (ext4: inode tables and journal
+      initialised up front, so nothing is written in the background later),
+      write N files, fsync, freeze/thaw, unmap.
   rbd-modify    --pool P --image I --manifest M.json --fraction F | --files a,b
                 [--off O --len L] [--seed K] --out M1.json
       Overwrite part of some files in place (O_DIRECT, fsync): a legitimate write.
-  rbd-verify    --pool P --image I --out R.json [--snap-before]
-      Map a restored (scratch, writable) image: xfs_repair -n, mount (log
-      replay), umount, xfs_repair -n again, mount ro, hash every file.
+  rbd-verify    --pool P --image I --out R.json [--keep-copy]
+      For a restored image: hash its objects as restored; copy it (rbd cp)
+      and on the copy: fsck -n (informational), mount rw to replay the
+      journal, umount, fsck -fn (the criterion), mount ro, hash every file.
+      The restored image itself is never written.
   rbd-extents   --pool P --image I --manifest M.json --out X.json
       Map every file's extents to RBD data objects and their acting sets:
       used by P0 to place writes that span objects with different primaries.
@@ -236,9 +242,12 @@ class Mapped:
         self.dev = run(cmd).stdout.strip()
         self.mnt = None
 
+    def fstype(self):
+        return run(["blkid", "-o", "value", "-s", "TYPE", self.dev], check=False).stdout.strip() or None
+
     def mount(self, opts=None):
         self.mnt = tempfile.mkdtemp(prefix="rvwl.")
-        cmd = ["mount", "-t", "xfs"] + (["-o", opts] if opts else []) + [self.dev, self.mnt]
+        cmd = ["mount"] + (["-o", opts] if opts else []) + [self.dev, self.mnt]
         p = run(cmd, check=False)
         if p.returncode:
             os.rmdir(self.mnt)
@@ -281,6 +290,34 @@ def image_info(pool, image):
     return json.loads(run(["rbd", "info", "--format", "json", "%s/%s" % (pool, image)]).stdout)
 
 
+def image_objects(cluster, pool, image):
+    """sha256 of every image object that holds anything but zeros, keyed by object number
+    in hex (the suffix of rbd_data.<id>.<objno>). All-zero and unallocated objects are
+    omitted: they read the same."""
+    import rbd
+    io = cluster.open_ioctx(pool)
+    out = {}
+    with rbd.Image(io, image, read_only=True) as img:
+        size = img.size()
+        osz = 1 << img.stat()["order"]
+        alloc = set()
+        img.diff_iterate(0, size, None, lambda off, ln, ex: alloc.update(
+            range(off // osz, (off + ln - 1) // osz + 1)) if ex else None)
+        for o in sorted(alloc):
+            d = img.read(o * osz, min(osz, size - o * osz))
+            if d.count(0) != len(d):
+                out["%016x" % o] = sha(d)
+    io.close()
+    return out
+
+
+def fs_check(dev, fstype):
+    cmd = ["e2fsck", "-fn", dev] if fstype.startswith("ext") else ["xfs_repair", "-n", dev]
+    p = run(cmd, check=False)
+    return {"cmd": " ".join(cmd[:2]), "rc": p.returncode, "clean": p.returncode == 0,
+            "tail": (p.stdout + p.stderr).strip().splitlines()[-5:]}
+
+
 def write_direct(path, off, data):
     """Overwrite in place, bypassing the page cache, then fsync."""
     fd = os.open(path, os.O_WRONLY | os.O_DIRECT)
@@ -304,16 +341,20 @@ def cmd_rbd_create(a):
     run(["rbd", "create", "--size", a.size, "%s/%s" % (a.pool, a.image)])
     m = Mapped(a.pool, a.image)
     try:
-        run(["mkfs.xfs", "-q", m.dev])
+        if a.fs == "ext4":
+            run(["mkfs.ext4", "-q", "-E", "lazy_itable_init=0,lazy_journal_init=0", m.dev])
+        else:
+            run(["mkfs.xfs", "-q", m.dev])
         err = m.mount()
         if err:
             sys.exit(err)
         items = {}
-        for i in range(a.files):
-            rel = "d%02d/f%05d" % (i % 16, i)
+        names = [("d%02d/f%05d" % (i % 16, i), a.file_size) for i in range(a.files)]
+        names += [("big/b%03d" % i, a.big_size) for i in range(a.big_files)]
+        for rel, fsize in names:
             p = os.path.join(m.mnt, rel)
             os.makedirs(os.path.dirname(p), exist_ok=True)
-            d = data_for(a.seed, rel, 0, a.file_size)
+            d = data_for(a.seed, rel, 0, fsize)
             with open(p, "wb") as f:
                 f.write(d)
                 f.flush()
@@ -325,7 +366,8 @@ def cmd_rbd_create(a):
     finally:
         m.close()
     save(manifest("rbd", {"pool": a.pool, "image": a.image}, "writer", items, c,
-                  {"flushed": t, "seed": a.seed, "image_info": image_info(a.pool, a.image)}), a.out)
+                  {"flushed": t, "seed": a.seed, "fs": a.fs, "image_info": image_info(a.pool, a.image),
+                   "image_objects": image_objects(c, a.pool, a.image)}), a.out)
     print("created %s/%s with %d files" % (a.pool, a.image, len(items)))
 
 
@@ -367,43 +409,46 @@ def cmd_rbd_modify(a):
     finally:
         m.close()
     save(manifest("rbd", {"pool": a.pool, "image": a.image}, "writer", items, c,
-                  {"flushed": t, "base": os.path.basename(a.manifest), "changes": changes}), a.out)
+                  {"flushed": t, "base": os.path.basename(a.manifest), "changes": changes,
+                   "fs": base.get("fs"), "image_objects": image_objects(c, a.pool, a.image)}), a.out)
     print("overwrote part of %d files" % len(changes))
-
-
-def xfs_check(dev):
-    p = run(["xfs_repair", "-n", dev], check=False)
-    return {"rc": p.returncode, "clean": p.returncode == 0,
-            "tail": (p.stdout + p.stderr).strip().splitlines()[-5:]}
 
 
 def cmd_rbd_verify(a):
     c = connect()
-    if a.snap_before:
-        run(["rbd", "snap", "create", "%s/%s@rvwl-before-verify" % (a.pool, a.image)])
-    res = {"steps": []}
+    res = {}
     t0 = time.monotonic()
-    m = Mapped(a.pool, a.image)
+    objs = image_objects(c, a.pool, a.image)
+    res["hash_objects_seconds"] = time.monotonic() - t0
+    copy = a.image + ".verify"
+    run(["rbd", "cp", "--no-progress", "%s/%s" % (a.pool, a.image), "%s/%s" % (a.pool, copy)])
+    res["copy_seconds"] = time.monotonic() - t0 - res["hash_objects_seconds"]
+    m = Mapped(a.pool, copy)
     items = {}
     try:
-        res["fsck_before_replay"] = xfs_check(m.dev)
-        err = m.mount()
-        res["mount_rw"] = err or "ok"
-        if err is None:
-            m.umount()
-            res["fsck_after_replay"] = xfs_check(m.dev)
-            err = m.mount("ro")
-            res["mount_ro"] = err or "ok"
+        fst = m.fstype()
+        res["fstype"] = fst
+        if fst:
+            res["fsck_before_replay"] = fs_check(m.dev, fst)
+            err = m.mount()
+            res["mount_rw"] = err or "ok"
             if err is None:
-                items = walk_files(m.mnt)
-        res["opens"] = res["mount_rw"] == "ok"
-        res["fsck_clean"] = res.get("fsck_after_replay", {}).get("clean", False)
+                m.umount()
+                res["fsck"] = fs_check(m.dev, fst)
+                err = m.mount("ro")
+                res["mount_ro"] = err or "ok"
+                if err is None:
+                    items = walk_files(m.mnt)
+        res["opens"] = res.get("mount_ro") == "ok"
+        res["fsck_clean"] = res.get("fsck", {}).get("clean", False)
     finally:
         m.close()
+        if not a.keep_copy:
+            run(["rbd", "rm", "--no-progress", "%s/%s" % (a.pool, copy)])
     res["verify_seconds"] = time.monotonic() - t0
     save(manifest("rbd", {"pool": a.pool, "image": a.image}, "readback", items, c,
-                  {"verify": res}), a.out)
-    print("opens=%s fsck_clean=%s files=%d" % (res["opens"], res["fsck_clean"], len(items)))
+                  {"verify": res, "image_objects": objs}), a.out)
+    print("opens=%s fsck_clean=%s files=%d objects=%d" % (res["opens"], res["fsck_clean"], len(items), len(objs)))
 
 
 def cmd_rbd_extents(a):
@@ -415,25 +460,25 @@ def cmd_rbd_extents(a):
     m = Mapped(a.pool, a.image, ro=True)
     out = {}
     try:
-        err = m.mount("ro,norecovery")
+        fst = m.fstype() or ""
+        err = m.mount("ro,noload" if fst.startswith("ext") else "ro,norecovery")
         if err:
             sys.exit(err)
+        import re
         for rel in sorted(base["items"]):
-            # xfs_bmap: "N: [startoff..endoff]: startblock..endblock" in 512-byte units
-            p = run(["xfs_bmap", "-v", os.path.join(m.mnt, rel)]).stdout
+            # filefrag -v: "   0:   lo..   hi:   plo..   phi:   len: ..." in filesystem blocks
+            p = run(["filefrag", "-v", os.path.join(m.mnt, rel)]).stdout
+            bs = int(re.search(r"blocks of (\d+) bytes", p).group(1))
             ext = []
-            for line in p.splitlines()[2:]:
-                f = line.split()
-                if len(f) < 3 or f[2] == "hole":
-                    continue
-                lo, hi = (int(x) for x in f[1].strip("[]:").split(".."))
-                plo, phi = (int(x) for x in f[2].strip(":").split(".."))
-                ext.append({"file_off": lo * 512, "dev_off": plo * 512, "len": (hi - lo + 1) * 512})
+            for mo in re.finditer(r"^\s*\d+:\s*(\d+)\.\.\s*(\d+):\s*(\d+)\.\.\s*(\d+):", p, re.M):
+                lo, hi, plo, _ = (int(x) for x in mo.groups())
+                ext.append({"file_off": lo * bs, "dev_off": plo * bs, "len": (hi - lo + 1) * bs})
             out[rel] = ext
     finally:
         m.close()
-    objs = sorted({(e["dev_off"] + k) // objsize for es in out.values() for e in es
-                   for k in (0, e["len"] - 1)})
+    def span(e):
+        return range(e["dev_off"] // objsize, (e["dev_off"] + e["len"] - 1) // objsize + 1)
+    objs = sorted({o for es in out.values() for e in es for o in span(e)})
     acting = {}
     for o in objs:
         name = "%s.%016x" % (prefix, o)
@@ -442,7 +487,7 @@ def cmd_rbd_extents(a):
                      "primary": j["acting_primary"]}
     for es in out.values():
         for e in es:
-            e["objects"] = sorted({(e["dev_off"] + k) // objsize for k in (0, e["len"] - 1)})
+            e["objects"] = list(span(e))
     save(manifest("rbd-extents", {"pool": a.pool, "image": a.image}, "readback", out, c,
                   {"object_size": objsize, "objects": {str(k): v for k, v in acting.items()}}), a.out)
     print("%d files, %d data objects" % (len(out), len(acting)))
@@ -586,12 +631,25 @@ def cmd_check(a):
         for n in dset:
             dc[per[n]] = dc.get(per[n], 0) + 1
         res["destroyed"] = {"count": len(dset), "counts": dc}
+    if "image_objects" in act and all("image_objects" in m for _, m in exps):
+        keys = sorted(set(act["image_objects"]).union(*(set(m["image_objects"]) for _, m in exps)))
+        oc, oper = {}, {}
+        for k in keys:
+            got = act["image_objects"].get(k)
+            cls = [lab for lab, m in exps if m["image_objects"].get(k) == got]
+            key = "+".join(cls) if cls else "neither"
+            oper[k] = key
+            oc[key] = oc.get(key, 0) + 1
+        res["image_objects"] = {"count": len(keys), "counts": oc, "per_object": oper,
+                                "matches_exactly": [lab for lab, m in exps if m["image_objects"] == act["image_objects"]]}
     if act.get("verify"):
         res["verify"] = {k: act["verify"][k] for k in ("opens", "fsck_clean") if k in act["verify"]}
     save(res, a.out)
     print(json.dumps({k: res[k] for k in ("items", "counts", "matches_exactly")}
                      | ({"destroyed": res["destroyed"]} if destroyed is not None else {})
-                     | ({"verify": res["verify"]} if "verify" in res else {})))
+                     | ({"verify": res["verify"]} if "verify" in res else {})
+                     | ({"image_objects": {k: v for k, v in res["image_objects"].items() if k != "per_object"}}
+                        if "image_objects" in res else {})))
 
 
 # ---------------------------------------------------------------- main
@@ -635,6 +693,10 @@ def main():
     p.add_argument("--size", default="1G")
     p.add_argument("--files", type=int, default=64)
     p.add_argument("--file-size", type=int, default=1 << 20)
+    p.add_argument("--fs", choices=["ext4", "xfs"], default="ext4")
+    p.add_argument("--big-files", type=int, default=4,
+                   help="files of --big-size under big/: each spans several RBD objects (P0's spanning writes)")
+    p.add_argument("--big-size", type=int, default=12 << 20)
     p.add_argument("--seed", default="0")
     p.add_argument("--out", required=True)
     p.set_defaults(fn=cmd_rbd_create)
@@ -654,7 +716,7 @@ def main():
     p = sp.add_parser("rbd-verify")
     p.add_argument("--pool", required=True)
     p.add_argument("--image", required=True)
-    p.add_argument("--snap-before", action="store_true")
+    p.add_argument("--keep-copy", action="store_true")
     p.add_argument("--out", required=True)
     p.set_defaults(fn=cmd_rbd_verify)
 
