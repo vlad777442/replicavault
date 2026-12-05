@@ -2320,3 +2320,4 @@ torn down (whose is it?); SSH access to the others; the baselines research note.
 - `rc-eval` rebuilt with the epoch fix, `8fa1b44` (3 commits on `e94457e`): 45/45 unit tests; all
   daemons of the primary run it. The smoke test passed on the previous commit `5e6fde5`.
 - B3 for RBD: `b3-rbd-checkpoint.py` keeps a node5-owned history; checkpoints survive deletion of the primary image (`notes/eval/b3-verification.md`).
+- Workload writer and checker, `scripts/eval/wl.py` (RADOS objects; RBD images with XFS, verify = fsck before and after log replay, then file hashes; extent map to RBD objects and primaries). Self-test on rc-eval, pool `wltest`: overwrite and truncate classified per manifest; 10 deleted objects reported missing; RBD image opens, fsck clean, matches M1 exactly. 16 file extents cross two objects with different primaries (`results/eval/phase2/wl-selftest/`). Validation on B0 follows with the attack driver.
