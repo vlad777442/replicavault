@@ -11,7 +11,7 @@ Ceph 19.2.3 release builds, 2026-12-04. Primary (`183e4885…`, rc) and the seco
 | V2 | What happens when the primary image is deleted? | **`rbd-mirror` deletes node5's image too** (daemon log: "remote image no longer exists: scheduling deletion"). It was gone within 30 s. The independent copy survived |
 | V2b | The attacker demotes the primary image, then promotes and overwrites it | Demoting **stops** the sync ("remote image is not primary") and leaves node5's data as it was, so an attacker can silently stop the copies and the recovery point ages. After promoting again, the overwrite reaches the mirror. The saved checkpoint was unaffected. A resync is requested on node5, by node5's admin (not tested) |
 | V4 | Where does `cephfs-mirror` store the remote key? | not tested |
-| V5 | Is a known checkpoint restorable after another sync cycle? | RBD: **yes**, with the history below: 3 of 3 checkpoints matched the source's checksums after two more syncs and after deletion of the primary image. The mirror itself keeps only the newest snapshot. CephFS, RGW and raw RADOS: not tested |
+| V5 | Is a known checkpoint restorable after another sync cycle? | RBD: **yes**, with the history below: 3 of 3 checkpoints matched the source's checksums after two more syncs and after deletion of the primary image. The mirror itself keeps only the newest snapshot. RGW: **yes** (below). CephFS and raw RADOS: not tested |
 
 ## What this means for B3
 
@@ -26,6 +26,19 @@ Ceph 19.2.3 release builds, 2026-12-04. Primary (`183e4885…`, rc) and the seco
 
 Still to do: run it on a schedule, and detect a stopped sync (V2b).
 
+## RGW (2026-12-05)
+
+RGW on both clusters (`scripts/eval/deploy/add-rgw.sh`: node4 for the primary, node5), default zone. **Design:** node5 pulls each primary bucket with `rclone sync` (`scripts/eval/baselines/b3-rgw-checkpoint.py`), as the primary user `b3reader`. That user owns nothing; the bucket owner grants it read through a bucket policy. The copy goes into node5's bucket `b3-<bucket>`, with Object Lock in COMPLIANCE mode, 7-day default retention, owned by node5's user `b3vault`. A primary overwrite or delete becomes a new version or a delete marker on node5. Locked versions stay, so a checkpoint is restored with `rclone copy --s3-version-at <completion time>`. Credentials: node5 holds only `b3reader`'s keys for the primary; the primary holds nothing for node5.
+
+| Test | Result |
+|---|---|
+| Two checkpoints (50 objects; then 10 overwritten), then the primary bucket deleted (`bucket rm --purge-objects`, `gc process --include-all`) | Each checkpoint restored exactly its manifest (M0, M1). The sync after the deletion **failed** (no source bucket), so nothing propagated |
+| A10-style: 40 objects, checkpoint, then the attacker keeps the bucket, overwrites all 40 and deletes 20 | The next sync **propagated** it (20 copied, 20 deleted). The latest checkpoint holds the attacker's state (20 overwritten, 20 missing). The earlier checkpoint still restored all 40 matching M0 |
+| node5's own S3 user deletes a locked version, with and without `BypassGovernanceRetention`, or shortens its retention | All refused (AccessDenied). Only node5's admin, through `radosgw-admin` or RADOS, could remove them; that is the separate admin domain B3 trusts |
+| The primary's admin suspends `b3reader` | The sync fails and is logged; `status --interval` raises the alert (exit 2) |
+
+So for RGW, B3 behaves as CLAUDE.md expects: the latest state can carry the attack, but every completed checkpoint inside the lock period is restorable. Restoring a 40-object checkpoint to node5's disk took 0.2 s; restore into the primary is timed in E5. Checker output: `results/eval/phase2/b3-rgw/`.
+
 ## State left behind
 
-Empty pools `v1test` (both clusters) and `b3hist` (node5), the mirroring peer, `client.node5` and the running `rv-ceph@rbd-mirror.node5`. The primary is redeployed before P0.
+Empty pools `v1test` (both clusters) and `b3hist` (node5); RGW on node4 and node5 with users `wl`, `b3reader` (primary) and `b3vault` (node5); buckets `b3t` (deleted) and `b3u` on the primary; locked buckets `b3-b3t`, `b3-b3u` on node5 (locked for 7 days, removed only with node5's pools); pool `wltest` on the primary; the mirroring peer, `client.node5` and the running `rv-ceph@rbd-mirror.node5`. The primary is redeployed before P0.

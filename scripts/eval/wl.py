@@ -33,6 +33,14 @@ RBD images, with an XFS guest filesystem
       Map every file's extents to RBD data objects and their acting sets:
       used by P0 to place writes that span objects with different primaries.
 
+RGW objects (S3, boto3; credentials from /etc/ceph/rv-s3.json, root 0600,
+written by scripts/eval/baselines/rgw-users.sh)
+  rgw-write     --bucket B [--create] [--lock-days D] [--grant-read USER] --prefix X
+                --count N --size S [--seed K] [--ver V] [--user U] --out M.json
+  rgw-modify    --bucket B --manifest M.json --fraction F [--seed K] --out M1.json
+      Overwrite whole objects (S3 has no partial writes): a legitimate write.
+  rgw-read      --bucket B --manifest M.json [--endpoint URL] [--user U] --out R.json
+
 Checker
   check   --actual R.json --expect LABEL=M.json [--expect LABEL=M.json ...]
           [--destroyed NAMES.json] --out C.json
@@ -440,6 +448,103 @@ def cmd_rbd_extents(a):
     print("%d files, %d data objects" % (len(out), len(acting)))
 
 
+# ---------------------------------------------------------------- RGW
+
+S3_CREDS = "/etc/ceph/rv-s3.json"
+
+
+def s3(user="wl", endpoint=None):
+    import boto3
+    from botocore.config import Config
+    cr = load(S3_CREDS)
+    u = cr["users"][user]
+    return boto3.client("s3", endpoint_url=endpoint or cr["endpoint"],
+                        aws_access_key_id=u["access_key"], aws_secret_access_key=u["secret_key"],
+                        region_name="default",
+                        config=Config(s3={"addressing_style": "path"}, retries={"max_attempts": 3}))
+
+
+def cmd_rgw_write(a):
+    cl = s3(a.user)
+    if a.create:
+        kw = {"Bucket": a.bucket}
+        if a.lock_days:
+            kw["ObjectLockEnabledForBucket"] = True
+        cl.create_bucket(**kw)
+        if a.lock_days:
+            cl.put_object_lock_configuration(Bucket=a.bucket, ObjectLockConfiguration={
+                "ObjectLockEnabled": "Enabled",
+                "Rule": {"DefaultRetention": {"Mode": "COMPLIANCE", "Days": a.lock_days}}})
+        if a.grant_read:
+            pol = {"Version": "2012-10-17", "Statement": [{
+                "Effect": "Allow", "Principal": {"AWS": ["arn:aws:iam:::user/%s" % a.grant_read]},
+                "Action": ["s3:GetObject", "s3:GetObjectVersion", "s3:ListBucket",
+                           "s3:ListBucketVersions", "s3:GetBucketLocation"],
+                "Resource": ["arn:aws:s3:::%s" % a.bucket, "arn:aws:s3:::%s/*" % a.bucket]}]}
+            cl.put_bucket_policy(Bucket=a.bucket, Policy=json.dumps(pol))
+    if a.names_from:
+        names = sorted(load(a.names_from)["items"])
+    else:
+        names = ["%s%06d" % (a.prefix, i) for i in range(a.count)]
+    items = {}
+    t0 = now()
+    for n in names:
+        d = data_for(a.seed, n, a.ver, a.size)
+        md5 = hashlib.md5(d).digest()
+        import base64
+        r = cl.put_object(Bucket=a.bucket, Key=n, Body=d, ContentMD5=base64.b64encode(md5).decode())
+        it = obj_item(d, a.ver)
+        it.pop("blocks")
+        it["version_id"] = r.get("VersionId")
+        it["acked"] = time.time()
+        items[n] = it
+    save(manifest("rgw", {"bucket": a.bucket}, "writer", items, None,
+                  {"started": t0, "seed": a.seed}), a.out)
+    print("wrote %d objects of %d bytes to bucket %s" % (len(items), a.size, a.bucket))
+
+
+def cmd_rgw_modify(a):
+    import base64
+    cl = s3(a.user)
+    base = load(a.manifest)
+    items = json.loads(json.dumps(base["items"]))
+    rng = random.Random("%s:rgwmod" % a.seed)
+    names = sorted(n for n, it in items.items() if it["exists"])
+    chosen = sorted(rng.sample(names, max(1, int(round(len(names) * a.fraction)))))
+    changes = []
+    for n in chosen:
+        d = data_for(a.seed, n, "ow", items[n]["size"])
+        r = cl.put_object(Bucket=a.bucket, Key=n, Body=d,
+                          ContentMD5=base64.b64encode(hashlib.md5(d).digest()).decode())
+        items[n] = {"exists": True, "size": len(d), "sha256": sha(d), "ver": "ow",
+                    "version_id": r.get("VersionId"), "acked": time.time()}
+        changes.append({"name": n, "acked": now()})
+    save(manifest("rgw", {"bucket": a.bucket}, "writer", items, None,
+                  {"base": os.path.basename(a.manifest), "changes": changes}), a.out)
+    print("overwrote %d objects" % len(changes))
+
+
+def cmd_rgw_read(a):
+    cl = s3(a.user, a.endpoint)
+    exp = load(a.manifest)
+    items = {}
+    for n in sorted(exp["items"]):
+        try:
+            d = cl.get_object(Bucket=a.bucket, Key=n)["Body"].read()
+            it = obj_item(d)
+            it.pop("blocks")
+            items[n] = it
+        except cl.exceptions.NoSuchKey:
+            items[n] = {"exists": False}
+        except Exception as e:  # bucket gone, access denied: every object counts as lost
+            if "NoSuchBucket" in str(e) or "AccessDenied" in str(e):
+                items[n] = {"exists": False, "error": str(e)[:200]}
+            else:
+                raise
+    save(manifest("rgw", {"bucket": a.bucket, "endpoint": a.endpoint}, "readback", items, None), a.out)
+    print("%d of %d objects present" % (sum(1 for it in items.values() if it["exists"]), len(items)))
+
+
 # ---------------------------------------------------------------- checker
 
 def cmd_check(a):
@@ -559,6 +664,38 @@ def main():
     p.add_argument("--manifest", required=True)
     p.add_argument("--out", required=True)
     p.set_defaults(fn=cmd_rbd_extents)
+
+    p = sp.add_parser("rgw-write")
+    p.add_argument("--bucket", required=True)
+    p.add_argument("--create", action="store_true")
+    p.add_argument("--lock-days", type=int)
+    p.add_argument("--grant-read")
+    p.add_argument("--prefix", default="wl.")
+    p.add_argument("--count", type=int, default=100)
+    p.add_argument("--size", type=int, default=65536)
+    p.add_argument("--seed", default="0")
+    p.add_argument("--ver", default="0")
+    p.add_argument("--names-from")
+    p.add_argument("--user", default="wl")
+    p.add_argument("--out", required=True)
+    p.set_defaults(fn=cmd_rgw_write)
+
+    p = sp.add_parser("rgw-modify")
+    p.add_argument("--bucket", required=True)
+    p.add_argument("--manifest", required=True)
+    p.add_argument("--fraction", type=float, default=0.1)
+    p.add_argument("--seed", default="1")
+    p.add_argument("--user", default="wl")
+    p.add_argument("--out", required=True)
+    p.set_defaults(fn=cmd_rgw_modify)
+
+    p = sp.add_parser("rgw-read")
+    p.add_argument("--bucket", required=True)
+    p.add_argument("--manifest", required=True)
+    p.add_argument("--endpoint")
+    p.add_argument("--user", default="wl")
+    p.add_argument("--out", required=True)
+    p.set_defaults(fn=cmd_rgw_read)
 
     p = sp.add_parser("check")
     p.add_argument("--actual", required=True)
