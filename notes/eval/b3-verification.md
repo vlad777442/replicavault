@@ -10,7 +10,7 @@ Ceph 19.2.3 release builds, 2026-12-04. Primary (`183e4885…`, rc) and the seco
 | V1c | Can node5 copy the image to another image? | **Yes.** `rbd cp` of the idle image matched the source |
 | V2 | What happens when the primary image is deleted? | **`rbd-mirror` deletes node5's image too** (daemon log: "remote image no longer exists: scheduling deletion"). It was gone within 30 s. The independent copy survived |
 | V2b | The attacker demotes the primary image, then promotes and overwrites it | Demoting **stops** the sync ("remote image is not primary") and leaves node5's data as it was, so an attacker can silently stop the copies and the recovery point ages. After promoting again, the overwrite reaches the mirror. The saved checkpoint was unaffected. A resync is requested on node5, by node5's admin (not tested) |
-| V4 | Where does `cephfs-mirror` store the remote key? | not tested |
+| V4 | Where does `cephfs-mirror` store the remote key? | **In the primary's config-key store, in plain text** (`cephfs/mirror/peer/cephfs/<uuid>`: node5's fsid, MON address and the key of `client.mirror_remote`), readable with the primary's admin keyring. That user has `rwps` on node5's filesystem, as the documentation sets it up. **Using only the primary's admin keyring, without root anywhere, the attacker deleted a file in node5's mirrored directory and removed node5's mirrored snapshot** (below). `cephfs-mirror` is push-based, so the source must hold the remote's credential |
 | V5 | Is a known checkpoint restorable after another sync cycle? | RBD: **yes**, with the history below: 3 of 3 checkpoints matched the source's checksums after two more syncs and after deletion of the primary image. The mirror itself keeps only the newest snapshot. RGW and raw RADOS: **yes** (below). CephFS: not tested |
 
 ## What this means for B3
@@ -23,6 +23,19 @@ Ceph 19.2.3 release builds, 2026-12-04. Primary (`183e4885…`, rc) and the seco
 ## The RBD history tool
 
 `scripts/eval/baselines/b3-rbd-checkpoint.py`, run on node5 after a sync. It writes only changed 4 MiB blocks into `b3hist/<pool>.<image>` and snapshots it. Cost in the test: 52–64 MiB per checkpoint of a 256 MiB image. `source_time` is the primary's snapshot time, from mirror status; `completed` is when the copy finished. Each checkpoint reads the whole image once, on node5 only.
+
+## CephFS: `cephfs-mirror` is not a separate admin domain (V4, 2026-12-05)
+
+Set up as the Ceph documentation describes (`scripts/eval/deploy/add-cephfs.sh` on both clusters; MDS node2 + standby node3, and node5):
+- on the primary: the `mirroring` module and a `cephfs-mirror` daemon on node1 (`client.cephfs-mirror.node1`);
+- on node5: `ceph fs authorize cephfs client.mirror_remote / rwps`, then `peer_bootstrap create`;
+- on the primary: `peer_bootstrap import`, then `snapshot mirror add cephfs /data`.
+
+`/data` (20 files, snapshot `s1`) reached node5 with `s1`. Then, from node0, with nothing but the primary's admin keyring:
+1. `ceph config-key get cephfs/mirror/peer/cephfs/<uuid>` returned node5's fsid, MON address and `client.mirror_remote`'s key;
+2. a libcephfs client with that key connected to node5's cluster. Its first unlink was refused, by a POSIX permission check: it ran as an unprivileged local user. With `client_mount_uid = 0` in its config (no local root needed; the cap has no `root_squash`), it **unlinked `/data/f00` and removed the snapshot `/data/.snap/s1` on node5**. node5's admin confirmed both were gone.
+
+So B3 built on `cephfs-mirror` answers to the primary's admin, as the same-authority baselines do. Restricting the peer's caps does not help: the daemon needs `s` to create the mirrored snapshots and `w` to write. **A separate admin domain for CephFS needs a pull**, as for RGW and raw RADOS: node5 reads the primary with a read-only CephFS key and keeps its own snapshots. CLAUDE.md rule 7 asks for the stronger configuration when it is cheap. This changes the B3 row the plan describes, so it is reported to Vlad (notes/log.md).
 
 ## Schedules and stopped-sync detection (2026-12-05)
 
@@ -59,4 +72,4 @@ The raw-RADOS cells of E1 and E5 can therefore include B3, not RV only.
 
 ## State left behind
 
-Empty pools `v1test` (both clusters) and `b3hist` (node5); RGW on node4 and node5 with users `wl`, `b3reader` (primary) and `b3vault` (node5); buckets `b3t` (deleted) and `b3u` on the primary; locked buckets `b3-b3t`, `b3-b3u` on node5 (locked for 7 days, removed only with node5's pools); pools `wltest`, `b3r` and its two restore pools, `b3s` (mirrored; schedule removed) on the primary; `b3-scheduler.service` running on node5 with an empty schedule; `client.b3export` (read-only, pool `b3r`) and its key on node5 in `/etc/ceph/primary/`; locked bucket `b3-rados` on node5; the mirroring peer, `client.node5` and the running `rv-ceph@rbd-mirror.node5`. The primary is redeployed before P0.
+Empty pools `v1test` (both clusters) and `b3hist` (node5); RGW on node4 and node5 with users `wl`, `b3reader` (primary) and `b3vault` (node5); buckets `b3t` (deleted) and `b3u` on the primary; locked buckets `b3-b3t`, `b3-b3u` on node5 (locked for 7 days, removed only with node5's pools); pools `wltest`, `b3r` and its two restore pools, `b3s` (mirrored; schedule removed) on the primary; `b3-scheduler.service` running on node5 with an empty schedule; CephFS `cephfs` on both clusters, `cephfs-mirror` on node1 mirroring `/data` to node5 (node5's copy damaged by the V4 test); `client.b3export` (read-only, pool `b3r`) and its key on node5 in `/etc/ceph/primary/`; locked bucket `b3-rados` on node5; the mirroring peer, `client.node5` and the running `rv-ceph@rbd-mirror.node5`. The primary is redeployed before P0.
