@@ -197,3 +197,9 @@ Estimates, not measurements. They assume one cluster running around the clock wi
 3. B3: V1–V5 first, then the schedules and the restore scripts.
 4. B0, B1, B2, then the attack driver and the early-release checker.
 5. The benchmark harness and plots, then B5, then B3-tool.
+
+## Amendments
+
+**2026-12-05, B3 for CephFS: a pull from node5, not `cephfs-mirror`.** V4 answered the question in §2: `cephfs-mirror` is push-based, and peer bootstrap stores node5's `rwps` key in the primary's config-key store, where the primary's admin can read it and delete node5's data (`notes/eval/b3-verification.md`, V4). That would put the copy back under the attacker's authority, which defeats B3's class. B3's CephFS part is therefore a pull, as for RGW and raw RADOS: node5 mounts the primary's file system read-only with `ceph-fuse` (`client.b3fsread`, `fs authorize … r`), copies it with `rsync`, and takes a snapshot of its own CephFS after each copy (`baselines/b3-cephfs-checkpoint.py`). The primary's admin has no key to node5. Verified: M0 and M1 restored after the attack propagated. The cut order's "`cephfs-mirror`" item now refers to this pull. Recorded for Vlad; it stands unless he objects.
+
+**2026-12-05, B5 snapshot method.** Suspending the thin LVs themselves breaks LVM's thin-pool metadata, so the OSDs run on dm-linear devices stacked on the thin LVs. Root suspends those, snapshots the LVs, and resumes (`notes/eval/b5-snapshots.md`). B5 runs on its own deployment, config `A5` (config A on LVM thin volumes, vanilla build).

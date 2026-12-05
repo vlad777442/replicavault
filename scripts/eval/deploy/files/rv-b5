@@ -9,8 +9,9 @@
 #                          top devices (the OSDs' I/O stops), lvcreate -s each LV, resume all
 #   rv-b5 list             snapshots, as JSON lines {tag, label, lv, time}
 #   rv-b5 rm TAG           remove one snapshot tag
-#   rv-b5 expose TAG LABEL activate that snapshot (read-only) and print its device path
-#   rv-b5 hide TAG LABEL   deactivate it again
+#   rv-b5 expose TAG LABEL a writable thin snapshot w_TAG of s_TAG, active; prints its path
+#                          (s_TAG itself is never written)
+#   rv-b5 hide TAG LABEL   remove w_TAG
 #   rv-b5 teardown         remove every top device and rvb5 VG (the data is gone)
 # LVM is always run with a filter that admits only this host's rv-* partitions, so that it
 # never opens a suspended top device (it would block until resume).
@@ -88,7 +89,7 @@ snap)
   ;;
 list)
   lvm_ lvs --noheadings --separator ' ' -o vg_name,lv_name,lv_tags,origin 2>/dev/null | \
-    awk '$2 ~ /^s_/ {t=$3; sub(/.*rvb5t_/, "", t); printf "{\"label\": \"%s\", \"tag\": \"%s\", \"time\": %s}\n", substr($1, 6), substr($2, 3), (t ~ /^[0-9]+$/ ? t : "null")}'
+    awk '$2 ~ /^s_/ && $2 !~ /^w_/ {t=$3; sub(/.*rvb5t_/, "", t); printf "{\"label\": \"%s\", \"tag\": \"%s\", \"time\": %s}\n", substr($1, 6), substr($2, 3), (t ~ /^[0-9]+$/ ? t : "null")}'
   ;;
 rm)
   TAG=${2:?tag}
@@ -97,12 +98,14 @@ rm)
   done
   true
   ;;
-expose)
-  lvm_ lvchange -q -ay -K -p r "rvb5-${3:?label}/s_${2:?tag}" >/dev/null
-  echo "/dev/rvb5-$3/s_$2"
+expose)   # a writable thin snapshot of the kept one: offline tools replay the RocksDB log
+  T=${2:?tag}; L=${3:?label}
+  lvm_ lvs "rvb5-$L/w_$T" >/dev/null 2>&1 || lvm_ lvcreate -q -y -s -n "w_$T" "rvb5-$L/s_$T" 2>&1 | grep -v -e WARNING -e 'Logical volume' >&2 || true
+  lvm_ lvchange -q -ay -K "rvb5-$L/w_$T" >/dev/null
+  echo "/dev/rvb5-$L/w_$T"
   ;;
 hide)
-  lvm_ lvchange -q -an "rvb5-${3:?label}/s_${2:?tag}"
+  lvm_ lvremove -q -y "rvb5-${3:?label}/w_${2:?tag}" >/dev/null
   ;;
 teardown)
   for d in $(tops); do dmsetup remove "$d"; done

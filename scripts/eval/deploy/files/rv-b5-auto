@@ -1,0 +1,13 @@
+#!/bin/bash
+# B5 scheduled snapshot (baselines/b5-schedule.sh): one frozen snapshot of this host's OSDs,
+# then keep the newest B5_KEEP auto_ tags (/etc/default/rv-b5). Log: /var/log/rv-b5.jsonl
+set -euo pipefail
+B5_KEEP=4; [ -r /etc/default/rv-b5 ] && . /etc/default/rv-b5
+rv-b5 snap "auto_$(date +%s)" >> /var/log/rv-b5.jsonl
+rv-b5 list | python3 -c '
+import json, sys
+tags = sorted({json.loads(l)["tag"] for l in sys.stdin if l.strip()})
+print("\n".join(t for t in tags if t.startswith("auto_")))' | head -n "-$B5_KEEP" | while read -r t; do
+  rv-b5 rm "$t"
+  printf '{"removed": "%s", "t": %s}\n' "$t" "$(date +%s)" >> /var/log/rv-b5.jsonl
+done
