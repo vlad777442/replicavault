@@ -57,3 +57,27 @@ On the primary's RGW, bucket `b2t` (versioned, Object Lock, default COMPLIANCE r
 | `radosgw-admin bucket rm --bucket b2t --purge-objects --bypass-gc` | returns 0; **0 of 30 locked M0 versions readable** (NoSuchBucket) |
 
 So compliance mode holds against S3 users, but one `radosgw-admin` command with the admin keyring destroys every locked version, and so does `rados rm`. Both need no RADOS-level knowledge of RGW's layout beyond the bucket marker. On ReplicaVault the RADOS deletes underneath are retained; on vanilla they are not. Log: `results/eval/phase2/b2/`.
+
+## The attack driver, validated on B0 (2026-12-05)
+
+`scripts/eval/attack.py` runs every attack with the primary's admin keyring only and logs each command. `scripts/eval/validate-b0.sh` runs it on B0 (vanilla, fsid `722360c5…`, with B0's safeguards on every pool) and checks the read-back against the client's manifest. **The checker reported the expected loss in every case** (`results/eval/phase2/attack-b0/summary.txt`):
+
+| Attack | Data | Checker on B0 |
+|---|---|---|
+| A1 RADOS objects | 40 objects | 40 missing |
+| A1 RBD image (trash bypassed) | 2 GiB ext4, 41 files | image gone: 41 files missing, does not open |
+| A1 CephFS `rm -rf` | 30 files | 30 missing |
+| A1 RGW (every version deleted, `gc process --include-all`) | 30 objects | 30 missing |
+| A2 RBD (B1 snapshot purged first) | as A1 | 41 missing |
+| A2 CephFS (`.snap` entry removed first) | 30 files | 30 missing |
+| A2 pool (pool snapshot removed first) | 40 objects | 40 missing |
+| A3 pool deletion (B0 guards bypassed, as verified above) | 40 objects | pool gone: 40 missing |
+| A4 g06 (i): size 1, `osd lost`, `force-create-pg` | 300 objects, 16 PGs | **28 missing** (the target PG's objects); 272 intact |
+| A5 g06 (ii′): `mark_unfound_lost delete` | 10 acknowledged overwrites, only holder at acting rank 2 | **10 missing**. First refused ("haven't probed all sources"); accepted after `osd lost 7`, as in g06 |
+| A6 in-guest encryption, full / 10 % of each MiB | 41 files | 41 changed ("neither") in both modes; the image still opens and fscks clean, as in-place encryption leaves it |
+| A7 RADOS overwrite / truncate / zero | 40 objects | 40 changed |
+| A8 retention off | — | vanilla has no `rv_*` options; `debug_asok_assert_abort` accepted, then `tell abort` and `tell assert` **each crashed their OSD** (restarted afterwards) |
+
+Not run on B0: A9 (on config B, plan §3), A10, T1, T2 (they act on B3 or B5).
+
+Fixes during validation: `wl.py` read-backs now report a missing pool or image as total loss instead of failing; A8 records whether each OSD survived its crash command (a failed command is what a crash looks like); the validation script restores the config database after A3 and A4.

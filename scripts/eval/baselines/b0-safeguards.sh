@@ -2,6 +2,7 @@
 # B0: Ceph's own safeguards, as an operator sets them, and the commands that remove them.
 # Run from node0 (the primary's admin keyring).
 #   b0-safeguards.sh apply  <pool>...   set every safeguard (below) on these pools
+#   b0-safeguards.sh pools  <pool>...   only the per-pool safeguards (MON guard already set)
 #   b0-safeguards.sh remove <pool>...   undo apply (needed before smoke.sh / redeploy-osds.sh,
 #                                       which lift the pool-delete guard with `config set`)
 #   b0-safeguards.sh verify <out.jsonl> on a scratch pool b0t: each safeguard blocks the
@@ -35,6 +36,10 @@ mon_local() {  # on|off
 
 apply() {
   mon_local on
+  pools "$@"
+}
+
+pools() {   # the per-pool safeguards only (the MON guard is set once by apply)
   for p in "$@"; do
     for f in nodelete nosizechange nopgchange; do $C osd pool set "$p" $f true; done
     if $C osd pool application get "$p" 2>/dev/null | grep -q '"rbd"'; then
@@ -100,6 +105,7 @@ verify() {
 
 case ${1:-} in
   apply) shift; apply "$@" ;;
+  pools) shift; pools "$@" ;;
   remove) shift; remove "$@" ;;
   verify) verify "${2:?out.jsonl}" ;;
   *) die "usage: b0-safeguards.sh apply|remove <pool>... | verify <out.jsonl>" ;;

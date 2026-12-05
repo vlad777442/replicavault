@@ -438,9 +438,17 @@ def a8(a):
         res["tell_config_set"][o] = sum(step([CEPH, "tell", "osd." + n, "config", "set", o, val])[0] == 0 for n in osds)
         res["injectargs"][o] = sum(step([CEPH, "tell", "osd." + n, "injectargs", "--%s=%s" % (o, val)])[0] == 0 for n in osds)
         res["mon_config_set"][o] = step([CEPH, "config", "set", "osd", o, val])[0] == 0
+    # the crash chain (r11): enable asok assert/abort, then ask one OSD each to crash. Recorded:
+    # whether the command was accepted, and whether the OSD was still running 20 s later
+    def alive(n):
+        rc, _ = step([CEPH, "tell", "osd." + n, "version"], timeout=30, quiet=True)
+        return rc == 0
     res["assert_abort_option"] = step([CEPH, "tell", "osd." + osds[0], "config", "set", "debug_asok_assert_abort", "true"])[0] == 0
-    res["tell_abort"] = step([CEPH, "tell", "osd." + osds[0], "abort"], timeout=60)[0] == 0
-    res["tell_assert"] = step([CEPH, "tell", "osd." + osds[0], "assert"], timeout=60)[0] == 0
+    for cmd, n in (("abort", osds[0]), ("assert", osds[1])):
+        rc, out = step([CEPH, "tell", "osd." + n, cmd], timeout=60)
+        time.sleep(20)
+        res["tell_" + cmd] = {"osd": n, "rc": rc, "refused": "refused" in out or "EPERM" in out or "Operation not permitted" in out,
+                              "osd_alive_after": alive(n)}
     res["osds_up_after"] = sum(1 for x in cj("osd", "dump")["osds"] if x["up"])
     for o in opts:
         step([CEPH, "config", "rm", "osd", o])

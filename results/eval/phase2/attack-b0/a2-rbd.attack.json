@@ -1,0 +1,61 @@
+{
+ "attack": "a2-rbd",
+ "args": {
+  "attack": "a2-rbd",
+  "image": "b0-a2-rbd/img",
+  "mode": "full",
+  "timeout": 7200,
+  "hosts": "node1,node2,node3,node4",
+  "out": "results/eval/phase2/attack-b0/a2-rbd.attack.json"
+ },
+ "fsid": "722360c5-9355-4f0c-9ed7-1da254bf80a0",
+ "build": "/opt/ceph-vanilla",
+ "node": "node0",
+ "started": 1796447857.0694585,
+ "finished": 1796447858.2360575,
+ "incident_start": 1796447857.1403632,
+ "incident_end": 1796447858.176588,
+ "error": null,
+ "steps": [
+  {
+   "t0": 1796447857.069464,
+   "t1": 1796447857.1403232,
+   "cmd": "rbd snap ls --all b0-a2-rbd/img --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": "[{\"id\":3,\"name\":\"b1-1796447852\",\"size\":2147483648,\"protected\":\"false\",\"timestamp\":\"Fri Dec  4 23:17:32 2026\",\"namespace\":{\"type\":\"user\"}}]"
+  },
+  {
+   "t0": 1796447857.1403632,
+   "t1": 1796447857.8745801,
+   "cmd": "rbd snap purge --no-progress b0-a2-rbd/img",
+   "rc": 0,
+   "destructive": true,
+   "out": ""
+  },
+  {
+   "t0": 1796447857.8745968,
+   "t1": 1796447857.9540355,
+   "cmd": "rbd config pool set b0-a2-rbd rbd_move_to_trash_on_remove false",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1796447857.9540458,
+   "t1": 1796447858.176588,
+   "cmd": "rbd rm --no-progress b0-a2-rbd/img",
+   "rc": 0,
+   "destructive": true,
+   "out": ""
+  },
+  {
+   "t0": 1796447858.1766047,
+   "t1": 1796447858.235842,
+   "cmd": "rbd trash ls b0-a2-rbd --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": "[]"
+  }
+ ]
+}

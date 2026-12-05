@@ -221,8 +221,14 @@ def cmd_rados_modify(a):
 def cmd_rados_read(a):
     import rados
     c = connect()
-    io = c.open_ioctx(a.pool_out or a.pool)
     exp = load(a.manifest)
+    try:
+        io = c.open_ioctx(a.pool_out or a.pool)
+    except rados.ObjectNotFound:   # the pool itself is gone: every object is lost
+        save(manifest("rados", {"pool": a.pool_out or a.pool}, "readback",
+                      {n: {"exists": False, "error": "no pool"} for n in exp["items"]}, c), a.out)
+        print("pool %s does not exist: 0 of %d objects present" % (a.pool_out or a.pool, len(exp["items"])))
+        return
     items = {}
     for n, it in sorted(exp["items"].items()):
         try:
@@ -423,6 +429,11 @@ def cmd_rbd_modify(a):
 
 def cmd_rbd_verify(a):
     c = connect()
+    if run(["rbd", "info", "%s/%s" % (a.pool, a.image)], check=False).returncode != 0:
+        save(manifest("rbd", {"pool": a.pool, "image": a.image}, "readback", {}, c,
+                      {"verify": {"opens": False, "fsck_clean": False, "error": "no image"}, "image_objects": {}}), a.out)
+        print("opens=False: %s/%s does not exist" % (a.pool, a.image))
+        return
     res = {}
     t0 = time.monotonic()
     objs = image_objects(c, a.pool, a.image)
