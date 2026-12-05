@@ -77,7 +77,7 @@ def main():
                % (d, d, blk, d, db, d, o, d))
             rec["exposed"] = time.time()
             if not a.no_fsck:
-                r = on(h, "ceph-bluestore-tool fsck --deep --path %s 2>&1 | tail -3" % d, check=False)
+                r = on(h, "set -o pipefail; ceph-bluestore-tool fsck --deep true --path %s 2>&1 | tail -3" % d, check=False)
                 rec["fsck"] = r.stdout.decode()[-300:]
                 rec["fsck_rc"] = r.returncode
                 rec["fsck_done"] = time.time()

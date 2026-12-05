@@ -23,8 +23,24 @@ So both devices must be frozen together.
 
 The OSD's I/O stalls for that freeze, once per OSD per interval. B5's E2 overhead includes it.
 
-## Still to verify on an OSD before B5 is used
+## Verified on the cluster (2026-12-05, `results/eval/phase2/b5/`)
 
-- A restored snapshot pair passes `ceph-bluestore-tool fsck --deep` (plan §2: confirmed by a fsck of a restored OSD before use).
-- `ceph-objectstore-tool` extracts objects from it, matching the client manifest (object-level restore only).
-- Deploy: thin pools on the OSD partitions (prep for B5 only; the other systems keep raw partitions, so B5 runs on its own deployment).
+Deployment: `create-cluster.sh A5 vanilla`, fsid `14410fc3…`.
+- Each OSD partition holds a VG `rvb5-<label>` with a thin pool of 95 % of it. The OSD's thin LV is 60 % of the pool (570 GiB on an HDD partition); the rest holds what snapshots keep.
+- OSDs use `/dev/mapper/rvb5top-<label>`. BlueStore sees the same device classes as config A: data rotational, DB not (`ceph osd metadata`). `rv-b5 up` copies the disk's rotational flag to the stacked devices, because BlueStore fixes part of its tuning at mkfs.
+
+`baselines/b5-verify.sh`:
+1. Pool `b5v`, 200 objects of 64 KiB, manifest M0.
+2. Under a `rados bench` write load, one frozen snapshot per host, all four at once.
+3. Every b5v object deleted.
+4. `b5-restore.py` from that snapshot. **200 of 200 objects recovered, all matching M0**, in 366 s. With a deep fsck of every OSD's snapshot pair (`--all-osds`; the first run's fsck flag was wrong and did not run): **8 of 8 `fsck success`** (7–11 s each), 200/200 again, 398 s.
+
+Freeze per host (all four devices):
+- 1.70–1.86 s with the four `lvcreate` run one after another;
+- **0.41–0.48 s with them in parallel** (one VG per device, so no shared lock). This is the version kept: rule 7, the stronger cheap configuration.
+
+Under the write load, the maximum latency was 2.43 s with serial snapshots and 1.86 s with parallel ones.
+
+Schedule (`baselines/b5-schedule.sh install 2min 2`, about 6 min): a root systemd timer per host ran `rv-b5-auto` every 2 min and kept the newest 2 `auto_` tags (log `/var/log/rv-b5.jsonl`). Freezes were 0.41–0.42 s. Hosts are not synchronized with each other, as with an operator's per-host cron.
+
+Scope of the restore: object bytes only (`ceph-objectstore-tool get-bytes`), not xattrs or omap, and not an application-level restore of an RBD image or a file system.

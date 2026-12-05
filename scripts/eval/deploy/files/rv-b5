@@ -63,7 +63,7 @@ up)
     rot=$(cat "/sys/block/$disk/queue/rotational")
     for d in "/dev/mapper/$TOP-$L" "/dev/$vg/vol" "/dev/mapper/$vg-pool-tpool" "/dev/mapper/$vg-pool_tdata"; do
       k=$(basename "$(readlink -f "$d")")
-      [ -w "/sys/block/$k/queue/rotational" ] && echo "$rot" > "/sys/block/$k/queue/rotational"
+      if [ -w "/sys/block/$k/queue/rotational" ]; then echo "$rot" > "/sys/block/$k/queue/rotational"; fi
     done
   done
   ;;
@@ -77,11 +77,13 @@ snap)
   trap resume EXIT
   for d in $T; do dmsetup suspend "$d"; done
   t1=$(date +%s.%N)
-  for d in $T; do
+  pids=""
+  for d in $T; do   # one VG per device: the snapshots can be taken in parallel
     L=${d#$TOP-}
-    lvm_ lvcreate -q -y -s -n "s_$TAG" "rvb5-$L/vol" 2>&1 | grep -v -e WARNING -e 'Logical volume' >&2 || true
-    lvm_ lvchange -q --addtag "rvb5t_$(date +%s)" "rvb5-$L/s_$TAG" 2>/dev/null || true
+    { lvm_ lvcreate -q -y -s --addtag "rvb5t_$(date +%s)" -n "s_$TAG" "rvb5-$L/vol" 2>&1 | grep -v -e WARNING -e 'Logical volume' >&2 || true; } &
+    pids="$pids $!"
   done
+  for p in $pids; do wait "$p"; done
   resume; trap - EXIT
   t2=$(date +%s.%N)
   printf '{"tag": "%s", "host": "%s", "devices": %d, "suspend_start": %s, "frozen": %s, "resumed": %s, "frozen_s": %s}\n' \
