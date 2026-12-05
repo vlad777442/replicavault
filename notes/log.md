@@ -2306,3 +2306,10 @@ torn down (whose is it?); SSH access to the others; the baselines research note.
   ablation options and the wall-clock epoch option (default off).
 - `EVAL_CRITERIA_P0.md` committed at the root and frozen. `EVAL_CRITERIA.md` stays a draft until
   after P0 and AB1.
+
+## 2026-12-04: eval Phase 2 started
+
+- Ablation options and `rv_epoch_clock` (D3, default `vault`) written on `replicavault-eval`
+  (2 commits on e94457e); release build `rc-eval` running, unit tests not run yet.
+- B3 checks V1-V3: `notes/eval/b3-verification.md`. rbd-mirror propagates image deletion to the
+  second cluster, so B3 needs an independent, node5-owned history.
