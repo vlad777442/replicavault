@@ -1,12 +1,12 @@
 # Evaluation plan (Phase 1)
 
-Date: 2026-12-04. Status: **draft, waiting for Vlad's approval.** No measurements were made for this plan.
+Date: 2026-12-04. Status: **approved by Vlad on 2026-12-04, with all six recommendations in §0.** No measurements were made for this plan.
 
 - Sources: `CLAUDE.md` (Phases 1–3), RC_REPORT, OW_REPORT §§1–4, the threat research Q1, Q2 and Q4, `baselines-research-2026-11-29.md`, and proposal v4 §5. Proposal **v5** (added 2026-12-04) agrees with `CLAUDE.md` on the evaluation and is used for the contract's wording.
 - Source lines refer to `e94457e` (`/build/src/ceph-rc`). Statements marked *(inferred)* come from reading code or documents and have not been tested.
 - Drafts of the criteria: `drafts/EVAL_CRITERIA_P0.draft.md` and `drafts/EVAL_CRITERIA.draft.md`.
 
-## 0. Decisions needed from Vlad
+## 0. Decisions (all six recommendations approved, 2026-12-04)
 
 | # | Question | Recommendation |
 |---|---|---|

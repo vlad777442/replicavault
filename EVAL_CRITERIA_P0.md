@@ -1,6 +1,6 @@
-# Evaluation criteria, stage 1: P0 and AB1 (DRAFT, not frozen)
+# Evaluation criteria, stage 1: P0 and AB1 (pre-registered)
 
-On approval this file is copied to the repository root as `EVAL_CRITERIA_P0.md`, committed before any measurement, and never edited afterwards.
+Approved by Vlad on 2026-12-04 and committed before any measurement. This file is frozen after its first commit.
 
 P0 and AB1 may fix definitions (which acknowledgement and epoch boundaries exist, what a recovery point means for an image). They may not be used to choose thresholds.
 

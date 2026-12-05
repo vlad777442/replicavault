@@ -2299,3 +2299,10 @@ torn down (whose is it?); SSH access to the others; the baselines research note.
 - `notes/eval/plan.md`, with decisions D1-D6 for Vlad. Draft criteria in `notes/eval/drafts/`
   (not frozen; copied to the root and committed only after approval).
 - No measurements were made. Nothing from Phase 2 has been started.
+
+## 2026-12-04: Phase 1 approved
+
+- Vlad approved the plan, the P0/AB1 criteria and recommendations D1-D6, including the three
+  ablation options and the wall-clock epoch option (default off).
+- `EVAL_CRITERIA_P0.md` committed at the root and frozen. `EVAL_CRITERIA.md` stays a draft until
+  after P0 and AB1.
