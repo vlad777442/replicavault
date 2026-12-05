@@ -9,7 +9,7 @@ set -euo pipefail
 . "$(dirname "$(readlink -f "$0")")/../deploy/env.sh"
 D=$(dirname "$(readlink -f "$0")")
 H=$SECONDARY_HOST
-scp -q "$D/b3-rbd-checkpoint.py" "$D/b3-rgw-checkpoint.py" "$D/b3-rados-checkpoint.py" "$D/b3-scheduler.py" root@$H:/root/
+scp -q "$D/b3-rbd-checkpoint.py" "$D/b3-rgw-checkpoint.py" "$D/b3-rados-checkpoint.py" "$D/b3-cephfs-checkpoint.py" "$D/b3-scheduler.py" root@$H:/root/
 on $H "set -e
   . /usr/local/lib/rv-env
   test -s /etc/ceph/rv-eval-secondary.state
@@ -19,7 +19,7 @@ on $H "set -e
   chown ceph:ceph \$K; chmod 600 \$K
   systemctl enable rv-ceph@rbd-mirror.node5 >/dev/null 2>&1; systemctl start rv-ceph@rbd-mirror.node5
   ceph osd pool ls | grep -qx b3hist || { ceph osd pool create b3hist 16 >/dev/null; ceph osd pool application enable b3hist rbd >/dev/null; }
-  [ -s /root/b3-schedule.json ] || echo '{\"rbd\": [], \"rgw\": [], \"rados\": []}' > /root/b3-schedule.json
+  [ -s /root/b3-schedule.json ] || echo '{\"rbd\": [], \"rgw\": [], \"rados\": [], \"cephfs\": []}' > /root/b3-schedule.json
   cat > /etc/systemd/system/b3-scheduler.service <<'EOU'
 [Unit]
 Description=B3 checkpoint scheduler (second cluster)

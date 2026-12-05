@@ -47,6 +47,13 @@ written by scripts/eval/baselines/rgw-users.sh)
       Overwrite whole objects (S3 has no partial writes): a legitimate write.
   rgw-read      --bucket B --manifest M.json [--endpoint URL] [--user U] --out R.json
 
+CephFS files (libcephfs, as client.admin; filesystem "cephfs")
+  cephfs-write  --dir /D --count N --size S [--seed K] --out M.json
+  cephfs-modify --dir /D --manifest M.json --fraction F [--seed K] --out M1.json
+      Overwrite part of some files in place (fsync): a legitimate write.
+  cephfs-read   --dir /D --manifest M.json --out R.json
+Manifest item names are paths relative to the directory.
+
 Checker
   check   --actual R.json --expect LABEL=M.json [--expect LABEL=M.json ...]
           [--destroyed NAMES.json] --out C.json
@@ -590,6 +597,96 @@ def cmd_rgw_read(a):
     print("%d of %d objects present" % (sum(1 for it in items.values() if it["exists"]), len(items)))
 
 
+# ---------------------------------------------------------------- CephFS
+
+def cephfs_mount():
+    import cephfs
+    fs = cephfs.LibCephFS(conffile=CONF)
+    fs.mount(filesystem_name=b"cephfs")
+    return fs
+
+
+def cfs_write(fs, path, data, off=0, trunc=True):
+    fd = fs.open(path.encode(), "w" if trunc else "r+", 0o644)
+    fs.write(fd, data, off)
+    fs.fsync(fd, 0)
+    fs.close(fd)
+
+
+def cfs_read(fs, path):
+    st = fs.stat(path.encode())
+    fd = fs.open(path.encode(), "r", 0)
+    out, off = [], 0
+    while off < st.st_size:
+        b = fs.read(fd, off, min(4 << 20, st.st_size - off))
+        if not b:
+            break
+        out.append(b)
+        off += len(b)
+    fs.close(fd)
+    return b"".join(out)
+
+
+def cmd_cephfs_write(a):
+    fs = cephfs_mount()
+    fs.mkdirs(a.dir.encode(), 0o755)
+    items = {}
+    t0 = now()
+    for i in range(a.count):
+        rel = "d%02d/f%05d" % (i % 8, i)
+        fs.mkdirs(("%s/d%02d" % (a.dir, i % 8)).encode(), 0o755)
+        d = data_for(a.seed, rel, 0, a.size)
+        cfs_write(fs, "%s/%s" % (a.dir, rel), d)
+        items[rel] = {"exists": True, "size": len(d), "sha256": sha(d), "ver": 0}
+    fs.unmount()
+    save(manifest("cephfs", {"dir": a.dir}, "writer", items, None, {"started": t0, "seed": a.seed}), a.out)
+    print("wrote %d files to %s" % (len(items), a.dir))
+
+
+def cmd_cephfs_modify(a):
+    fs = cephfs_mount()
+    base = load(a.manifest)
+    items = json.loads(json.dumps(base["items"]))
+    rng = random.Random("%s:cfsmod" % a.seed)
+    names = sorted(n for n, it in items.items() if it["exists"])
+    chosen = sorted(rng.sample(names, max(1, int(round(len(names) * a.fraction)))))
+    changes = []
+    for rel in chosen:
+        p = "%s/%s" % (a.dir, rel)
+        old = cfs_read(fs, p)
+        if sha(old) != items[rel]["sha256"]:
+            sys.exit("%s does not match the base manifest before the change" % rel)
+        off = rng.randrange(0, max(1, len(old)))
+        ln = min(65536, len(old) - off) or 1
+        patch = data_for(a.seed, rel, "ow%d" % off, ln)
+        cfs_write(fs, p, patch, off, trunc=False)
+        new = old[:off] + patch + old[off + ln:]
+        if cfs_read(fs, p) != new:
+            sys.exit("%s: read-back after the overwrite does not match" % rel)
+        items[rel] = {"exists": True, "size": len(new), "sha256": sha(new), "ver": "ow@%d+%d" % (off, ln)}
+        changes.append({"name": rel, "off": off, "len": ln, "acked": now()})
+    fs.unmount()
+    save(manifest("cephfs", {"dir": a.dir}, "writer", items, None,
+                  {"base": os.path.basename(a.manifest), "changes": changes}), a.out)
+    print("overwrote part of %d files" % len(changes))
+
+
+def cmd_cephfs_read(a):
+    import cephfs
+    fs = cephfs_mount()
+    exp = load(a.manifest)
+    items = {}
+    for rel in sorted(exp["items"]):
+        try:
+            d = cfs_read(fs, "%s/%s" % (a.dir, rel))
+            items[rel] = {"exists": True, "size": len(d), "sha256": sha(d)}
+        except cephfs.ObjectNotFound:
+            items[rel] = {"exists": False}
+    fs.unmount()
+    save(manifest("cephfs", {"dir": a.dir}, "readback", items, None), a.out)
+    print("%d of %d files present" % (sum(1 for it in items.values() if it["exists"]), len(items)))
+
+
 # ---------------------------------------------------------------- checker
 
 def cmd_check(a):
@@ -758,6 +855,28 @@ def main():
     p.add_argument("--user", default="wl")
     p.add_argument("--out", required=True)
     p.set_defaults(fn=cmd_rgw_read)
+
+    p = sp.add_parser("cephfs-write")
+    p.add_argument("--dir", required=True)
+    p.add_argument("--count", type=int, default=100)
+    p.add_argument("--size", type=int, default=65536)
+    p.add_argument("--seed", default="0")
+    p.add_argument("--out", required=True)
+    p.set_defaults(fn=cmd_cephfs_write)
+
+    p = sp.add_parser("cephfs-modify")
+    p.add_argument("--dir", required=True)
+    p.add_argument("--manifest", required=True)
+    p.add_argument("--fraction", type=float, default=0.1)
+    p.add_argument("--seed", default="1")
+    p.add_argument("--out", required=True)
+    p.set_defaults(fn=cmd_cephfs_modify)
+
+    p = sp.add_parser("cephfs-read")
+    p.add_argument("--dir", required=True)
+    p.add_argument("--manifest", required=True)
+    p.add_argument("--out", required=True)
+    p.set_defaults(fn=cmd_cephfs_read)
 
     p = sp.add_parser("check")
     p.add_argument("--actual", required=True)
