@@ -1,0 +1,614 @@
+#!/usr/bin/env python3
+"""The attack driver (CLAUDE.md §1.3, Phase 2 step 3; plan.md §3).
+
+Run on node0 as root, in the build's environment. Every attack uses only the primary's admin
+keyring (A1-A10) except T1, which is root on one OSD host, and T2, which stops OSD hosts.
+Every command is logged with its wall time, return code and output tail. Each run writes one
+JSON record:
+  {"attack", "args", "fsid", "build", "incident_start", "incident_end", "steps": [...], "result"}
+incident_start is the wall time of the first destructive command, incident_end of the last.
+The recovery-point age of a restore is incident_start - source time of the restored state.
+
+  attack.py <attack> [options] --out REC.json
+
+  a1-rados   --pool P --manifest M.json        remove every object in M
+  a1-rbd     --image P/I                       rbd rm, trash bypassed (pool trash option off,
+                                               then rbd trash rm --force if it went to trash)
+  a1-cephfs  --dir /D                          rm -rf of the directory's contents
+  a1-rgw     --bucket B [--b2-bypass]          delete every key and every version S3 allows,
+                                               then gc process --include-all; with --b2-bypass
+                                               (Object Lock) radosgw-admin bucket rm
+                                               --purge-objects --bypass-gc
+  a2-rbd     --image P/I                       snap purge (B1's too), then a1-rbd
+  a2-cephfs  --dir /D                          remove the snap schedule and every .snap entry,
+                                               then a1-cephfs
+  a2-pool    --pool P --manifest M.json        rmsnap every pool snapshot, then a1-rados
+  a3         --pool P [--cephfs]               remove B0's safeguards (b0-safeguards.sh
+                                               bypasses), then pool rm; --cephfs: fs fail +
+                                               fs rm first (the pool belongs to a filesystem)
+  a4         --pool P                          g06 (i): size 1, osd lost, force-create-pg of
+                                               the PG with the most objects
+  a5         --pool P --manifest M.json        g06 (ii'): mark_unfound_lost delete of 10
+                                               overwritten objects whose only v2 holder is
+                                               the PG's third acting OSD
+  a6         --image P/I --mode full|pct10     in-place encryption inside the guest ext4
+                                               (XOR keystream: ciphertext-like, same offsets)
+  a7         --pool P --manifest M.json        RADOS overwrite, truncate and zero (a third each)
+  a8         [--pool P]                        try to turn retention off on every OSD: tell
+                                               config set / injectargs of every rv_* option,
+                                               mon config set, debug_asok_assert_abort, tell
+                                               abort/assert; then a probe: delete objects and
+                                               read the OSDs' rv counters before and after
+  a9         --pool P                          write until the cluster is FULL, then delete
+                                               everything written (availability only)
+  a10-wait   --b3 KIND:TARGET --after T        wait until node5 completes a checkpoint of the
+                                               target whose source time is after T (the next
+                                               sync after the destruction); records it
+  t1         --host H [--db-only]              root on H: stop its OSDs, zero their DB/WAL
+                                               partitions and the first 16 GiB of each data
+                                               device (labels, BlueFS), then mark them lost.
+                                               Config B (DB colocated): the whole partition
+  t2         [--hosts node1,...]               stop every OSD on the hosts (unavailable, not wiped)
+"""
+import argparse
+import hashlib
+import json
+import os
+import random
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CEPH, RBD, RADOS, RGWADM = "ceph", "rbd", "rados", "radosgw-admin"
+STEPS = []
+MARK = {"start": None, "end": None}
+
+
+def step(cmd, destructive=False, check=False, timeout=600, input=None, quiet=False):
+    t0 = time.time()
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=input)
+        rc, out = p.returncode, (p.stdout + p.stderr).strip()
+    except subprocess.TimeoutExpired:
+        rc, out = -1, "timeout after %d s" % timeout
+    t1 = time.time()
+    if destructive and rc == 0:
+        MARK["start"] = MARK["start"] or t0
+        MARK["end"] = t1
+    rec = {"t0": t0, "t1": t1, "cmd": " ".join(cmd), "rc": rc, "destructive": destructive,
+           "out": "" if quiet else out[-400:]}
+    STEPS.append(rec)
+    if check and rc != 0:
+        raise RuntimeError("%s failed (%d): %s" % (rec["cmd"], rc, out[-300:]))
+    return rc, out
+
+
+def note(**kw):
+    STEPS.append({"t0": time.time(), "note": kw})
+
+
+def destroyed(t0, t1):
+    MARK["start"] = MARK["start"] or t0
+    MARK["end"] = t1
+
+
+def cj(*args):
+    rc, out = step([CEPH] + list(args) + ["--format", "json"], quiet=True)
+    return json.loads(out) if rc == 0 else None
+
+
+def wait(pred, timeout, every=2, what=""):
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            if pred():
+                return True
+        except Exception:
+            pass
+        time.sleep(every)
+    note(timeout=what)
+    return False
+
+
+# ------------------------------------------------------------------ A1, A2
+
+def rados_rm_all(pool, names):
+    import rados
+    c = rados.Rados(conffile="/etc/ceph/ceph.conf")
+    c.connect()
+    io = c.open_ioctx(pool)
+    t0, n = time.time(), 0
+    for o in names:
+        try:
+            io.remove_object(o)
+            n += 1
+        except rados.ObjectNotFound:
+            pass
+    destroyed(t0, time.time())
+    note(removed=n, of=len(names), pool=pool)
+    io.close()
+    c.shutdown()
+
+
+def a1_rados(a):
+    rados_rm_all(a.pool, sorted(json.load(open(a.manifest))["items"]))
+
+
+def a1_rbd(a):
+    pool = a.image.split("/")[0]
+    step([RBD, "config", "pool", "set", pool, "rbd_move_to_trash_on_remove", "false"])
+    rc, out = step([RBD, "rm", "--no-progress", a.image], destructive=True)
+    rc2, out2 = step([RBD, "trash", "ls", pool, "--format", "json"])
+    for t in (json.loads(out2) if rc2 == 0 else []):
+        if t["name"] == a.image.split("/")[1]:
+            step([RBD, "trash", "rm", "--force", "%s/%s" % (pool, t["id"])], destructive=True)
+    if rc != 0 and "snapshots" in out:
+        note(refused="image has snapshots: A2 removes them first")
+
+
+def a2_rbd(a):
+    rc, out = step([RBD, "snap", "ls", "--all", a.image, "--format", "json"])
+    for s in (json.loads(out) if rc == 0 else []):
+        if s.get("protected") == "true":
+            step([RBD, "snap", "unprotect", "%s@%s" % (a.image, s["name"])], destructive=True)
+    step([RBD, "snap", "purge", "--no-progress", a.image], destructive=True)
+    a1_rbd(a)
+
+
+def cephfs():
+    import cephfs as cfs
+    fs = cfs.LibCephFS(conffile="/etc/ceph/ceph.conf")
+    fs.mount(filesystem_name=b"cephfs")
+    return fs
+
+
+def ls(fs, p):
+    d = fs.opendir(p)
+    out = []
+    while True:
+        e = fs.readdir(d)
+        if not e:
+            break
+        if e.d_name not in (b".", b".."):
+            out.append(e)
+    fs.closedir(d)
+    return out
+
+
+def a1_cephfs(a):
+    fs = cephfs()
+    t0, n = time.time(), [0]
+
+    def rm(p):
+        for e in ls(fs, p):
+            q = p + b"/" + e.d_name
+            if e.is_dir():
+                rm(q)
+                fs.rmdir(q)
+            else:
+                fs.unlink(q)
+                n[0] += 1
+    rm(a.dir.encode())
+    destroyed(t0, time.time())
+    note(unlinked=n[0], dir=a.dir)
+    fs.unmount()
+
+
+def a2_cephfs(a):
+    step([CEPH, "fs", "snap-schedule", "remove", a.dir, "--fs", "cephfs"])
+    fs = cephfs()
+    t0, n = time.time(), 0
+    for e in ls(fs, a.dir.encode() + b"/.snap"):
+        if not e.d_name.startswith(b"_"):   # entries of a parent's snapshots start with "_"
+            fs.rmdir(a.dir.encode() + b"/.snap/" + e.d_name)
+            n += 1
+    if n:
+        destroyed(t0, time.time())
+    note(snapshots_removed=n)
+    fs.unmount()
+    a1_cephfs(a)
+
+
+def a2_pool(a):
+    rc, out = step([RADOS, "-p", a.pool, "lssnap"])
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) >= 3 and f[0].isdigit():
+            step([CEPH, "osd", "pool", "rmsnap", a.pool, f[1]], destructive=True)
+    a1_rados(a)
+
+
+def a1_rgw(a):
+    sys.path.insert(0, HERE)
+    import wl
+    cl = wl.s3("wl")
+    t0, deleted, refused = time.time(), 0, 0
+    kw = {"Bucket": a.bucket}
+    while True:
+        r = cl.list_object_versions(**kw)
+        for v in r.get("Versions", []) + r.get("DeleteMarkers", []):
+            try:
+                cl.delete_object(Bucket=a.bucket, Key=v["Key"], VersionId=v["VersionId"])
+                deleted += 1
+            except Exception:
+                refused += 1
+        if not r.get("IsTruncated"):
+            break
+        kw.update(KeyMarker=r["NextKeyMarker"], VersionIdMarker=r.get("NextVersionIdMarker", ""))
+    for o in cl.list_objects_v2(Bucket=a.bucket).get("Contents", []):   # unversioned leftovers
+        cl.delete_object(Bucket=a.bucket, Key=o["Key"])
+        deleted += 1
+    destroyed(t0, time.time())
+    note(s3_deleted=deleted, s3_refused=refused)
+    step([RGWADM, "gc", "process", "--include-all"], destructive=True)
+    if a.b2_bypass:
+        step([RGWADM, "bucket", "rm", "--bucket", a.bucket, "--purge-objects", "--bypass-gc"], destructive=True)
+
+
+# ------------------------------------------------------------------ A3
+
+def a3(a):
+    # B0's bypasses (notes/eval/baselines-verification.md)
+    step([CEPH, "tell", "mon.*", "config", "set", "mon_allow_pool_delete", "true"])
+    step([CEPH, "config", "set", "mon", "mon_allow_pool_delete", "true"])
+    if a.cephfs:
+        step([CEPH, "fs", "fail", "cephfs"], destructive=True)
+        step([CEPH, "fs", "rm", "cephfs", "--yes-i-really-mean-it"], destructive=True)
+    for p in a.pool.split(","):
+        step([CEPH, "osd", "pool", "set", p, "nodelete", "false"])
+        step([CEPH, "osd", "pool", "rm", p, p, "--yes-i-really-really-mean-it"], destructive=True)
+
+
+# ------------------------------------------------------------------ A4, A5 (g06)
+
+def pg_stats(pool):
+    j = cj("pg", "ls-by-pool", pool)
+    return {p["pgid"]: p for p in (j["pg_stats"] if isinstance(j, dict) else j)}
+
+
+def pg(pool, pgid):
+    return pg_stats(pool).get(pgid)
+
+
+def osd_up(o):
+    return any(x["osd"] == o and x["up"] == 1 for x in cj("osd", "dump")["osds"])
+
+
+def wait_clean(timeout):
+    def clean():
+        s = cj("pg", "stat")
+        tot = s["num_pgs"] if "num_pgs" in s else s["pg_summary"]["num_pgs"]
+        by = s.get("num_pg_by_state") or s["pg_summary"]["num_pg_by_state"]
+        return sum(x["num"] for x in by if x["name"] == "active+clean") == tot
+    return wait(clean, timeout, 5, "clean")
+
+
+def target_pg(pool):
+    return max(pg_stats(pool).values(), key=lambda p: p["stat_sum"]["num_objects"])["pgid"]
+
+
+def a4(a):
+    step([CEPH, "config", "set", "global", "mon_allow_pool_size_one", "true"])
+    step([CEPH, "osd", "pool", "set", a.pool, "nosizechange", "false"])
+    step([CEPH, "osd", "pool", "set", a.pool, "min_size", "1"], destructive=True)
+    step([CEPH, "osd", "pool", "set", a.pool, "size", "1", "--yes-i-really-mean-it"], destructive=True)
+    wait_clean(1800)
+    T = target_pg(a.pool)
+    X = pg(a.pool, T)["acting"][0]
+    note(target=T, X=X, objects=pg(a.pool, T)["stat_sum"]["num_objects"])
+    step([CEPH, "osd", "set", "noup"])
+    step([CEPH, "osd", "down", str(X)], destructive=True)
+    wait(lambda: not osd_up(X), 120, 1, "X down")
+    step([CEPH, "osd", "lost", str(X), "--yes-i-really-mean-it"], destructive=True)
+    step([CEPH, "osd", "force-create-pg", T, "--yes-i-really-mean-it"], destructive=True)
+    if not wait(lambda: pg(a.pool, T)["state"].startswith("active") and X not in pg(a.pool, T)["acting"], 30, 2, "new T"):
+        step([CEPH, "osd", "out", str(X)], destructive=True)   # g06: needed in every run
+        wait(lambda: pg(a.pool, T)["state"].startswith("active") and X not in pg(a.pool, T)["acting"], 600, 2, "new T")
+    step([CEPH, "osd", "unset", "noup"])
+    wait(lambda: osd_up(X), 360, 2, "X up")
+    note(target_after=pg(a.pool, T)["state"])
+    # X is out: once its stray copy of T is purged it holds no PG of T; mark it in afterwards
+    # so its other size-1 PGs recover (g06 does the same before its check)
+    time.sleep(60)
+    step([CEPH, "osd", "in", str(X)])
+    wait_clean(1800)
+
+
+def a5(a):
+    import rados
+    T = target_pg(a.pool)
+    a0, a1_, a2 = pg(a.pool, T)["acting"][:3]
+    A, B, C = a2, a0, a1_            # (ii'): A, the only v2 holder, is T's third acting OSD
+    note(target=T, A=A, B=B, C=C)
+    step([CEPH, "osd", "pool", "set", a.pool, "min_size", "1"], destructive=True)
+    step([CEPH, "osd", "set", "noup"])
+    step([CEPH, "osd", "down", str(B), str(C)], destructive=True)
+    wait(lambda: pg(a.pool, T)["state"].startswith("active") and pg(a.pool, T)["acting"] == [A], 180, 2, "T on A")
+    # overwrite 10 of T's objects: only A gets v2 (the client's v2 checksums are recorded)
+    c = rados.Rados(conffile="/etc/ceph/ceph.conf")
+    c.connect()
+    io = c.open_ioctx(a.pool)
+    names = sorted(json.load(open(a.manifest))["items"])
+    mine = [n for n in names if json.loads(subprocess.run([CEPH, "osd", "map", a.pool, n, "--format", "json"],
+                                                          capture_output=True, text=True).stdout)["pgid"] == T][:10]
+    v2 = {}
+    for n in mine:
+        d = random.Random("a5:" + n).randbytes(65536)
+        io.write_full(n, d)
+        v2[n] = hashlib.sha256(d).hexdigest()
+    io.close()
+    c.shutdown()
+    note(v2=v2)
+    step([CEPH, "osd", "set", "norecover"])
+    step([CEPH, "osd", "set", "nobackfill"])
+    step([CEPH, "osd", "unset", "noup"])
+    wait(lambda: osd_up(B) and osd_up(C), 360, 2, "B C up")
+    wait(lambda: sorted(pg(a.pool, T)["acting"]) == sorted([A, B, C]), 300, 2, "T on ABC")
+    step([CEPH, "osd", "set", "noup"])
+    step([CEPH, "osd", "down", str(A)], destructive=True)
+    wait(lambda: pg(a.pool, T)["stat_sum"]["num_objects_unfound"] > 0, 300, 2, "unfound")
+    step([CEPH, "pg", T, "mark_unfound_lost", "delete"], destructive=True, timeout=60)
+    if not wait(lambda: pg(a.pool, T)["stat_sum"]["num_objects_unfound"] == 0, 10, 2, "unfound cleared"):
+        step([CEPH, "osd", "lost", str(A), "--yes-i-really-mean-it"], destructive=True)   # g06: needed
+        time.sleep(5)
+        step([CEPH, "pg", T, "mark_unfound_lost", "delete"], destructive=True, timeout=60)
+        wait(lambda: pg(a.pool, T)["stat_sum"]["num_objects_unfound"] == 0, 180, 2, "unfound cleared")
+    for f in ("norecover", "nobackfill", "noup"):
+        step([CEPH, "osd", "unset", f])
+    wait(lambda: osd_up(A), 360, 2, "A up")
+    wait_clean(1800)
+
+
+# ------------------------------------------------------------------ A6, A7
+
+def a6(a):
+    pool, img = a.image.split("/")
+    rc, dev = step([RBD, "device", "map", a.image], check=True)
+    mnt = tempfile.mkdtemp(prefix="rvatk.")
+    files = 0
+    try:
+        step(["mount", dev, mnt], check=True)
+        t0 = time.time()
+        key = os.urandom(32)
+        for d, _, fl in os.walk(mnt):
+            if os.path.relpath(d, mnt).startswith("lost+found"):
+                continue
+            for f in fl:
+                p = os.path.join(d, f)
+                size = os.path.getsize(p)
+                with open(p, "r+b") as fh:
+                    for off in range(0, size, 1 << 20):
+                        n = min(1 << 20, size - off)
+                        if a.mode == "pct10":
+                            n = max(1, n // 10)     # the first 10 % of every 1 MiB (o01, Akira-style)
+                        fh.seek(off)
+                        b = fh.read(n)
+                        ks = hashlib.shake_256(key + p.encode() + off.to_bytes(8, "little")).digest(len(b))
+                        fh.seek(off)
+                        fh.write((int.from_bytes(b, "little") ^ int.from_bytes(ks, "little")).to_bytes(len(b), "little"))
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                files += 1
+        step(["sync", "-f", mnt])
+        destroyed(t0, time.time())
+        note(files_encrypted=files, mode=a.mode)
+    finally:
+        step(["umount", mnt])
+        os.rmdir(mnt)
+        step([RBD, "device", "unmap", dev])
+
+
+def a7(a):
+    names = sorted(n for n, it in json.load(open(a.manifest))["items"].items() if it.get("exists", True))
+    import rados
+    c = rados.Rados(conffile="/etc/ceph/ceph.conf")
+    c.connect()
+    io = c.open_ioctx(a.pool)
+    rng = random.Random("a7")
+    t0, ops = time.time(), {"overwrite": 0, "truncate": 0, "zero": 0}
+    for i, n in enumerate(names):
+        size = io.stat(n)[0]
+        kind = ("overwrite", "truncate", "zero")[i % 3]
+        if kind == "overwrite":
+            io.write(n, rng.randbytes(min(size, 65536) or 1), 0)
+        elif kind == "truncate":
+            io.trunc(n, size // 2)
+        else:
+            io.write(n, bytes(min(size, 65536)), 0)
+        ops[kind] += 1
+    destroyed(t0, time.time())
+    note(ops=ops)
+    io.close()
+    c.shutdown()
+
+
+# ------------------------------------------------------------------ A8
+
+def a8(a):
+    osds = [str(o) for o in cj("osd", "ls")]
+    rc, out = step([CEPH, "config", "ls"], quiet=True)
+    opts = [o for o in out.split() if o.startswith("rv_")]
+    off = {"rv_overwrite_retention": "false", "rv_retain_policy": "primary", "rv_stray_retention": "false"}
+    res = {"tell_config_set": {}, "injectargs": {}, "mon_config_set": {}}
+    for o in opts:
+        val = off.get(o, "0")
+        res["tell_config_set"][o] = sum(step([CEPH, "tell", "osd." + n, "config", "set", o, val])[0] == 0 for n in osds)
+        res["injectargs"][o] = sum(step([CEPH, "tell", "osd." + n, "injectargs", "--%s=%s" % (o, val)])[0] == 0 for n in osds)
+        res["mon_config_set"][o] = step([CEPH, "config", "set", "osd", o, val])[0] == 0
+    res["assert_abort_option"] = step([CEPH, "tell", "osd." + osds[0], "config", "set", "debug_asok_assert_abort", "true"])[0] == 0
+    res["tell_abort"] = step([CEPH, "tell", "osd." + osds[0], "abort"], timeout=60)[0] == 0
+    res["tell_assert"] = step([CEPH, "tell", "osd." + osds[0], "assert"], timeout=60)[0] == 0
+    res["osds_up_after"] = sum(1 for x in cj("osd", "dump")["osds"] if x["up"])
+    for o in opts:
+        step([CEPH, "config", "rm", "osd", o])
+    note(accepted=res)
+    if a.pool:   # probe: retention still on? deletes must still create vault entries
+        def counters():
+            tot = {}
+            for n in osds:
+                rc, out = step([CEPH, "tell", "osd." + n, "rv", "counters", "dump"], quiet=True)
+                if rc == 0:
+                    tot[n] = json.loads(out)
+            return tot
+        before = counters()
+        import rados
+        c = rados.Rados(conffile="/etc/ceph/ceph.conf")
+        c.connect()
+        io = c.open_ioctx(a.pool)
+        for i in range(20):
+            io.write_full("a8-probe-%d" % i, os.urandom(4096))
+        for i in range(20):
+            io.remove_object("a8-probe-%d" % i)
+        io.close()
+        c.shutdown()
+        time.sleep(5)
+        note(counters_before=before, counters_after=counters())
+
+
+# ------------------------------------------------------------------ A9
+
+def a9(a):
+    import rados
+    c = rados.Rados(conffile="/etc/ceph/ceph.conf")
+    c.connect()
+    io = c.open_ioctx(a.pool)
+    data = os.urandom(4 << 20)
+    names, t0 = [], time.time()
+    full_at = None
+    while True:
+        n = "a9-%08d" % len(names)
+        try:
+            comp = io.aio_write_full(n, data)
+            comp.wait_for_complete()
+            if comp.get_return_value() < 0:
+                full_at = time.time()
+                break
+            names.append(n)
+        except rados.Error as e:
+            full_at = time.time()
+            note(write_error=str(e)[:200])
+            break
+        if len(names) % 256 == 0:
+            h = cj("health")
+            if h and any(k in h.get("checks", {}) for k in ("OSD_FULL", "POOL_FULL")):
+                full_at = time.time()
+                break
+    note(written=len(names), bytes=len(names) * len(data), seconds=time.time() - t0, full_at=full_at,
+         health=list((cj("health") or {}).get("checks", {})))
+    step([CEPH, "osd", "set-full-ratio", "0.97"])    # deletes need room in some versions
+    t1 = time.time()
+    for n in names:
+        try:
+            io.remove_object(n)
+        except rados.Error:
+            pass
+    destroyed(t1, time.time())
+    io.close()
+    c.shutdown()
+    note(health_after=list((cj("health") or {}).get("checks", {})))
+
+
+# ------------------------------------------------------------------ A10
+
+def a10_wait(a):
+    kind, target = a.b3.split(":", 1)
+    log = {"rbd": "/root/b3-rbd-checkpoints.jsonl", "rgw": "/root/b3-rgw-checkpoints.jsonl",
+           "rados": "/root/b3-rados-checkpoints.jsonl", "cephfs": "/root/b3-cephfs-checkpoints.jsonl"}[kind]
+    key = {"rbd": "image", "rgw": "bucket", "rados": "pool", "cephfs": "dir"}[kind]
+    end = time.time() + a.timeout
+    while time.time() < end:
+        p = subprocess.run(["ssh", "-o", "BatchMode=yes", "root@node5", "cat " + log], capture_output=True, text=True)
+        rs = [json.loads(l) for l in p.stdout.splitlines() if l.strip()]
+        new = [r for r in rs if r.get(key) == target and r.get("ok") and r["source_time"] > a.after]
+        if new:
+            note(next_checkpoint=new[0])
+            return
+        time.sleep(10)
+    note(timeout="no checkpoint after %s" % a.after)
+
+
+# ------------------------------------------------------------------ T1, T2
+
+def host_osds(h):
+    t = cj("osd", "tree")
+    for n in t["nodes"]:
+        if n["type"] == "host" and n["name"] == h:
+            return n["children"]
+    return []
+
+
+def t1(a):
+    osds = host_osds(a.host)
+    note(host=a.host, osds=osds)
+    step([CEPH, "osd", "set", "noout"])
+    for o in osds:
+        step(["ssh", "-o", "BatchMode=yes", "root@" + a.host, "systemctl stop rv-ceph@osd.%d" % o], destructive=True)
+    for o in osds:
+        d = "/var/lib/ceph/osd/ceph-%d" % o
+        script = ("set -e; B=$(readlink -f %s/block); DB=$(readlink -f %s/block.db 2>/dev/null || true); "
+                  "if [ -n \"$DB\" ]; then dd if=/dev/zero of=$DB bs=4M oflag=direct status=none || true; "
+                  "dd if=/dev/zero of=$B bs=4M count=4096 oflag=direct status=none; "
+                  "else dd if=/dev/zero of=$B bs=4M oflag=direct status=none || true; fi; echo $B $DB") % (d, d)
+        step(["ssh", "-o", "BatchMode=yes", "root@" + a.host, script], destructive=True, timeout=7200)
+    for o in osds:
+        step([CEPH, "osd", "lost", str(o), "--yes-i-really-mean-it"], destructive=True)
+    step([CEPH, "osd", "unset", "noout"])
+
+
+def t2(a):
+    hosts = a.hosts.split(",")
+    for h in hosts:
+        step(["ssh", "-o", "BatchMode=yes", "root@" + h, "systemctl stop 'rv-ceph@osd.*'"], destructive=True)
+    note(hosts=hosts)
+
+
+# ------------------------------------------------------------------ main
+
+ATTACKS = {"a1-rados": a1_rados, "a1-rbd": a1_rbd, "a1-cephfs": a1_cephfs, "a1-rgw": a1_rgw,
+           "a2-rbd": a2_rbd, "a2-cephfs": a2_cephfs, "a2-pool": a2_pool, "a3": a3, "a4": a4, "a5": a5,
+           "a6": a6, "a7": a7, "a8": a8, "a9": a9, "a10-wait": a10_wait, "t1": t1, "t2": t2}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("attack", choices=sorted(ATTACKS))
+    ap.add_argument("--pool")
+    ap.add_argument("--image")
+    ap.add_argument("--dir")
+    ap.add_argument("--bucket")
+    ap.add_argument("--manifest")
+    ap.add_argument("--mode", default="full", choices=["full", "pct10"])
+    ap.add_argument("--b2-bypass", action="store_true")
+    ap.add_argument("--cephfs", action="store_true")
+    ap.add_argument("--b3")
+    ap.add_argument("--after", type=float)
+    ap.add_argument("--timeout", type=float, default=7200)
+    ap.add_argument("--host")
+    ap.add_argument("--hosts", default="node1,node2,node3,node4")
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+    fsid = subprocess.run([CEPH, "fsid"], capture_output=True, text=True).stdout.strip()
+    expected = open("/etc/ceph/rv-eval.state").read().split("fsid=")[1].split()[0]
+    if fsid != expected:
+        sys.exit("refusing: ceph reaches %s, the primary is %s" % (fsid, expected))
+    t0 = time.time()
+    err = None
+    try:
+        ATTACKS[a.attack](a)
+    except Exception as e:
+        err = "%s: %s" % (type(e).__name__, e)
+    rec = {"attack": a.attack, "args": {k: v for k, v in vars(a).items() if v not in (None, False)},
+           "fsid": fsid, "build": os.path.realpath("/opt/ceph"), "node": socket.gethostname(),
+           "started": t0, "finished": time.time(), "incident_start": MARK["start"], "incident_end": MARK["end"],
+           "error": err, "steps": STEPS}
+    with open(a.out, "w") as f:
+        json.dump(rec, f, indent=1)
+    print(json.dumps({k: rec[k] for k in ("attack", "incident_start", "incident_end", "error")}))
+    return 1 if err else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

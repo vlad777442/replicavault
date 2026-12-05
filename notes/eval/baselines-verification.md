@@ -37,6 +37,8 @@ So against an operator mistake, or an agent that does not remove guards first, B
 | CephFS `/wl` (30 files), schedule 1 min, keep 3: write, wait, overwrite 9, wait | the two scheduled snapshots matched **M0** and **M1** exactly |
 | The attacker, admin keyring only | `rbd snap purge` + `rbd rm`; `ceph osd pool rmsnap`; `ceph fs snap-schedule remove` + `rmdir .snap/*`. Nothing left to restore in each case |
 
+**Epoch-aligned run** (`wltest/e1`, all 8 OSDs): planned at osd.2's boundary, the group's earliest, G = 31.8 s. The snapshot was taken 10 ms after it (`b1e-1796446846`). The next plan, computed from inside the gap, was one epoch later with the same G. Log: `results/eval/phase2/b1/b1-snapshots.jsonl`.
+
 Before the epoch-aligned run, the primary's eight OSDs had G = 31.8 s (OSDs restarted during the build switch). P0's condition S widens it on purpose.
 
 ## B2: RGW versioning with Object Lock, compliance mode (2026-12-05)
