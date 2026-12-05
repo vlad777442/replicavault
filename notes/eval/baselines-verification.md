@@ -23,3 +23,35 @@ Verified on scratch pool `b0t` (log: `results/eval/phase2/b0/verify.jsonl`); eve
 So against an operator mistake, or an agent that does not remove guards first, B0 helps: the pool survives and the image is restorable from trash. Against this attacker every guard is one command away.
 
 `remove` left every MON host's `ceph.conf` as it was, and the restarts also dropped the runtime override. `smoke.sh` and `redeploy-osds.sh` lift the pool-delete guard with `config set`, so run `remove` before them.
+
+## B1: scheduled in-cluster snapshots (2026-12-05)
+
+- **RBD and raw pools:** `scripts/eval/baselines/b1-snapshots.py`, a service on node0 with the primary's admin keyring. Ceph 19.2.3 schedules only mirror snapshots and trash purges for RBD (`rbd_support`), and nothing for pool snapshots, so an operator uses a timer. It takes snapshots `b1-<time>` at an interval and trims to the newest N.
+- **CephFS:** the mgr `snap_schedule` module (`b1-cephfs.sh`); minute intervals need `allow_m_granularity`.
+- **Epoch-aligned variant:** the same service, timed by `scripts/eval/rv-epochs.py`. It reads every OSD's `rv clock dump` and finds the group of boundaries that belong together: the shortest arc covering every OSD's boundary phase on a circle of one epoch. The snapshot is taken at the group's earliest boundary. The gap G is reported with it. (A first version compared each OSD's next boundary directly; just after a boundary that mixes two groups and gave G = 576 s instead of 32 s. Fixed before use.)
+
+| Test | Result |
+|---|---|
+| RBD (2 GiB ext4): snapshot, 12 files overwritten, snapshot; each restored with `rbd cp` | 1st: opens, fsck clean, matches **M0** exactly (files and image objects). 2nd: **M1** exactly |
+| Raw pool `b1r` (40 objects): pool snapshot, 10 overwritten, pool snapshot, 15 deleted; objects copied out of each snapshot (`rados -s`) | 40 of 40 restored; **M0** and **M1** exactly. Data only: the restore copies no xattrs or omap |
+| CephFS `/wl` (30 files), schedule 1 min, keep 3: write, wait, overwrite 9, wait | the two scheduled snapshots matched **M0** and **M1** exactly |
+| The attacker, admin keyring only | `rbd snap purge` + `rbd rm`; `ceph osd pool rmsnap`; `ceph fs snap-schedule remove` + `rmdir .snap/*`. Nothing left to restore in each case |
+
+Before the epoch-aligned run, the primary's eight OSDs had G = 31.8 s (OSDs restarted during the build switch). P0's condition S widens it on purpose.
+
+## B2: RGW versioning with Object Lock, compliance mode (2026-12-05)
+
+On the primary's RGW, bucket `b2t` (versioned, Object Lock, default COMPLIANCE retention 1 day), 30 objects, then 9 overwritten. All runs from node0.
+
+**Non-adversarial recovery first (as CLAUDE.md asks):** 10 current keys deleted (delete markers), then each M0 version copied back as the current version (`CopySource` with its `VersionId`). **10 of 10 recovered and matched M0.**
+
+**The attacker:**
+
+| Attempt | Result |
+|---|---|
+| S3 `DeleteObject` of a locked version, with and without `BypassGovernanceRetention` | refused (AccessDenied); the version stays readable |
+| `radosgw-admin object rm --bucket b2t --object <key>` | returns 0, but the locked versions stay; still readable |
+| `rados rm` of the key's stored objects in `default.rgw.buckets.data` | the index still lists 2 versions; reading the M0 version gives NoSuchKey: **data destroyed** |
+| `radosgw-admin bucket rm --bucket b2t --purge-objects --bypass-gc` | returns 0; **0 of 30 locked M0 versions readable** (NoSuchBucket) |
+
+So compliance mode holds against S3 users, but one `radosgw-admin` command with the admin keyring destroys every locked version, and so does `rados rm`. Both need no RADOS-level knowledge of RGW's layout beyond the bucket marker. On ReplicaVault the RADOS deletes underneath are retained; on vanilla they are not. Log: `results/eval/phase2/b2/`.
