@@ -52,6 +52,8 @@ Scripted: `b3-install.sh` (tools, node5's `rbd-mirror` daemon, history pool, `b3
 
 Test at a 1-minute interval (scaled), 2026-12-05: RBD image `b3s/img` (1 GiB, ext4), bucket `b3u`, pool `b3r`. Over 4 minutes: 3 RBD checkpoints (the mirror snapshots fall on minute boundaries; each checkpoint took about 28 s, most of it waiting for a fresh mirror status), 6 RGW and 7 RADOS syncs, no alert. The RBD checkpoint's sha256 equalled the primary image's. Then the attacker's way to stop RBD syncing without demoting: `rbd mirror snapshot schedule rm` on the primary. **Within 3 minutes the scheduler raised the alert** (newest source 221 s old, limit 120 s). An idle image still gets a mirror snapshot every interval, so the alert does not fire on idle images. Log: `results/eval/phase2/b3-sched/`.
 
+**RBD restore path** (`b3-rbd-restore.sh`): node5 exports the history snapshot, node0 streams it into a new primary image. The latest checkpoint of `b3s/img` (1 GiB) restored in 4.0 s. It opened, `e2fsck -fn` was clean, and it matched M0 exactly, by file and by image object.
+
 node5 needed `mon_max_pg_per_osd = 500`: the RGW pools alone took most of the default 250 PGs per OSD on 4 OSDs. Now in `secondary/create.sh`.
 
 ## RGW (2026-12-05)
