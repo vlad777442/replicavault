@@ -31,6 +31,7 @@ auth_allow_insecure_global_id_reclaim = false
 osd_crush_chooseleaf_type = 0
 osd_pool_default_size = 3
 osd_pool_default_min_size = 2
+mon_max_pg_per_osd = 500
 log_to_file = true
 [osd]
 osd_objectstore = bluestore

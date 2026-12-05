@@ -24,7 +24,13 @@ Ceph 19.2.3 release builds, 2026-12-04. Primary (`183e4885…`, rc) and the seco
 
 `scripts/eval/baselines/b3-rbd-checkpoint.py`, run on node5 after a sync. It writes only changed 4 MiB blocks into `b3hist/<pool>.<image>` and snapshots it. Cost in the test: 52–64 MiB per checkpoint of a 256 MiB image. `source_time` is the primary's snapshot time, from mirror status; `completed` is when the copy finished. Each checkpoint reads the whole image once, on node5 only.
 
-Still to do: run it on a schedule, and detect a stopped sync (V2b).
+## Schedules and stopped-sync detection (2026-12-05)
+
+Scripted: `b3-install.sh` (tools, node5's `rbd-mirror` daemon, history pool, `b3-scheduler.service`), `b3-rbd-setup.sh` (one-way peer bootstrap per pool; per image, snapshot mirroring and the primary's `rbd mirror snapshot schedule`), `b3-rgw-setup.sh`, `b3-rados-setup.sh`. The scheduler on node5 checkpoints RBD after every newly completed mirror snapshot, and runs the RGW and RADOS syncs at their interval. `b3-scheduler.py status` raises an alert for any target whose newest checkpoint is older than two intervals.
+
+Test at a 1-minute interval (scaled), 2026-12-05: RBD image `b3s/img` (1 GiB, ext4), bucket `b3u`, pool `b3r`. Over 4 minutes: 3 RBD checkpoints (the mirror snapshots fall on minute boundaries; each checkpoint took about 28 s, most of it waiting for a fresh mirror status), 6 RGW and 7 RADOS syncs, no alert. The RBD checkpoint's sha256 equalled the primary image's. Then the attacker's way to stop RBD syncing without demoting: `rbd mirror snapshot schedule rm` on the primary. **Within 3 minutes the scheduler raised the alert** (newest source 221 s old, limit 120 s). An idle image still gets a mirror snapshot every interval, so the alert does not fire on idle images. Log: `results/eval/phase2/b3-sched/`.
+
+node5 needed `mon_max_pg_per_osd = 500`: the RGW pools alone took most of the default 250 PGs per OSD on 4 OSDs. Now in `secondary/create.sh`.
 
 ## RGW (2026-12-05)
 
@@ -53,4 +59,4 @@ The raw-RADOS cells of E1 and E5 can therefore include B3, not RV only.
 
 ## State left behind
 
-Empty pools `v1test` (both clusters) and `b3hist` (node5); RGW on node4 and node5 with users `wl`, `b3reader` (primary) and `b3vault` (node5); buckets `b3t` (deleted) and `b3u` on the primary; locked buckets `b3-b3t`, `b3-b3u` on node5 (locked for 7 days, removed only with node5's pools); pools `wltest`, `b3r` and its two restore pools on the primary; `client.b3export` (read-only, pool `b3r`) and its key on node5 in `/etc/ceph/primary/`; locked bucket `b3-rados` on node5; the mirroring peer, `client.node5` and the running `rv-ceph@rbd-mirror.node5`. The primary is redeployed before P0.
+Empty pools `v1test` (both clusters) and `b3hist` (node5); RGW on node4 and node5 with users `wl`, `b3reader` (primary) and `b3vault` (node5); buckets `b3t` (deleted) and `b3u` on the primary; locked buckets `b3-b3t`, `b3-b3u` on node5 (locked for 7 days, removed only with node5's pools); pools `wltest`, `b3r` and its two restore pools, `b3s` (mirrored; schedule removed) on the primary; `b3-scheduler.service` running on node5 with an empty schedule; `client.b3export` (read-only, pool `b3r`) and its key on node5 in `/etc/ceph/primary/`; locked bucket `b3-rados` on node5; the mirroring peer, `client.node5` and the running `rv-ceph@rbd-mirror.node5`. The primary is redeployed before P0.
