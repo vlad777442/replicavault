@@ -130,6 +130,10 @@ def load_record(e, ident):
     rec["existed0"] = read_attr(e, "rv.ow.existed0") == "1"
     rec["epoch_seconds"] = int(read_attr(e, "rv.ow.epoch_seconds") or 0)
     rec["start"] = rec["epoch"] * rec["epoch_seconds"]
+    rec["tie"] = 0
+    wall = read_attr(e, "rv.ow.start_vt")  # rv_epoch_clock=wall: the number is no vault time
+    if wall:
+        rec["start"], rec["tie"] = int(wall) / 1e9, rec["epoch"]
     d, h, c, sr = [], [], [], []
     od = os.path.join(e, "omap")
     if os.path.isdir(od):
@@ -184,7 +188,7 @@ def snap_hex(who):
 
 
 def newest_first(recs):
-    return sorted(recs, key=lambda r: (r["start"], r["nid"]), reverse=True)
+    return sorted(recs, key=lambda r: (r["start"], r["tie"], r["nid"]), reverse=True)
 
 
 class Restorer:

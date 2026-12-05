@@ -130,7 +130,7 @@ def build(items, pol, legacy_vt):
                 it["vt"] = vt_of(a.get("rv.vt"), legacy_vt)
                 if not it["es"]:
                     it["vt"] = NEVER
-                it["order"] = it["epoch"] * it["es"] * NS
+                it["order"] = int(a.get("rv.ow.start_vt") or it["epoch"] * it["es"] * NS)
                 it["role"] = a.get("rv.role", "")
                 it["rerecord"] = a.get("rv.ow.cid", "") == "meta"
             elif name.startswith("rv1_"):
@@ -195,7 +195,7 @@ def build(items, pol, legacy_vt):
                 x["expiry"] = grp
             run, i = grp, j
     for it in out.values():
-        hold = (it["epoch"] + 2) * it["es"] * NS if it["kind"] == "record" else 0
+        hold = it["order"] + 2 * it["es"] * NS if it["kind"] == "record" else 0
         it["due"] = max(it["expiry"], hold)
     return out
 
