@@ -1,0 +1,396 @@
+From 5e6fde57e6cd93aa4f1584f4077a9b6b8cc9a0c3 Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Fri, 4 Dec 2026 18:51:42 -0600
+Subject: [PATCH 2/2] replicavault: rv_epoch_clock=wall numbers epochs from the
+ wall clock (default vault)
+
+Candidate fix for the per-OSD epoch phases P0 examines (D3). Off by default:
+epochs, records and release are unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZGyziVL3WojD7zARTG
+---
+ src/common/options/global.yaml.in  | 16 ++++++++
+ src/os/ObjectStore.h               |  1 +
+ src/os/RVReclaim.cc                | 10 ++++-
+ src/os/bluestore/BlueStore.cc      | 51 ++++++++++++++++++++++---
+ src/os/bluestore/BlueStore.h       |  9 ++++-
+ src/os/bluestore/rv_clock.h        | 41 ++++++++++++++++++++
+ src/osd/OSD.cc                     |  1 +
+ src/test/objectstore/store_test.cc | 61 +++++++++++++++++++++++++++++-
+ 8 files changed, 179 insertions(+), 11 deletions(-)
+
+diff --git a/src/common/options/global.yaml.in b/src/common/options/global.yaml.in
+index bba7b03..870f6dd 100644
+--- a/src/common/options/global.yaml.in
++++ b/src/common/options/global.yaml.in
+@@ -5105,6 +5105,22 @@ options:
+   flags:
+   - startup
+   with_legacy: false
++- name: rv_epoch_clock
++  type: str
++  level: dev
++  desc: ReplicaVault - what numbers the epochs of overwrite records
++  long_desc: vault numbers them from each OSD's vault clock, so their
++    boundaries differ between OSDs. wall numbers them from the wall clock, so
++    OSDs with synchronized clocks share boundaries; an epoch number never goes
++    back, and an epoch lasts at most rv_epoch_seconds of vault time. Expiry
++    uses the vault clock either way. Read once at mount.
++  default: vault
++  enum_values:
++  - vault
++  - wall
++  flags:
++  - startup
++  with_legacy: false
+ - name: rv_retain_policy
+   type: str
+   level: dev
+diff --git a/src/os/ObjectStore.h b/src/os/ObjectStore.h
+index b40a879..7f1601a 100644
+--- a/src/os/ObjectStore.h
++++ b/src/os/ObjectStore.h
+@@ -504,6 +504,7 @@ public:
+     uint64_t epoch = 0;		///< current overwrite-record epoch
+     uint64_t epoch_seconds = 0;
+     uint64_t epoch_min = 0;	///< lowest epoch a new record may use
++    bool epoch_wall = false;	///< epochs are numbered from the wall clock
+   };
+   virtual int rv_clock_info(rv_clock_info_t *info) { return -EOPNOTSUPP; }
+ 
+diff --git a/src/os/RVReclaim.cc b/src/os/RVReclaim.cc
+index 2b79f0f..5e097de 100644
+--- a/src/os/RVReclaim.cc
++++ b/src/os/RVReclaim.cc
+@@ -169,6 +169,9 @@ int Reclaimer::scan_meta(ObjectStore::CollectionHandle &mch,
+ 	it.epoch_seconds = num(attr(a, "rv.ow.epoch_seconds"));
+ 	set_vt(&it, vt_found, vt, legacy_vt);
+ 	it.order = it.epoch * it.epoch_seconds * NS;
++	if (string s = attr(a, "rv.ow.start_vt"); !s.empty()) {
++	  it.order = num(s);	// rv_epoch_clock=wall
++	}
+ 	if (it.vt != VT_NEVER && !it.epoch_seconds) {
+ 	  it.vt = VT_NEVER;	// not a record this build understands
+ 	}
+@@ -504,8 +507,11 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+ 
+   // Releasable: due, not frozen, not a record of the current or previous
+   // epoch, and every older item of its chain releasable too
+-  const uint64_t epoch_floor =
+-    (ci.epoch > 0 ? ci.epoch - 1 : 0) * ci.epoch_seconds * NS;
++  // (wall-numbered epochs: until two epoch lengths after its start)
++  const uint64_t two = 2 * ci.epoch_seconds * NS;
++  const uint64_t epoch_floor = ci.epoch_wall
++    ? (now > two ? now - two : 0)
++    : (ci.epoch > 0 ? ci.epoch - 1 : 0) * ci.epoch_seconds * NS;
+   vector<const ReclaimItem*> v;
+   for (auto &it : items) {
+     if (it.vt == VT_NEVER) {
+diff --git a/src/os/bluestore/BlueStore.cc b/src/os/bluestore/BlueStore.cc
+index f16fd40..0470b11 100644
+--- a/src/os/bluestore/BlueStore.cc
++++ b/src/os/bluestore/BlueStore.cc
+@@ -9360,6 +9360,7 @@ int BlueStore::_mount()
+   rv_enabled = cct->_conf.get_val<bool>("rv_overwrite_retention");
+   rv_epoch_seconds = std::max<uint64_t>(
+     1, cct->_conf.get_val<uint64_t>("rv_epoch_seconds"));
++  rv_epoch_wall = cct->_conf.get_val<std::string>("rv_epoch_clock") == "wall";
+   rv_inplace_copy = cct->_conf.get_val<std::string>("rv_ow_inplace") == "copy";
+   rv_epoch_cur = 0;
+   rv_records.clear();
+@@ -18791,8 +18792,9 @@ BlueStore::RVRecord *BlueStore::_rv_record(TransContext *txc,
+   const uint64_t epoch = rv_epoch_cur;
+   // a record's vault time is its epoch's end: every byte it retains was
+   // destroyed before then (hook 1: the time, never the expiry, is stored)
+-  const string vt = vt_end ? stringify((epoch + 1) * rv_epoch_seconds * RV_NS)
+-			   : string("unknown");
++  const string vt = !vt_end ? string("unknown")
++    : stringify(rv_epoch_wall ? vt_end
++			      : (epoch + 1) * rv_epoch_seconds * RV_NS);
+   const uint8_t role = o->c->rv_role.load() & RV_RETAINING_ROLES;
+   ghobject_t void_ = _rv_record_oid(o->oid, o->onode.nid, epoch);
+   OnodeRef vo = mc->get_onode(void_, true);
+@@ -18822,6 +18824,10 @@ BlueStore::RVRecord *BlueStore::_rv_record(TransContext *txc,
+       put("rv.ow.existed0", existed0 ? "1" : "0");
+       put("rv.ow.epoch", stringify(epoch));
+       put("rv.ow.epoch_seconds", stringify(rv_epoch_seconds));
++      if (rv_epoch_wall && vt_end) {
++	// wall-numbered: the number is not a vault time, so the order is kept
++	put("rv.ow.start_vt", stringify(vt_end - rv_epoch_seconds * RV_NS));
++      }
+       put("rv.ow.pool", stringify(h.pool));
+       put("rv.ow.cid", stringify(o->c->cid));
+       put("rv.ow.oid", h.oid.name);
+@@ -19352,6 +19358,11 @@ uint64_t BlueStore::_rv_epoch_now(uint64_t *end)
+     return uint64_t(ceph_clock_now().sec()) / rv_epoch_seconds;
+   }
+   uint64_t v = rv_clock.now(replicavault::raw_clock_ns());
++  if (rv_epoch_wall) {
++    uint64_t we = rv_wall_epoch.now(ceph_clock_now().sec(), v);
++    *end = rv_wall_epoch.end_vt();
++    return we;
++  }
+   uint64_t e = std::max(v / RV_NS / rv_epoch_seconds, rv_epoch_min);
+   *end = (e + 1) * rv_epoch_seconds * RV_NS;
+   return e;
+@@ -19363,18 +19374,22 @@ int BlueStore::rv_clock_info(rv_clock_info_t *info)
+   info->started = rv_clock.is_started();
+   info->epoch_seconds = rv_epoch_seconds;
+   info->epoch_min = rv_epoch_min;
++  info->epoch_wall = rv_epoch_wall;
+   info->legacy_vt = rv_legacy_vt;
+   if (info->started) {
+     info->v = rv_clock.now(replicavault::raw_clock_ns());
+     info->h = rv_clock.high_water();
+     info->lease = rv_clock.lease_ns();
+-    info->epoch = std::max(info->v / RV_NS / rv_epoch_seconds, rv_epoch_min);
++    info->epoch = rv_epoch_wall
++      ? rv_wall_epoch.now(ceph_clock_now().sec(), info->v)
++      : std::max(info->v / RV_NS / rv_epoch_seconds, rv_epoch_min);
+   }
+   return 0;
+ }
+ 
+ void BlueStore::_rv_scan_record_epochs(CollectionRef& mc, uint64_t *max_start,
+-				       uint64_t *max_end, uint64_t *n)
++				       uint64_t *max_end, uint64_t *n,
++				       uint64_t *newest, uint64_t *newest_vt)
+ {
+   CollectionHandle ch = mc;
+   ghobject_t next;
+@@ -19400,6 +19415,12 @@ void BlueStore::_rv_scan_record_epochs(CollectionRef& mc, uint64_t *max_start,
+ 	es = rv_epoch_seconds;
+       }
+       ++*n;
++      if (newest && e >= *newest) {
++	*newest = e;
++	bufferptr v;
++	*newest_vt = getattr(ch, g, "rv.vt", v) == 0
++	  ? strtoull(string(v.c_str(), v.length()).c_str(), nullptr, 10) : 0;
++      }
+       *max_start = std::max(*max_start, e * es);
+       *max_end = std::max(*max_end, (e + 1) * es);
+     }
+@@ -19420,7 +19441,7 @@ int BlueStore::_rv_clock_start()
+   {
+     CollectionHandle ch = mc;
+     int r = omap_get_values(ch, cobj, {"h", "legacy_vt", "epoch_seconds",
+-				       "epoch_min"}, &vals);
++				       "epoch_min", "epoch_wall"}, &vals);
+     if (r < 0 && r != -ENOENT) {
+       return r;
+     }
+@@ -19433,7 +19454,20 @@ int BlueStore::_rv_clock_start()
+   uint64_t h = num("h"), legacy = num("legacy_vt"), emin = num("epoch_min");
+   const uint64_t es_prev = num("epoch_seconds");
+   const bool first = !vals.count("h");
+-  if (first || es_prev != rv_epoch_seconds) {
++  const bool wall_prev = num("epoch_wall") != 0;
++  replicavault::WallEpoch we(rv_epoch_seconds);
++  if (rv_epoch_wall && !first && wall_prev && es_prev == rv_epoch_seconds) {
++    // same numbering as before: continue the newest record's epoch, or start
++    // after it if its vault time is unknown
++    uint64_t ms = 0, me = 0, cnt = 0, newest = 0, newest_vt = 0;
++    _rv_scan_record_epochs(mc, &ms, &me, &cnt, &newest, &newest_vt);
++    if (cnt && newest_vt) {
++      we.resume(newest, newest_vt);
++    } else if (cnt) {
++      we.set_min(newest + 1);
++    }
++  }
++  if (first || es_prev != rv_epoch_seconds || wall_prev != rv_epoch_wall) {
+     // Record epochs must keep increasing in epoch start across a change of
+     // rv_epoch_seconds, and past the wall-clock epochs of earlier builds
+     uint64_t max_start = 0, max_end = 0, n = 0;
+@@ -19460,6 +19494,10 @@ int BlueStore::_rv_clock_start()
+   set("legacy_vt", legacy);
+   set("epoch_seconds", rv_epoch_seconds);
+   set("epoch_min", emin);
++  if (rv_epoch_wall || vals.count("epoch_wall")) {
++    set("epoch_wall", rv_epoch_wall);
++  }
++  we.set_min(emin);
+   {
+     Transaction t;
+     t.touch(coll_t::meta(), cobj);
+@@ -19475,6 +19513,7 @@ int BlueStore::_rv_clock_start()
+   rv_clock.start(h, rv_clock_lease_cfg, replicavault::raw_clock_ns());
+   rv_legacy_vt = legacy;
+   rv_epoch_min = emin;
++  rv_wall_epoch = we;
+   dout(1) << __func__ << " replicavault: vault clock at " << h << " ns"
+ 	  << ", legacy_vt " << legacy << ", lease " << rv_clock_lease_cfg
+ 	  << " ns, holding for one lease" << dendl;
+diff --git a/src/os/bluestore/BlueStore.h b/src/os/bluestore/BlueStore.h
+index 35a56bb..bdf5145 100644
+--- a/src/os/bluestore/BlueStore.h
++++ b/src/os/bluestore/BlueStore.h
+@@ -3911,6 +3911,8 @@ private:
+   replicavault::RVClock rv_clock;    ///< under rv_clock_lock
+   uint64_t rv_legacy_vt = 0;         ///< under rv_clock_lock
+   uint64_t rv_epoch_min = 0;         ///< under rv_clock_lock
++  bool rv_epoch_wall = false;        ///< rv_epoch_clock == wall, at mount
++  replicavault::WallEpoch rv_wall_epoch; ///< under rv_clock_lock
+   bool rv_clock_stop = false;        ///< under rv_clock_lock
+   uint64_t rv_clock_lease_cfg = 10000000000ull; ///< rv_clock_lease, at mount
+   std::thread rv_clock_thread;
+@@ -3926,9 +3928,12 @@ private:
+   /// the current overwrite-record epoch, and the vault time (ns) by which it
+   /// ends; *end is 0 if the vault clock is not running (wall-clock epoch)
+   uint64_t _rv_epoch_now(uint64_t *end);
+-  /// max over existing records of (epoch start, epoch end), in seconds
++  /// max over existing records of (epoch start, epoch end), in seconds; and
++  /// if asked, the newest epoch number and its rv.vt (0 if unknown)
+   void _rv_scan_record_epochs(CollectionRef& mc, uint64_t *max_start,
+-			      uint64_t *max_end, uint64_t *n);
++			      uint64_t *max_end, uint64_t *n,
++			      uint64_t *newest = nullptr,
++			      uint64_t *newest_vt = nullptr);
+ 
+   /// true iff c's ops on o are retained: retention on, c a PG collection
+   /// whose OSD role retains (Collection::rv_role), o a user object
+diff --git a/src/os/bluestore/rv_clock.h b/src/os/bluestore/rv_clock.h
+index f742563..99e3674 100644
+--- a/src/os/bluestore/rv_clock.h
++++ b/src/os/bluestore/rv_clock.h
+@@ -82,4 +82,45 @@ private:
+   uint64_t raw0 = 0;   ///< raw clock at the last (re)start
+ };
+ 
++/**
++ * Epochs numbered from the wall clock (rv_epoch_clock=wall), so that OSDs with
++ * synchronized clocks share boundaries. The number never goes back, and an
++ * epoch lasts at most one epoch length of vault time: a wall clock set back
++ * can only lengthen an epoch to that, and one set forward only shortens it.
++ */
++class WallEpoch {
++public:
++  explicit WallEpoch(uint64_t epoch_seconds = 1) : es(epoch_seconds) {}
++  /// new epochs are at least `e`
++  void set_min(uint64_t e) { min = std::max(min, e); }
++  /// continue epoch `e`, whose vault time ends at `end_vt` (after a restart)
++  void resume(uint64_t e, uint64_t end_vt) {
++    cur = e;
++    start = end_vt > len() ? end_vt - len() : 0;
++    running = true;
++  }
++  /// the epoch at wall time `wall_s` and vault time `vt`
++  uint64_t now(uint64_t wall_s, uint64_t vt) {
++    const uint64_t w = std::max(wall_s / es, min);
++    if (!running || w > cur) {
++      cur = w;
++      start = vt;
++      running = true;
++    } else if (vt >= start + len()) {
++      ++cur;
++      start = vt;
++    }
++    return cur;
++  }
++  uint64_t start_vt() const { return start; }
++  uint64_t end_vt() const { return start + len(); }
++private:
++  uint64_t len() const { return es * 1000000000ull; }
++  uint64_t es;
++  uint64_t min = 0;
++  uint64_t cur = 0;
++  uint64_t start = 0;	///< vault time the epoch began on this OSD
++  bool running = false;
++};
++
+ } // namespace replicavault
+diff --git a/src/osd/OSD.cc b/src/osd/OSD.cc
+index 32218f5..be43b00 100644
+--- a/src/osd/OSD.cc
++++ b/src/osd/OSD.cc
+@@ -3002,6 +3002,7 @@ will start to track new ops received afterwards.";
+       f->dump_unsigned("epoch", ci.epoch);
+       f->dump_unsigned("epoch_seconds", ci.epoch_seconds);
+       f->dump_unsigned("epoch_min", ci.epoch_min);
++      f->dump_bool("epoch_wall", ci.epoch_wall);
+       f->close_section();
+     } else {
+       ss << "this store has no vault clock";
+diff --git a/src/test/objectstore/store_test.cc b/src/test/objectstore/store_test.cc
+index 6d4d0d3..7545ab9 100644
+--- a/src/test/objectstore/store_test.cc
++++ b/src/test/objectstore/store_test.cc
+@@ -7807,7 +7807,8 @@ bufferlist ow_text(size_t len, int seed) {
+ struct OwConfObs : public md_config_obs_t {
+   const char** get_tracked_conf_keys() const override {
+     static const char* keys[] = {"rv_overwrite_retention", "rv_epoch_seconds",
+-                                 "rv_ow_inplace", "rv_clock_lease", nullptr};
++                                 "rv_ow_inplace", "rv_clock_lease",
++                                 "rv_epoch_clock", nullptr};
+     return keys;
+   }
+   void handle_conf_change(const ConfigProxy&, const std::set<std::string>&) override {}
+@@ -8727,6 +8728,64 @@ TEST_P(RVReclaimTest, EpochLengthChange) {
+   ow_check(e1);        // the original, across both epoch lengths
+ }
+ 
++// rv_epoch_clock=wall, the arithmetic: shared boundaries, never backward, and
++// at most one epoch length of vault time per epoch.
++TEST(RVWallEpoch, Numbering) {
++  const uint64_t NS = 1000000000ull;
++  replicavault::WallEpoch w(600);
++  ASSERT_EQ(10u, w.now(6000, 5 * NS));
++  ASSERT_EQ(10u, w.now(6599, 600 * NS));
++  ASSERT_EQ(11u, w.now(6600, 601 * NS));     // the wall boundary
++  ASSERT_EQ(601 * NS, w.start_vt());
++  ASSERT_EQ(1201 * NS, w.end_vt());
++  ASSERT_EQ(11u, w.now(100, 1200 * NS));     // the wall clock set back
++  ASSERT_EQ(12u, w.now(100, 1201 * NS));     // one epoch of vault time passed
++  ASSERT_EQ(20u, w.now(12000, 1300 * NS));   // set forward: a new epoch
++  replicavault::WallEpoch r(600);            // a restart continues the epoch
++  r.resume(20, 1900 * NS);
++  ASSERT_EQ(20u, r.now(12100, 1500 * NS));
++  ASSERT_EQ(1300 * NS, r.start_vt());
++  ASSERT_EQ(21u, r.now(12100, 1900 * NS));
++  replicavault::WallEpoch m(600);
++  m.set_min(50);
++  ASSERT_EQ(50u, m.now(6000, 0));
++}
++
++// rv_epoch_clock=wall in the store: records are numbered from the wall clock
++// and carry their start in vault time, also across a remount.
++TEST_P(RVReclaimTest, WallEpochRecords) {
++  OW_BLUESTORE_ONLY();
++  ow_setup();
++  ghobject_t o = ow_obj("wallep", 0x2030);
++  ow_put(o, 0, rv_bytes(256 << 10, 90));
++  if (!obs_added) {
++    g_conf().add_observer(&obs);
++    obs_added = true;
++  }
++  SetVal(g_conf(), "rv_epoch_clock", "wall");
++  ow_begin(86400);
++  auto i = ow_clock();
++  ASSERT_TRUE(i.epoch_wall);
++  ASSERT_LE(uint64_t(ceph_clock_now().sec()) / 86400, i.epoch);
++  ow_put(o, 0, rv_bytes(64 << 10, 91));
++  pch->flush();
++  mch->flush();
++  auto r = records_of(o);
++  ASSERT_EQ(1u, r.size());
++  uint64_t start_vt = std::stoull(rattr(r[0], "rv.ow.start_vt"));
++  ASSERT_EQ(stringify(start_vt + 86400 * NS), rattr(r[0], "rv.vt"));
++  uint64_t e = ow_epoch();
++  ow_remount();
++  ASSERT_EQ(e, ow_epoch());
++  ow_put(o, 128 << 10, rv_bytes(64 << 10, 92));
++  pch->flush();
++  mch->flush();
++  auto r2 = records_of(o);
++  ASSERT_EQ(1u, r2.size());                  // the same record, extended
++  ASSERT_EQ(stringify(start_vt), rattr(r2[0], "rv.ow.start_vt"));
++  deep_fsck_remount();
++}
++
+ // Records carry rv.kind, rv.vt (their epoch's end) and the roles they were
+ // created or extended under; NONE and RELEASE retain nothing.
+ TEST_P(RVReclaimTest, RecordRolesAndVaultTime) {
+-- 
+2.43.0
+

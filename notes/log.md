@@ -2313,3 +2313,7 @@ torn down (whose is it?); SSH access to the others; the baselines research note.
   (2 commits on e94457e); release build `rc-eval` running, unit tests not run yet.
 - B3 checks V1-V3: `notes/eval/b3-verification.md`. rbd-mirror propagates image deletion to the
   second cluster, so B3 needs an independent, node5-owned history.
+
+- `rc-eval` = `5e6fde57` (2 commits on `e94457e`, patches in `ceph-patch/eval/`), RelWithDebInfo,
+  on all nodes. Unit tests: 45/45 pass (the 42 existing ones with every option at its default, plus
+  3 new), `results/eval/phase2/`.

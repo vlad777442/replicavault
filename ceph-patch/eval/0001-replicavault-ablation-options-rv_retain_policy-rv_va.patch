@@ -1,0 +1,300 @@
+From 7b588ee6e57320f6adcea52fa2e6805efcc0e145 Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Fri, 4 Dec 2026 18:50:48 -0600
+Subject: [PATCH 1/2] replicavault: ablation options rv_retain_policy,
+ rv_vault_copy, rv_stray_retention
+
+Startup options for the evaluation (AB1, AB2, AB5). Every default is the
+behaviour of e94457e.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZGyziVL3WojD7zARTG
+---
+ src/common/options/global.yaml.in  | 34 +++++++++++++++++++
+ src/os/RVRetainPolicy.h            | 52 ++++++++++++++++++++++++++++++
+ src/osd/PG.cc                      | 12 +++++--
+ src/osd/ReplicaVault.cc            |  3 +-
+ src/osd/ReplicatedBackend.cc       | 23 ++++++++-----
+ src/osd/ReplicatedBackend.h        |  2 ++
+ src/test/objectstore/store_test.cc | 27 ++++++++++++++++
+ 7 files changed, 142 insertions(+), 11 deletions(-)
+ create mode 100644 src/os/RVRetainPolicy.h
+
+diff --git a/src/common/options/global.yaml.in b/src/common/options/global.yaml.in
+index f0f5bb2..bba7b03 100644
+--- a/src/common/options/global.yaml.in
++++ b/src/common/options/global.yaml.in
+@@ -5105,6 +5105,40 @@ options:
+   flags:
+   - startup
+   with_legacy: false
++- name: rv_retain_policy
++  type: str
++  level: dev
++  desc: ReplicaVault ablation - which OSDs retain destroyed data
++  long_desc: both (the design) is the primary and one retaining replica.
++    primary, replica (the original single-retainer policy) and all exist for
++    the evaluation only. Read when a PG is instantiated.
++  default: both
++  enum_values:
++  - both
++  - primary
++  - replica
++  - all
++  flags:
++  - startup
++  with_legacy: false
++- name: rv_vault_copy
++  type: bool
++  level: dev
++  desc: ReplicaVault ablation - copy deleted objects into the vault instead of
++    moving them
++  default: false
++  flags:
++  - startup
++  with_legacy: false
++- name: rv_stray_retention
++  type: bool
++  level: dev
++  desc: ReplicaVault ablation - retain the objects of a stray PG when it is
++    removed
++  default: true
++  flags:
++  - startup
++  with_legacy: false
+ - name: rv_ow_inplace
+   type: str
+   level: dev
+diff --git a/src/os/RVRetainPolicy.h b/src/os/RVRetainPolicy.h
+new file mode 100644
+index 0000000..19f6557
+--- /dev/null
++++ b/src/os/RVRetainPolicy.h
+@@ -0,0 +1,52 @@
++// -*- mode:C++; tab-width:8; c-basic-offset:2; indent-tabs-mode:t -*-
++// vim: ts=8 sw=2 smarttab
++/*
++ * ReplicaVault ablation (evaluation AB1): which OSDs retain what an operation
++ * destroys. `both` (default) is the design: the primary and the retainer. The
++ * others exist only to show what each retainer is for. Local decisions, never
++ * encoded in a message.
++ */
++
++#pragma once
++
++#include <string_view>
++#include <vector>
++
++namespace replicavault {
++
++enum class RetainPolicy {
++  BOTH,		///< primary and retainer_osd() (the design)
++  PRIMARY,	///< the primary alone
++  REPLICA,	///< the original pilot: plain acting rank 1, no fallback
++  ALL,		///< the primary and every replica
++};
++
++/// rv_retain_policy; its enum_values admit only these names
++inline RetainPolicy parse_retain_policy(std::string_view s)
++{
++  if (s == "primary") return RetainPolicy::PRIMARY;
++  if (s == "replica") return RetainPolicy::REPLICA;
++  if (s == "all") return RetainPolicy::ALL;
++  return RetainPolicy::BOTH;
++}
++
++inline bool primary_retains(RetainPolicy p)
++{
++  return p != RetainPolicy::REPLICA;
++}
++
++/// Does replica `me` retain? `is_retainer`: retainer_osd() == me.
++/// `acting`: the acting set as the osdmap gives it.
++inline bool replica_retains(RetainPolicy p, bool is_retainer,
++			    const std::vector<int> &acting, int me)
++{
++  switch (p) {
++  case RetainPolicy::PRIMARY: return false;
++  case RetainPolicy::REPLICA: return acting.size() > 1 && acting[1] == me;
++  case RetainPolicy::ALL: return true;
++  case RetainPolicy::BOTH: break;
++  }
++  return is_retainer;
++}
++
++} // namespace replicavault
+diff --git a/src/osd/PG.cc b/src/osd/PG.cc
+index 5a0715c..90455a1 100644
+--- a/src/osd/PG.cc
++++ b/src/osd/PG.cc
+@@ -2769,7 +2769,15 @@ std::pair<ghobject_t, bool> PG::do_delete_work(
+   // pool accounting), as remove_missing_object does.
+   vector<int> rv_acting;
+   bool rv_lost = false;
+-  if (!retire) {
++  // rv_stray_retention=false (ablation only): remove strays as vanilla does.
++  // The collection's role must go too, or BlueStore would keep what the
++  // removes destroy as overwrite records.
++  const bool rv_stray = !retire &&
++    cct->_conf.get_val<bool>("rv_stray_retention");
++  if (!retire && !rv_stray) {
++    osd->store->set_rv_role(ch, ObjectStore::RV_ROLE_NONE);
++  }
++  if (rv_stray) {
+     replicavault::retainer_osd(*get_osdmap(), info.pgid.pgid, &rv_acting);
+     rv_lost = replicavault::stray_lost(*get_osdmap(), pg_whoami.osd,
+ 				       info.last_update);
+@@ -2786,7 +2794,7 @@ std::pair<ghobject_t, bool> PG::do_delete_work(
+ 			<< " during PG removal";
+     }
+     bool moved = false;
+-    if (!retire && !oid.is_pgmeta() && !oid.hobj.is_temp() &&
++    if (rv_stray && !oid.is_pgmeta() && !oid.hobj.is_temp() &&
+ 	oid.is_no_gen()) {
+       if (num > 0 &&
+ 	  (rv_omap_keys >= replicavault::STRAY_BATCH_OMAP_KEYS ||
+diff --git a/src/osd/ReplicaVault.cc b/src/osd/ReplicaVault.cc
+index 062b910..e714449 100644
+--- a/src/osd/ReplicaVault.cc
++++ b/src/osd/ReplicaVault.cc
+@@ -369,7 +369,8 @@ int stage_entry(CephContext *cct, ObjectStore *store,
+   // before the move is queued.
+   Mode mode = Mode::COPY;
+   int can_move = -EOPNOTSUPP;
+-  if (RENAME_ENABLED && a.renamable) {
++  if (RENAME_ENABLED && a.renamable &&
++      !cct->_conf.get_val<bool>("rv_vault_copy")) {
+     can_move = store->can_move_to_collection(ch, goid, meta);
+     if (can_move == 0) {
+       mode = Mode::RENAME;
+diff --git a/src/osd/ReplicatedBackend.cc b/src/osd/ReplicatedBackend.cc
+index 1b3be83..57ef32c 100644
+--- a/src/osd/ReplicatedBackend.cc
++++ b/src/osd/ReplicatedBackend.cc
+@@ -125,7 +125,9 @@ ReplicatedBackend::ReplicatedBackend(
+   ObjectStore::CollectionHandle &c,
+   ObjectStore *store,
+   CephContext *cct) :
+-  PGBackend(cct, pg, store, coll, c) {}
++  PGBackend(cct, pg, store, coll, c),
++  rv_policy(replicavault::parse_retain_policy(
++    cct->_conf.get_val<std::string>("rv_retain_policy"))) {}
+ 
+ void ReplicatedBackend::run_recovery_op(
+   PGBackend::RecoveryHandle *_h,
+@@ -541,7 +543,8 @@ void ReplicatedBackend::submit_transaction(
+   // as the log entry that deletes it (notes/zc/phase3.md); a copy has its
+   // own txc (meta-pool accounting) on the same sequencer, queued first.
+   ObjectStore::Transaction vault_move_t;
+-  if (!replicavault::deleted_heads(op_t, coll, log_entries).empty()) {
++  if (replicavault::primary_retains(rv_policy) &&
++      !replicavault::deleted_heads(op_t, coll, log_entries).empty()) {
+     vector<int> acting;
+     int me = get_parent()->whoami_shard().osd;
+     bool is_retainer = replicavault::retainer_osd(
+@@ -587,7 +590,9 @@ void ReplicatedBackend::submit_transaction(
+   // retainer_osd() is the primary itself exactly when the acting set has no
+   // other member (path=fallback); the PG's acting set says so without a
+   // CRUSH mapping per op
+-  store->set_rv_role(ch, get_parent()->get_acting_shards().size() <= 1
++  store->set_rv_role(ch, !replicavault::primary_retains(rv_policy)
++		     ? ObjectStore::RV_ROLE_NONE
++		     : get_parent()->get_acting_shards().size() <= 1
+ 		     ? (ObjectStore::RV_ROLE_PRIMARY |
+ 			ObjectStore::RV_ROLE_RETAINER)
+ 		     : ObjectStore::RV_ROLE_PRIMARY);
+@@ -1174,8 +1179,9 @@ void ReplicatedBackend::do_repop(OpRequestRef op)
+       !replicavault::deleted_heads(rm->opt, coll, log).empty()) {
+     vector<int> acting;
+     int me = get_parent()->whoami_shard().osd;
+-    if (replicavault::retainer_osd(*get_osdmap(), get_info().pgid.pgid,
+-				   &acting) == me) {
++    bool is_retainer = replicavault::retainer_osd(
++      *get_osdmap(), get_info().pgid.pgid, &acting) == me;
++    if (replicavault::replica_retains(rv_policy, is_retainer, acting, me)) {
+       replicavault::vault_deleted_heads(
+ 	cct, store, ch, coll, get_info().pgid,
+ 	replicavault::pool_name(*get_osdmap(), get_info().pgid.pool()),
+@@ -1241,10 +1247,11 @@ void ReplicatedBackend::do_repop(OpRequestRef op)
+   // is the retainer, the same predicate as for deletes above, charged T2
+   {
+     vector<int> acting;
++    int me = get_parent()->whoami_shard().osd;
++    bool is_retainer = replicavault::retainer_osd(
++      *get_osdmap(), get_info().pgid.pgid, &acting) == me;
+     store->set_rv_role(
+-      ch, replicavault::retainer_osd(*get_osdmap(), get_info().pgid.pgid,
+-				     &acting) ==
+-	  get_parent()->whoami_shard().osd
++      ch, replicavault::replica_retains(rv_policy, is_retainer, acting, me)
+ 	? ObjectStore::RV_ROLE_RETAINER : ObjectStore::RV_ROLE_NONE);
+   }
+   parent->queue_transactions(tls, op);
+diff --git a/src/osd/ReplicatedBackend.h b/src/osd/ReplicatedBackend.h
+index 41b6342..f5813d1 100644
+--- a/src/osd/ReplicatedBackend.h
++++ b/src/osd/ReplicatedBackend.h
+@@ -16,6 +16,7 @@
+ #define REPBACKEND_H
+ 
+ #include "PGBackend.h"
++#include "os/RVRetainPolicy.h"
+ 
+ struct C_ReplicatedBackend_OnPullComplete;
+ class ReplicatedBackend : public PGBackend {
+@@ -24,6 +25,7 @@ class ReplicatedBackend : public PGBackend {
+     std::map<pg_shard_t, std::vector<PullOp> > pulls;
+   };
+   friend struct C_ReplicatedBackend_OnPullComplete;
++  const replicavault::RetainPolicy rv_policy; ///< rv_retain_policy
+ public:
+   ReplicatedBackend(
+     PGBackend::Listener *pg,
+diff --git a/src/test/objectstore/store_test.cc b/src/test/objectstore/store_test.cc
+index 2d93c1d..6d4d0d3 100644
+--- a/src/test/objectstore/store_test.cc
++++ b/src/test/objectstore/store_test.cc
+@@ -35,6 +35,7 @@
+ #include "os/RVPolicy.h"
+ #include "os/RVReclaim.h"
+ #include "os/RVGuard.h"
++#include "os/RVRetainPolicy.h"
+ #include "common/config.h"
+ #include "common/config_tracker.h"
+ #endif
+@@ -8400,6 +8401,32 @@ TEST_P(RVOverwriteTest, RestartAfterHoleFill) {
+   ow_fsck_check(e);
+ }
+ 
++// rv_retain_policy (ablation AB1): `both`, the default, is exactly the design's
++// rule (the primary, and the replica retainer_osd() names).
++TEST(RVRetainPolicy, Decisions) {
++  using namespace replicavault;
++  ASSERT_EQ(RetainPolicy::BOTH, parse_retain_policy(
++    g_conf().get_val<std::string>("rv_retain_policy")));
++  ASSERT_FALSE(g_conf().get_val<bool>("rv_vault_copy"));
++  ASSERT_TRUE(g_conf().get_val<bool>("rv_stray_retention"));
++  const vector<vector<int>> sets = {{0}, {0, 1}, {0, 1, 2}, {2, 0, 1}};
++  for (auto& acting : sets) {
++    for (int me : acting) {
++      for (bool r : {false, true}) {
++        ASSERT_EQ(r, replica_retains(RetainPolicy::BOTH, r, acting, me));
++        ASSERT_FALSE(replica_retains(RetainPolicy::PRIMARY, r, acting, me));
++        ASSERT_TRUE(replica_retains(RetainPolicy::ALL, r, acting, me));
++        ASSERT_EQ(acting.size() > 1 && acting[1] == me,
++                  replica_retains(RetainPolicy::REPLICA, r, acting, me));
++      }
++    }
++  }
++  ASSERT_TRUE(primary_retains(RetainPolicy::BOTH));
++  ASSERT_TRUE(primary_retains(RetainPolicy::PRIMARY));
++  ASSERT_TRUE(primary_retains(RetainPolicy::ALL));
++  ASSERT_FALSE(primary_retains(RetainPolicy::REPLICA));
++}
++
+ // ---------------------------------------------------------------------------
+ // ReplicaVault reclaimer (notes/rc/design.md): the vault clock, and what
+ // entries record for release.
+-- 
+2.43.0
+
