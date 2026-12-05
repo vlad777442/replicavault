@@ -11,7 +11,7 @@ Ceph 19.2.3 release builds, 2026-12-04. Primary (`183e4885…`, rc) and the seco
 | V2 | What happens when the primary image is deleted? | **`rbd-mirror` deletes node5's image too** (daemon log: "remote image no longer exists: scheduling deletion"). It was gone within 30 s. The independent copy survived |
 | V2b | The attacker demotes the primary image, then promotes and overwrites it | Demoting **stops** the sync ("remote image is not primary") and leaves node5's data as it was, so an attacker can silently stop the copies and the recovery point ages. After promoting again, the overwrite reaches the mirror. The saved checkpoint was unaffected. A resync is requested on node5, by node5's admin (not tested) |
 | V4 | Where does `cephfs-mirror` store the remote key? | not tested |
-| V5 | Is a known checkpoint restorable after another sync cycle? | RBD: **yes**, with the history below: 3 of 3 checkpoints matched the source's checksums after two more syncs and after deletion of the primary image. The mirror itself keeps only the newest snapshot. RGW: **yes** (below). CephFS and raw RADOS: not tested |
+| V5 | Is a known checkpoint restorable after another sync cycle? | RBD: **yes**, with the history below: 3 of 3 checkpoints matched the source's checksums after two more syncs and after deletion of the primary image. The mirror itself keeps only the newest snapshot. RGW and raw RADOS: **yes** (below). CephFS: not tested |
 
 ## What this means for B3
 
@@ -39,6 +39,18 @@ RGW on both clusters (`scripts/eval/deploy/add-rgw.sh`: node4 for the primary, n
 
 So for RGW, B3 behaves as CLAUDE.md expects: the latest state can carry the attack, but every completed checkpoint inside the lock period is restorable. Restoring a 40-object checkpoint to node5's disk took 0.2 s; restore into the primary is timed in E5. Checker output: `results/eval/phase2/b3-rgw/`.
 
+## Raw librados pools (2026-12-05)
+
+**Design:** node5 holds a read-only cephx key for the one primary pool (`client.b3export`: mon `allow r`, osd `allow r pool=<pool>`; `/etc/ceph/primary/` on node5). Its tool, `scripts/eval/baselines/b3-rados-checkpoint.py`, runs `rados export` of the pool and uploads the dump into node5's bucket `b3-rados`, which has Object Lock in COMPLIANCE mode for 7 days. **Each checkpoint is a full export**, because Ceph has no incremental export for librados pools, so B3's history cost for raw pools is one pool size per checkpoint. The export is not a point-in-time snapshot: an object changed during the export may be in either state. Restore: fetch the dump (checked against its sha256), `rados import` into a new pool, read back.
+
+| Test (pool `b3r`, 60 objects of 300 KB, one xattr, one omap key) | Result |
+|---|---|
+| The read-only key tries `rados rm` | Refused (EPERM) |
+| Checkpoint, 15 objects overwritten, checkpoint, then the attack (every object zeroed, 30 deleted), then a third checkpoint | The third checkpoint holds the attacker's state (half the size). Restoring the first two into new pools gave exactly M0 and M1 (60 of 60 objects each). The xattr and the omap value came back too |
+| Cost and time for 18 MB | Export and upload 1.3–2.9 s; fetch 0.6 s; import 1.0–1.1 s |
+
+The raw-RADOS cells of E1 and E5 can therefore include B3, not RV only.
+
 ## State left behind
 
-Empty pools `v1test` (both clusters) and `b3hist` (node5); RGW on node4 and node5 with users `wl`, `b3reader` (primary) and `b3vault` (node5); buckets `b3t` (deleted) and `b3u` on the primary; locked buckets `b3-b3t`, `b3-b3u` on node5 (locked for 7 days, removed only with node5's pools); pool `wltest` on the primary; the mirroring peer, `client.node5` and the running `rv-ceph@rbd-mirror.node5`. The primary is redeployed before P0.
+Empty pools `v1test` (both clusters) and `b3hist` (node5); RGW on node4 and node5 with users `wl`, `b3reader` (primary) and `b3vault` (node5); buckets `b3t` (deleted) and `b3u` on the primary; locked buckets `b3-b3t`, `b3-b3u` on node5 (locked for 7 days, removed only with node5's pools); pools `wltest`, `b3r` and its two restore pools on the primary; `client.b3export` (read-only, pool `b3r`) and its key on node5 in `/etc/ceph/primary/`; locked bucket `b3-rados` on node5; the mirroring peer, `client.node5` and the running `rv-ceph@rbd-mirror.node5`. The primary is redeployed before P0.
