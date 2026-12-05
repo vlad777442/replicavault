@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-time host preparation on node0-node5 (idempotent): runtime packages, the ceph user
-# (uid/gid 64045, as on node5 and Debian), /etc/ceph, the rv wrappers and systemd template,
-# chrony running. Never touches node5's /data or its vstart cluster.
+# (uid/gid 64045, as on Debian), /etc/ceph, the rv wrappers and systemd template,
+# chrony running. Run prep-disks.sh first (it mounts /var/lib/ceph/mon).
 #   prep-hosts.sh [hosts...]
 set -euo pipefail
 . "$(dirname "$(readlink -f "$0")")/env.sh"
@@ -33,8 +33,7 @@ for h in "${hosts[@]}"; do
     install -m 0755 $src/rv-daemon $src/rv-prestart /usr/local/sbin/
     install -m 0644 $src/rv-ceph@.service /etc/systemd/system/rv-ceph@.service
     for t in $TOOLS; do ln -sfn rv-wrap /usr/local/rv/bin/\$t; done
-    # on PATH only off the secondary host: node5's /usr/bin/ceph (distro) and vstart stay as they were
-    if [ $h != $SECONDARY_HOST ]; then for t in $TOOLS; do ln -sfn /usr/local/rv/bin/rv-wrap /usr/local/bin/\$t; done; fi
+    for t in $TOOLS; do ln -sfn /usr/local/rv/bin/rv-wrap /usr/local/bin/\$t; done
     systemctl daemon-reload
     systemctl is-active --quiet chrony || systemctl enable --now chrony
     echo ok"

@@ -19,7 +19,7 @@ for h in "${OSD_HOSTS[@]}"; do
   on "$h" "ln -sfn /opt/ceph-$BUILD /opt/ceph"
   if on "$h" "test -d /var/lib/ceph/mon/ceph-$h"; then
     on "$h" "systemctl restart rv-ceph@mon.$h"
-    for i in $(seq 1 60); do ceph quorum_status -f json 2>/dev/null | grep -q "\"$h\"" && break; sleep 2; done
+    for i in $(seq 1 60); do timeout 10 sudo /usr/local/bin/ceph quorum_status -f json 2>/dev/null | python3 -c "import json,sys;sys.exit('$h' not in json.load(sys.stdin)['quorum_names'])" 2>/dev/null && break; sleep 2; done
   fi
   on "$h" "test -d /var/lib/ceph/mgr/ceph-$h" && on "$h" "systemctl restart rv-ceph@mgr.$h"
   for id in $(osd_ids_on "$h"); do on "$h" "systemctl restart rv-ceph@osd.$id"; done

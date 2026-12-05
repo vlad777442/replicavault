@@ -29,7 +29,8 @@ ceph osd metadata -f json > "$W/meta.json"
 R[osd_metadata]=$(python3 - "$W/meta.json" "$CONFIG" <<'EOF'
 import json,sys
 m=json.load(open(sys.argv[1])); c=sys.argv[2]
-want={"A":("1","0","1"),"B":("0","0","0")}[c]   # bdev_rotational, db_rotational, dedicated_db
+# B: no separate DB device, so Ceph reports no bluefs_db_rotational
+want={"A":("1","0","1"),"B":("0",None,"0")}[c]   # bdev_rotational, db_rotational, dedicated_db
 out=[]; ok=True
 for o in m:
     got=(o.get("bluestore_bdev_rotational"),o.get("bluefs_db_rotational"),o.get("bluefs_dedicated_db"))
@@ -50,7 +51,7 @@ ceph osd pool application enable smoke rados >/dev/null
 wait_clean 300
 sudo rados -p smoke bench 30 write -b 4M -t 16 --no-cleanup -f json > "$W/bw.json" 2>/dev/null
 sudo rados -p smoke bench 30 seq -t 16 -f json > "$W/bs.json" 2>/dev/null
-R[rados_bench]=$(python3 -c "import json;w=json.load(open('$W/bw.json'));s=json.load(open('$W/bs.json'));print(json.dumps({'write_MBps':float(w['bandwidth_MB_sec']),'write_avg_lat_s':float(w['average_latency']),'seq_MBps':float(s['bandwidth_MB_sec'])}))")
+R[rados_bench]=$(python3 -c "import json;L=lambda f:(lambda t:json.loads(t[t.index('{'):]))(open(f).read());w=L('$W/bw.json');s=L('$W/bs.json');print(json.dumps({'write_MBps':float(w['bandwidth']),'write_avg_lat_s':float(w['average_latency']),'seq_MBps':float(s['bandwidth'])}))")
 sudo rados -p smoke cleanup >/dev/null
 
 # --- 3. RBD fio (krbd) -----------------------------------------------------------------------
@@ -161,3 +162,4 @@ wait_health_ok 600 || true
 } | python3 -m json.tool > "$OUT"
 python3 -c "import json;d=json.load(open('$OUT'));print('health',d['health'],'meta',d['osd_metadata']['ok'],'delete',d['delete_vault']['ok'],'retire',d['pool_delete_retire']['ok'],d['rados_bench'],d['rbd_fio'])"
 echo "$OUT"
+python3 -c "import json,sys;d=json.load(open('$OUT'));sys.exit(not(d['health']=='HEALTH_OK' and all(d[k]['ok'] for k in ('osd_metadata','delete_vault','pool_delete_retire'))))" || die "a check failed: $OUT"

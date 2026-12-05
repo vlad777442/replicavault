@@ -10,7 +10,7 @@ PROFILE=$1; PROF=$EVAL_DEPLOY/profiles/$PROFILE.conf; [[ -r $PROF ]] || die "no 
 check_fsid "$FSID"
 W=$(mktemp); trap 'rm -f $W' EXIT
 sudo sed '/^\[osd\]/,$d' /etc/ceph/ceph.conf > "$W"
-{ echo "[osd]"; echo "osd_objectstore = bluestore"; grep -v '^#' "$PROF"; } >> "$W"
+{ echo "[osd]"; echo "osd_objectstore = bluestore"; echo "osd_class_dir = /opt/ceph/lib/rados-classes"; grep -v '^#' "$PROF"; } >> "$W"
 sed -i "1s/profile [^ ]*\$/profile $PROFILE/; 1s/profile [^ ]* /profile $PROFILE /" "$W"
 for h in "${ALL_PRIMARY[@]}"; do
   if [[ $h == "$CLIENT_HOST" ]]; then sudo install -m 0644 "$W" /etc/ceph/ceph.conf

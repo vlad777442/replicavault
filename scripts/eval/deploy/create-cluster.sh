@@ -32,6 +32,8 @@ for h in "${ALL_PRIMARY[@]}"; do on "$h" "ln -sfn /opt/ceph-$BUILD /opt/ceph"; d
 FSID=$(uuidgen)
 T0=$(date -u +%FT%TZ)
 log "creating cluster $FSID config $CONFIG build $BUILD profile $PROFILE"
+# recorded first, so that teardown.sh can clean up a failed creation; completed at the end
+printf 'fsid=%s\nconfig=%s\nbuild=%s\nprofile=%s\nstatus=creating\n' "$FSID" "$CONFIG" "$BUILD" "$PROFILE" | sudo tee "$STATE" >/dev/null
 W=$(mktemp -d); trap 'sudo rm -rf "$W"' EXIT
 
 # --- ceph.conf (identical on node0-node4) -------------------------------------------------
@@ -49,12 +51,12 @@ cluster_network = $NET
 auth_allow_insecure_global_id_reclaim = false
 osd_pool_default_size = 3
 osd_pool_default_min_size = 2
-mon_allow_pool_delete = false
 log_to_file = true
 mon_cluster_log_to_file = true
 
 [osd]
 osd_objectstore = bluestore
+osd_class_dir = /opt/ceph/lib/rados-classes
 EOF
   grep -v '^#' "$PROF"
 } > "$W/ceph.conf"
@@ -89,7 +91,7 @@ done
 for h in "${MON_HOSTS[@]}"; do
   scp -q "$W/monmap" "$W/mon.keyring" root@"$h":/tmp/
   on "$h" "set -e; d=/var/lib/ceph/mon/ceph-$h; rm -rf \$d; install -d -o ceph -g ceph \$d
-    . /usr/local/lib/rv-env
+    . /usr/local/lib/rv-env; chown ceph:ceph /tmp/monmap /tmp/mon.keyring
     ceph-mon --cluster ceph --mkfs -i $h --monmap /tmp/monmap --keyring /tmp/mon.keyring --setuser ceph --setgroup ceph
     rm -f /tmp/monmap /tmp/mon.keyring
     systemctl start rv-ceph@mon.$h"
@@ -114,9 +116,8 @@ done
 pids=()
 for h in "${OSD_HOSTS[@]}"; do
   (
-    partition_config "$h" "$CONFIG"
     config_devsets "$CONFIG" "$h" | while read -r blk db; do
-      id=$(create_osd "$h" "$blk" "$db"); log "$h osd.$id block=$blk db=$db"
+      id=$(create_osd "$h" "$blk" "$db" </dev/null); log "$h osd.$id block=$blk db=$db"
     done
   ) & pids+=($!)
 done

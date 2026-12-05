@@ -1,12 +1,12 @@
 # Eval environment (Phase 0)
 
-Surveyed 2026-11-29 from node0. Emulab experiment **`vlad777-321020`** (`*.vlad777-321020.scidm.emulab.net`), six raw PCs, node type **d430** (Dell PowerEdge R430), image `emulab-ops//UBUNTU24-64-STD`.
+Surveyed 2026-12-04 from node0. CloudLab Wisconsin experiment **`vlad777-330408`** (`*.vlad777-330408.scidm-pg0.wisc.cloudlab.us`), six bare-metal **c220g2** nodes. They replace the d430 nodes of 2026-11-29 (`environment-d430-2026-11-29.md`); nothing was carried over from those except the scripts in this repository.
 
-**These six nodes are the only ones this phase may use (ground rule 1).** Earlier phases called node5 the vstart host; the old cephadm cluster (fsid `6836bfb8-cda7-11f1-8bd6-1418772668ab`, 5 MONs and 10 OSDs on node0–node4, only `.mgr` pool, 801 MiB used) was removed with `cephadm rm-cluster --zap-osds` on Vlad's instruction (2026-11-29).
+**These six nodes are the only ones this phase may use (ground rule 1).** "node5" in earlier phases' notes is a different machine (the old vstart host). This experiment's node5 is a fresh node.
 
-**Experiment expiration: not known from the node.** The manifest still says `expires="2026-10-22T10:16:15Z"`, which has passed (so it was extended, and the manifest isn't updated). Vlad to confirm the current expiration (rule 12).
+**Experiment expiration: about 2026-12-11** (Vlad, 2026-12-04: "in one week"; exact time not given). Warn Vlad on 2026-12-09 (rule 12). Update this line when it is extended.
 
-## Roles (CLAUDE.md names → this experiment; Vlad, 2026-11-29)
+## Roles
 
 | CLAUDE.md | Node | 10 GbE | Role |
 |---|---|---|---|
@@ -14,80 +14,80 @@ Surveyed 2026-11-29 from node0. Emulab experiment **`vlad777-321020`** (`*.vlad7
 | n2 | node2 | 10.10.1.3 | OSD host; MON; MGR (standby) |
 | n3 | node3 | 10.10.1.4 | OSD host; MON |
 | n4 | node4 | 10.10.1.5 | OSD host |
-| n5 | **node0** | 10.10.1.1 | client, load generator, attack driver; **build host**; holds the primary's admin keyring |
-| n6 | **node5** | 10.10.1.6 | the **second cluster** (B3 target): its own MON, MGR, 3 OSDs, RGW; its admin keyring stays on node5 |
+| n5 | **node0** | 10.10.1.1 | client, load generator, attack driver; build host; holds the primary's admin keyring |
+| n6 | **node5** | 10.10.1.6 | the second cluster (B3 target); its admin keyring stays on node5 |
 
-**node5 is shared with the old vstart cluster** (`/data/zc`, 1 MON, 1 MGR, 6 OSDs, bound to 127.0.0.1; `/data` = sdb, 651 GB used). Vlad chose to **leave it running and untouched**. The second cluster uses only node5's **sdc** and free SSD space, binds on 10.10.1.6 with ports 7400–7900, and its CLI wrappers are kept off PATH (`/usr/local/rv/bin`) so node5's distro `/usr/bin/ceph` and the vstart scripts behave as before. **Consequence for B3:** node5's CPU, RAM and SSD are shared with six idle-but-running vstart OSDs. This affects B3's sync and restore timings only; it is stated in every B3 result.
+Access: `ssh root@node1`–`node5` from node0 (not as vlad777); sudo on node0.
 
-Access: `ssh root@node1`–`node5` from node0 (keys work); `ssh vlad777@nodeN` and `ssh root@node0` do not. Scripts run on node0, as vlad777 with passwordless sudo.
-
-## Hardware (identical on all six; checked on each)
+## Hardware (checked on all six)
 
 | Item | Value |
 |---|---|
-| CPU | 2 × Intel Xeon E5-2630 v3 @ 2.40 GHz, 32 threads |
-| RAM | 62 GiB (64 GB), 8 GiB swap on sda99 |
-| OS | Ubuntu 24.04.4 LTS, kernel 6.8.0-138-generic |
-| SSD | `sda`, INTEL SSDSC2BX200G4 (S3610), 186.3 GiB. **The OS boots from it**: sda1 EFI 256 MiB, sda2 BIOS boot, sda3 `/` 64 GiB (ext3), sda99 swap 8 GiB. **114.06 GiB unpartitioned** between sda3 and sda99 |
-| HDD | `sdb`, `sdc`: Seagate ST1000NM0033 (Constellation ES.3), 931.5 GiB, 7200 rpm |
-| NICs | Broadcom tg3 1 GbE `eno1` (control network, 155.98.36.x); Intel i350 (igb) ×4, not cabled; Intel X710 (i40e) ×4, **one port cabled at 10 Gb/s full duplex** (`enp6s0f1np1` on node0/1/3/5, `enp4s0f1np1` on node2/4) |
-| Other | docker installed and running (left over from cephadm, idle) |
+| CPU | 2 × Xeon E5-2660 v3 @ 2.60 GHz, 40 threads |
+| RAM | 157 GiB usable (160 GB) |
+| OS | Ubuntu 24.04, kernel 6.8.0-149-generic |
+| `sda` | HGST HUC101212CSS600, 1.2 TB 10K SAS HDD. **The OS boots from it**: sda1 EFI, sda2 BIOS boot, sda3 `/` 64 GiB, sda99 swap 8 GiB; 1045 GiB was unpartitioned |
+| `sdb` | the same HDD model, was empty |
+| `sdc` | Intel SSDSC2BB480G4 (DC S3500 480 GB), 447 GiB, was empty |
+| 10 GbE | X520 dual-port, **one port linked per node**: enp6s0f0 on node0/1, enp6s0f1 on node2–5 |
 
-Disk serials (lsblk), for the record:
+SSD wear at the start of the phase, before any write: `results/eval/phase0/smart-start-*.txt` (Media_Wearout_Indicator 91, 92, 97, 99, 91, 97 on node0–node5; no reallocated sectors).
 
-| Node | sda | sdb | sdc |
+## Disk layout (`scripts/eval/deploy/prep-disks.sh`, done 2026-12-04)
+
+Fixed for the whole phase: both configs use the same partitions, so switching configs does not undo the SSD's preconditioning. Deployment never discards (TRIMs) a device, for the same reason.
+
+| | sda free space | sdb | sdc (SSD) |
 |---|---|---|---|
-| node1 | BTHC523201R8200TGN | Z1W43M37 | Z1W440EE |
-| node5 | BTHC523205CN200TGN | Z1W43MZS | Z1W449MB |
-(others: `lsblk -d -o NAME,SERIAL` on each; recorded in each smoke result file)
+| node1–4 | `rv-hdd1` 1000 GiB | `rv-hdd0` 1000 GiB | `rv-mon` 20, `rv-db0` 60, `rv-db1` 60, `rv-flash` 300 GiB |
+| node5 | `rv-bk2`, `rv-bk3` 500 GiB each | `rv-bk0`, `rv-bk1` 500 GiB each | `rv-mon` 20, `rv-bkdb0`–`3` 60 GiB each |
+| node0 | unused | XFS `/build` (sources, ccache, logs) | unused |
 
-### The two device configurations fit
-
-- **Config A** (capacity tier): per OSD host, `sdb` and `sdc` as block devices, each with DB/WAL on its own 50 GiB SSD partition (`rv-db0`, `rv-db1`). 8 OSDs, 7.3 TiB raw.
-- **Config B** (flash): per OSD host, one OSD on a 100 GiB SSD partition (`rv-flash`), DB colocated. 4 OSDs, 400 GiB raw. **Small:** with size 3, about 120 GiB usable at the 0.95 full ratio less the vault. Datasets on config B are sized to it.
-- node0 (client): `sdb` is XFS `/build` (builds, ccache, logs); `sdc` and the SSD free space are unused.
-- node5 (second cluster): `sdc` in three partitions (310, 310, ~311 GiB), one OSD each, DB/WAL on three 30 GiB SSD partitions (`rv-bkdb0..2`).
-
-Partitions are found by GPT partlabel (`/dev/disk/by-partlabel/rv-*`), HDDs by `/dev/disk/by-id/ata-*`. Scripts delete only `rv-*` partitions and check that sda1–3 and sda99 are still there.
+- **Config A:** `rv-hdd0` + `rv-db0` and `rv-hdd1` + `rv-db1` per host: 8 OSDs. **Config B:** `rv-flash` per host: 4 OSDs.
+- **One HDD OSD per host shares its spindle with the OS.** The MON store is on the SSD (`rv-mon`, ext4 at `/var/lib/ceph/mon`), so monitor syncs do not compete with that OSD. Daemon logs and the OS itself still do. This is the same for every system compared.
+- The SSDs are **not preconditioned yet**. That is needed before any config B measurement (rule 13).
+- The GPT of sda before the change is saved on each host as `/root/sda-gpt-before-rv.bin`.
 
 ## Network
 
-One 10 GbE link per node, all on 10.10.1.0/24. **Ceph's public and cluster networks therefore share one link** (CLAUDE.md asks for both on the X710 links; only one port is cabled). This differs from node5's single-host setup, where there was no network at all.
+**Ceph's public and cluster networks share one 10 GbE link.** CLAUDE.md asks for one port each, but only one port per node is linked in this experiment. Vlad chose to start on the single link (2026-12-04). It is a limitation to state in the paper.
 
-iperf3 (4 streams, 10 s) and ping (20 × 0.2 s), 2026-11-29:
-
-| Pair | Bandwidth | RTT avg (min/max) |
-|---|---|---|
-| node1 → node2 | 9.41 Gb/s | 0.179 ms (0.170/0.203) |
-| node2 → node3 | 9.41 Gb/s | 0.168 ms (0.139/0.205) |
-| node3 → node4 | 9.41 Gb/s | 0.190 ms (0.143/0.408) |
-| node4 → node1 | 9.41 Gb/s | 0.177 ms (0.173/0.191) |
-| node1 → node5 | 9.41 Gb/s | 0.167 ms (0.134/0.217) |
-| node0 ↔ node2, node3, node4, node5 (both directions, `-R`; 2026-11-30, 50 × 0.05 s ping) | 9.41 Gb/s each way | 0.162 / 0.128 / 0.189 / 0.141 ms |
-| node0 ↔ node1 | not measured (node1 held for imaging); node1's links above are at line rate | |
+iperf3 (4 streams) and ping (50 × 0.05 s), 2026-12-04: node1→2, 2→3, 3→4, 4→1, 1→5, and node0 to and from each of node1–5: 9.41–9.42 Gb/s; average RTT 0.144–0.185 ms.
 
 ## Clocks
 
-chrony active on all six, synchronized by Emulab's NTP; offsets 0.04–0.12 ms, leap status normal (2026-11-29). No libfaketime in this phase.
+chrony active on all six. node4's clock was still slewing after boot (0.25 s off); stepped with `chronyc makestep` 2026-12-04, then within 1 µs. The others were within 0.1 ms.
 
 ## Builds
 
-Built on node0 in `/build/src/ceph-<name>/build` (RelWithDebInfo, `WITH_RADOSGW=ON`, `WITH_TESTS=ON`, `WITH_PYTHON3=3.12`, dashboard frontend off, SPDK off, ccache), installed to `/opt/ceph-<name>` and rsynced to the other nodes. `/opt/ceph` on each node is a symlink to the build in use. `scripts/eval/build/build.sh`. Each install has a `BUILDINFO` with commit, tree and the sha256 of every binary.
+On node0 in `/build/src/ceph-<name>` with `scripts/eval/build/build.sh` (RelWithDebInfo, RADOSGW and tests on), installed to `/opt/ceph-<name>`.
 
 | Build | Source | Commit / tree |
 |---|---|---|
-| vanilla | clean `git clone --depth 1 --branch v19.2.3 --recurse-submodules` | `c92aebb279828e9c3c1f5d24613efca272649e62` |
-| rc | the same tree + `ceph-patch/rc/*.patch` (`git am --committer-date-is-author-date`, author identity) | **`e94457eae8cb995b98c94030932bf6cdcf91b2c1`, tree `8b8107afb7165005fac3ef8de197dcdeb3c6b27e`**: reproduces `e94457e` exactly |
+| vanilla | clean clone of v19.2.3 | `c92aebb279828e9c3c1f5d24613efca272649e62` |
+| rc | the same tree + `ceph-patch/rc/*.patch` | `e94457eae8cb995b98c94030932bf6cdcf91b2c1`, tree `8b8107afb7165005fac3ef8de197dcdeb3c6b27e`: reproduces `e94457e` |
 | rc-eval | rc + approved ablation options | after Phase 1 approval |
 
-- Installed by a staged `DESTDIR` install (sysconfdir stays `/etc`, so binaries read `/etc/ceph/ceph.conf`); 186 binaries in each `BUILDINFO`. `radosgw`, `rbd-mirror`, `cephfs-mirror` and `ceph_test_objectstore` present in both. Compressor and other plugins are in `/opt/ceph-<build>/lib/ceph` (the compiled-in plugin dir).
-- Pushed to node1–node5 2026-11-30 (`push-build.sh`, sha256 checked against node0). Runtime packages: `scripts/eval/deploy/runtime-deps.txt` (111, from the build's `ldd`), installed by `prep-hosts.sh` on all six.
-- **Unit tests on release rc: 42/42 pass** (`ceph_test_objectstore --gtest_filter='ObjectStore/RV*' --plugin-dir /opt/ceph-rc/lib/ceph`, 420 s, `results/eval/phase0/unittest-rc-RV-20261130T214302Z.gtest.txt.xz`). A first run with `--plugin-dir /opt/ceph-rc/lib` failed 2 compression tests on missing compressor plugins; kept as `.wrong-plugin-dir`.
+- Install: `/opt/ceph-<build>` on every node (0.9 GB each; debug info stripped from the installed copies, symbols kept; unstripped binaries in `/build/src/ceph-<build>/build`). Hashes checked on every node (`push-build.sh`).
+- `ceph_test_objectstore` RV tests on the release rc build: **42/42 pass** (`results/eval/phase0/unittest-rc-RV-20261204T223731Z.gtest.txt.xz`).
+- Object classes: the build's default `osd_class_dir` is relative, so every `ceph.conf` sets `osd_class_dir = /opt/ceph/lib/rados-classes`.
 
-## Differences from node5 (earlier phases)
+## Phase 0 smoke tests (2026-12-04), all pass
 
-- Release build (RelWithDebInfo), not Debug.
-- Real devices: HDD block devices with DB/WAL on SSD partitions (config A), or an SSD partition (config B); node5 used file-backed block devices on XFS.
-- Six hosts, CRUSH failure domain host, on 10 GbE; node5 was one host, failure domain osd.
-- Daemons are systemd units (`rv-ceph@<type>.<id>`), running as user `ceph` (64045), not vstart processes.
-- The policy file is at its compiled-in path `/etc/ceph/replicavault-policy.conf` (node5 used `/etc/replicavault/policy.conf`, since cephadm owned `/etc/ceph` there).
+**The five JSON result files were lost** when the working copy at `/users/vlad777/research/replicavault` disappeared (2026-12-04 18:04, before they were pushed). What survives in `results/eval/phase0/`: the summary lines of every run (`chain-1-*.log`, `chain-2-*.log`, `smoke-A-rc-*.summary.txt`) and the full trace of the first run. The scripts and notes were rebuilt from the session transcript.
+
+Each run checked: HEALTH_OK, one delete vaulted on primary and retainer (on vanilla: not vaulted), one pool deletion retired on every holder (on vanilla: none), and device types as expected.
+
+| Config | Build | rados write / seq read, MB/s | RBD 4 KiB randwrite, IOPS |
+|---|---|---|---|
+| A | rc | 269 / 753 | 1506 |
+| A | vanilla | 257 / 681 | 1509 |
+| A | rc, after switch from vanilla and OSD redeploy | 285 / 534 | 1371 |
+| B | rc | 444 / 1094 | 9245 |
+| B | vanilla | 426 / 1105 | 9457 |
+
+Single 30 s runs on un-preconditioned SSDs: **they show that the setup works and are not results.** In the two B runs `osd_metadata.ok` (`meta` in the logs) is false only because the script expected a `bluefs_db_rotational` value; Ceph does not report one when the DB shares the OSD's device. The script is fixed.
+
+Also exercised: `teardown.sh`, `switch-build.sh` (vanilla → rc rolling), `set-profile.sh`, `redeploy-osds.sh`, `secondary/create.sh`. Not exercised: `secondary/teardown.sh`.
+
+Current clusters: the primary in config A on rc, profile rv-full; the second cluster on node5, vanilla, 4 OSDs. Fsids: `/etc/ceph/rv-eval.state` on node0 and `/etc/ceph/rv-eval-secondary.state` on node5. Daemon units are not enabled at boot: after a reboot, start them by hand (`systemctl start rv-ceph@...`).

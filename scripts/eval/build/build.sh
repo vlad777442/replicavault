@@ -40,11 +40,5 @@ commit=$(git rev-parse HEAD); tree=$(git rev-parse 'HEAD^{tree}')
   t3=$(date +%s)
   echo "== cmake $((t1-t0)) s, ninja $((t2-t1)) s, install $((t3-t2)) s"
 } > "$log" 2>&1
-{
-  echo "name=$name"; echo "commit=$commit"; echo "tree=$tree"
-  echo "built=$ts host=$(hostname) type=RelWithDebInfo radosgw=ON tests=ON"
-  echo "log=$log"
-  echo "# sha256 of every installed binary"
-  (cd "$prefix" && find bin sbin -type f -perm -u+x 2>/dev/null | sort | xargs sha256sum)
-} > "$prefix/BUILDINFO"
+"$(dirname "$(readlink -f "$0")")/finalize.sh" "$name" "$src" "$ts" "$log"
 tail -1 "$log"

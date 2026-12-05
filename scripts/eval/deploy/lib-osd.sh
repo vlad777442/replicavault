@@ -1,53 +1,38 @@
 # OSD device and creation helpers (sourced after env.sh).
 
-# by-id path of a whole disk (stable across reboots)
-disk_by_id() {   # disk_by_id HOST /dev/sdX
-  on "$1" "for l in /dev/disk/by-id/ata-*; do case \$l in *-part*) continue;; esac; [ \"\$(readlink -f \$l)\" = $2 ] && { echo \$l; exit 0; }; done; exit 1"
-}
-
 # config_devsets CONFIG HOST -> lines "block_path db_path|-"
 config_devsets() {
+  local d=/dev/disk/by-partlabel
   case $1 in
-    A) echo "$(disk_by_id "$2" $HDD0) /dev/disk/by-partlabel/$PL_DB0"
-       echo "$(disk_by_id "$2" $HDD1) /dev/disk/by-partlabel/$PL_DB1" ;;
-    B) echo "/dev/disk/by-partlabel/$PL_FLASH -" ;;
+    A) echo "$d/$PL_HDD0 $d/$PL_DB0"
+       echo "$d/$PL_HDD1 $d/$PL_DB1" ;;
+    B) echo "$d/$PL_FLASH -" ;;
     *) die "config must be A or B" ;;
   esac
 }
 
-# Refuse to touch a host whose HDDs or rv partitions are mounted, in LVM, or swap.
+# Every OSD partition must exist (prep-disks.sh) and be unmounted.
 host_devices_safe() {   # host_devices_safe HOST
   on "$1" "set -e
-    for d in $HDD0 $HDD1; do
-      if lsblk -nr -o MOUNTPOINT,FSTYPE \$d | grep -qE '^/|LVM2_member|swap'; then echo \"\$d in use\" >&2; exit 1; fi
+    for l in $PL_HDD0 $PL_HDD1 $PL_DB0 $PL_DB1 $PL_FLASH; do
+      p=/dev/disk/by-partlabel/\$l; test -b \$p || { echo \"no \$l: run prep-disks.sh\" >&2; exit 1; }
+      if lsblk -nr -o MOUNTPOINT \$p | grep -q .; then echo \"\$l mounted\" >&2; exit 1; fi
     done
-    for p in /dev/disk/by-partlabel/rv-*; do [ -e \"\$p\" ] || continue
-      if lsblk -nr -o MOUNTPOINT \$p | grep -q '^/'; then echo \"\$p mounted\" >&2; exit 1; fi
-    done"
+    mountpoint -q /var/lib/ceph/mon || { echo '/var/lib/ceph/mon not mounted' >&2; exit 1; }"
 }
 
-# Remove every rv-* partition on the SSD, then create the ones CONFIG needs.
-partition_config() {   # partition_config HOST CONFIG
-  local h=$1 c=$2 mk
-  case $c in
-    A) mk="sgdisk -n 0:0:+$DB_SIZE -c 0:$PL_DB0 -t 0:8300 $SSD && sgdisk -n 0:0:+$DB_SIZE -c 0:$PL_DB1 -t 0:8300 $SSD" ;;
-    B) mk="sgdisk -n 0:0:+$FLASH_SIZE -c 0:$PL_FLASH -t 0:8300 $SSD" ;;
-  esac
-  on "$h" "set -e
-    for n in \$(sgdisk -p $SSD | awk '\$NF ~ /^rv-/ {print \$1}'); do sgdisk -d \$n $SSD >/dev/null; done
-    # never touch the OS partitions: they must still be there
-    for p in 1 2 3 99; do [ -b ${SSD}\$p ] || { echo 'OS partition missing' >&2; exit 1; }; done
-    $mk >/dev/null
-    partx -u $SSD; udevadm settle
-    for l in \$(sgdisk -p $SSD | awk '\$NF ~ /^rv-/ {print \$NF}'); do test -b /dev/disk/by-partlabel/\$l; done"
-}
-
-# Wipe one OSD device: discard if it is the SSD, else zero its head (BlueStore label, DB).
+# Wipe one OSD partition: zero its head and the BlueStore label copies (1, 10, 100 GiB).
+# No discard: it would undo the SSD's preconditioning (ground rule 13). Only rv-* OSD
+# partitions are accepted.
 wipe_dev() {   # wipe_dev HOST PATH
   on "$1" "set -e; d=\$(readlink -f $2)
-    case \$d in ${SSD}[0-9]*) case \$d in ${SSD}1|${SSD}2|${SSD}3|${SSD}99) echo 'refuse OS partition' >&2; exit 1;; esac;; esac
-    wipefs -aq \$d
-    if [ \"\$(lsblk -dn -o ROTA \$d)\" = 0 ]; then blkdiscard -f \$d; else dd if=/dev/zero of=\$d bs=1M count=200 oflag=direct status=none; fi"
+    l=\$(lsblk -dn -o PARTLABEL \$d)
+    case \$l in rv-hdd[01]|rv-db[01]|rv-flash) ;; *) echo \"refuse \$d (partlabel '\$l')\" >&2; exit 1;; esac
+    wipefs -aq \$d; sz=\$(blockdev --getsize64 \$d)
+    dd if=/dev/zero of=\$d bs=1M count=200 oflag=direct status=none
+    for g in 1 10 100; do
+      [ \$((g*1073741824+1048576)) -le \$sz ] && dd if=/dev/zero of=\$d bs=1M count=1 seek=\$((g*1024)) oflag=direct status=none
+    done; true"
 }
 
 # create_osd HOST BLOCK DB|- : manual BlueStore mkfs, then start the unit. Prints the id.

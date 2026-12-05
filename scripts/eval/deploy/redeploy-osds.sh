@@ -26,9 +26,14 @@ for h in "${OSD_HOSTS[@]}"; do
 done
 pids=()
 for h in "${OSD_HOSTS[@]}"; do
-  ( config_devsets "$CONFIG" "$h" | while read -r blk db; do id=$(create_osd "$h" "$blk" "$db"); log "$h osd.$id"; done ) & pids+=($!)
+  ( config_devsets "$CONFIG" "$h" | while read -r blk db; do id=$(create_osd "$h" "$blk" "$db" </dev/null); log "$h osd.$id"; done ) & pids+=($!)
 done
 for p in "${pids[@]}"; do wait "$p" || die "OSD creation failed"; done
+wait_osds_up $(( ${#OSD_HOSTS[@]} * $([[ $CONFIG == A ]] && echo 2 || echo 1) )) || die "OSDs not up"
+# the .mgr pool was deleted: restart the MGRs so that they recreate it and reopen their database
+for h in "${MGR_HOSTS[@]}"; do on "$h" "systemctl restart rv-ceph@mgr.$h"; done
+for i in $(seq 1 60); do [[ $(ceph osd pool ls) == *.mgr* ]] && break; sleep 3; done
+wait_clean 300 || die "not clean"
 sudo sed -i "s/^redeployed=.*//; \$a redeployed=$(date -u +%FT%TZ)" "$STATE"
 wait_health_ok 900 || die "not HEALTH_OK"
 log "OSDs redeployed"

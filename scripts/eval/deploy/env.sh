@@ -1,8 +1,8 @@
 # Shared settings and helpers for the eval deployment (sourced, not run).
-# CLAUDE.md roles mapped to this Emulab experiment (vlad777-321020), Vlad 2026-11-29:
+# CLAUDE.md roles mapped to the CloudLab c220g2 experiment vlad777-330408 (2026-12-04):
 #   n1-n4 -> node1-node4 (OSD hosts; MONs node1-3; MGR node1, standby node2)
 #   n5    -> node0 (client, load generator, attack driver, build host; scripts run here)
-#   n6    -> node5 (second cluster, own admin keyring; the old vstart on /data stays untouched)
+#   n6    -> node5 (second cluster, own admin keyring)
 # Access: `ssh root@nodeN` for node1-node5; local sudo on node0.
 set -euo pipefail
 
@@ -19,15 +19,17 @@ declare -A IP=([node0]=10.10.1.1 [node1]=10.10.1.2 [node2]=10.10.1.3 [node3]=10.
 NET=10.10.1.0/24          # the only 10 GbE link per node: public and cluster share it
 STATE=/etc/ceph/rv-eval.state   # on node0: fsid, config, build of the primary cluster
 
-# Devices (identical on every d430; checked in notes/eval/environment.md)
-SSD=/dev/sda              # boots the OS (sda1-3, sda99 swap); free space is used by partlabel
-HDD0=/dev/sdb
-HDD1=/dev/sdc
-PL_DB0=rv-db0             # config A: DB/WAL of the sdb OSD
-PL_DB1=rv-db1             # config A: DB/WAL of the sdc OSD
+# Devices (identical on every c220g2; checked by prep-disks.sh). The layout is fixed: both
+# configs use the same partitions, so switching configs keeps the SSD's preconditioned state.
+OSDISK=/dev/sda           # HDD, boots the OS (sda1-3, sda99 swap); its free space holds one OSD
+HDD=/dev/sdb              # HDD, empty
+SSD=/dev/sdc              # SSD, empty
+PL_MON=rv-mon             # SSD: MON store, ext4 on /var/lib/ceph/mon (not on the busy OS HDD)
+PL_HDD0=rv-hdd0           # config A: OSD on sdb
+PL_HDD1=rv-hdd1           # config A: OSD on sda's free space
+PL_DB0=rv-db0             # config A: DB/WAL of the rv-hdd0 OSD
+PL_DB1=rv-db1             # config A: DB/WAL of the rv-hdd1 OSD
 PL_FLASH=rv-flash         # config B: the flash OSD (block, DB colocated)
-DB_SIZE=50G
-FLASH_SIZE=100G
 
 log() { echo "[$(date -u +%FT%TZ)] $*" >&2; }
 die() { log "FATAL: $*"; exit 1; }
@@ -35,7 +37,7 @@ die() { log "FATAL: $*"; exit 1; }
 # on HOST CMD... : run as root on HOST (node0 locally through sudo)
 on() {
   local h=$1; shift
-  if [[ $h == "$(hostname -s)" ]]; then sudo bash -c "$*"; else ssh -o BatchMode=yes root@"$h" "$*"; fi
+  if [[ $h == "$(hostname -s)" ]]; then sudo bash -c "$*"; else ssh -n -o BatchMode=yes root@"$h" "$*"; fi
 }
 # pon CMD : run on every OSD host in parallel, fail if any fails
 pon() {
@@ -72,6 +74,14 @@ wait_health_ok() {   # wait_health_ok TIMEOUT_S
     [[ $(ceph health 2>/dev/null) == HEALTH_OK* ]] && return 0; sleep 5
   done
   ceph -s >&2; return 1
+}
+wait_osds_up() {   # wait_osds_up COUNT : HEALTH_OK alone does not imply that new OSDs have booted
+  local i up
+  for ((i=0; i<120; i++)); do
+    up=$(ceph osd stat -f json 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin)["num_up_osds"])' || echo 0)
+    [[ $up == "$1" ]] && return 0; sleep 5
+  done
+  log "$up of $1 OSDs up"; return 1
 }
 wait_clean() {   # all PGs active+clean
   local t=${1:-1200} i s

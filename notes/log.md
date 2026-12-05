@@ -2271,3 +2271,25 @@ on any node; no `ceph` command was run.
   `/`=sda3 64 GiB, swap 8 GiB, ~114 GiB unpartitioned), two 1 TB 7200 rpm HDDs.
 Needs Vlad: which six nodes are the eval experiment; whether the cephadm cluster on node0 may be
 torn down (whose is it?); SSH access to the others; the baselines research note.
+
+## 2026-12-04: eval Phase 0 restarted on six new c220g2 nodes (CloudLab vlad777-330408)
+
+- The d430 nodes are gone, and the new nodes were empty. Vlad: start on the single shared
+  10 GbE link. Environment recorded in `notes/eval/environment.md`.
+- Deploy scripts adapted: the OS disk is now an HDD (`sda`) and the SSD is `sdc`. New
+  `prep-disks.sh` makes a fixed partition layout, run on node1-node5. OS partitions unchanged.
+- SSD SMART recorded before any write. Clone of v19.2.3 + `ceph-patch/rc/` reproduces e94457e.
+
+## 2026-12-04: eval Phase 0 complete except the disk image
+
+- Release builds of vanilla and rc (e94457e); 42/42 RV unit tests on release rc. Both clusters
+  deployed. Smoke tests pass on configs A and B with both builds. Details and differences from
+  the plan: `notes/eval/environment.md`.
+- Open, Vlad: save the CloudLab disk image (node1); extend the experiment (expires about
+  2026-12-11); push the local commits; add `notes/eval/baselines-research-2026-11-29.md`.
+
+## 2026-12-04: working copy lost and rebuilt
+
+- `/users/vlad777/research/replicavault` disappeared at 18:04 with five unpushed commits. Rebuilt
+  in `/build/recover/replicavault` from GitHub (eb8f701) plus the edits in the session transcript.
+  Lost: the five Phase 0 smoke JSON files (summaries kept).
