@@ -1,0 +1,130 @@
+From 8fa1b4498c1d37530408bbc7c6e2891db2189c9b Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Fri, 4 Dec 2026 19:13:03 -0600
+Subject: [PATCH 3/3] replicavault: a wall-numbered epoch starts at its
+ boundary, however late it is noticed
+
+A delete between the boundary and the first call would otherwise sort before
+the epoch. Only rv_epoch_clock=wall is affected.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZGyziVL3WojD7zARTG
+---
+ src/os/bluestore/BlueStore.cc      |  5 +++--
+ src/os/bluestore/rv_clock.h        | 15 +++++++++++----
+ src/test/objectstore/store_test.cc | 24 +++++++++++++-----------
+ 3 files changed, 27 insertions(+), 17 deletions(-)
+
+diff --git a/src/os/bluestore/BlueStore.cc b/src/os/bluestore/BlueStore.cc
+index 0470b11..848cd45 100644
+--- a/src/os/bluestore/BlueStore.cc
++++ b/src/os/bluestore/BlueStore.cc
+@@ -19359,7 +19359,7 @@ uint64_t BlueStore::_rv_epoch_now(uint64_t *end)
+   }
+   uint64_t v = rv_clock.now(replicavault::raw_clock_ns());
+   if (rv_epoch_wall) {
+-    uint64_t we = rv_wall_epoch.now(ceph_clock_now().sec(), v);
++    uint64_t we = rv_wall_epoch.now(ceph_clock_now().to_nsec(), v);
+     *end = rv_wall_epoch.end_vt();
+     return we;
+   }
+@@ -19381,7 +19381,7 @@ int BlueStore::rv_clock_info(rv_clock_info_t *info)
+     info->h = rv_clock.high_water();
+     info->lease = rv_clock.lease_ns();
+     info->epoch = rv_epoch_wall
+-      ? rv_wall_epoch.now(ceph_clock_now().sec(), info->v)
++      ? rv_wall_epoch.now(ceph_clock_now().to_nsec(), info->v)
+       : std::max(info->v / RV_NS / rv_epoch_seconds, rv_epoch_min);
+   }
+   return 0;
+@@ -19498,6 +19498,7 @@ int BlueStore::_rv_clock_start()
+     set("epoch_wall", rv_epoch_wall);
+   }
+   we.set_min(emin);
++  we.set_floor(h);
+   {
+     Transaction t;
+     t.touch(coll_t::meta(), cobj);
+diff --git a/src/os/bluestore/rv_clock.h b/src/os/bluestore/rv_clock.h
+index 99e3674..74a7761 100644
+--- a/src/os/bluestore/rv_clock.h
++++ b/src/os/bluestore/rv_clock.h
+@@ -99,17 +99,23 @@ public:
+     start = end_vt > len() ? end_vt - len() : 0;
+     running = true;
+   }
+-  /// the epoch at wall time `wall_s` and vault time `vt`
+-  uint64_t now(uint64_t wall_s, uint64_t vt) {
+-    const uint64_t w = std::max(wall_s / es, min);
++  /// the vault time at mount: an epoch noticed later began no earlier
++  void set_floor(uint64_t vt) { last = std::max(last, vt); }
++  /// the epoch at wall time `wall_ns` and vault time `vt`. An epoch starts at
++  /// its wall boundary, however late it is noticed, but never before the
++  /// previous call: what that call's epoch retained belongs to it.
++  uint64_t now(uint64_t wall_ns, uint64_t vt) {
++    const uint64_t w = std::max(wall_ns / len(), min);
+     if (!running || w > cur) {
++      const uint64_t since = w == wall_ns / len() ? wall_ns % len() : 0;
+       cur = w;
+-      start = vt;
++      start = std::max(vt > since ? vt - since : 0, last);
+       running = true;
+     } else if (vt >= start + len()) {
+       ++cur;
+       start = vt;
+     }
++    last = std::max(last, vt);
+     return cur;
+   }
+   uint64_t start_vt() const { return start; }
+@@ -120,6 +126,7 @@ private:
+   uint64_t min = 0;
+   uint64_t cur = 0;
+   uint64_t start = 0;	///< vault time the epoch began on this OSD
++  uint64_t last = 0;	///< vault time of the last call
+   bool running = false;
+ };
+ 
+diff --git a/src/test/objectstore/store_test.cc b/src/test/objectstore/store_test.cc
+index 7545ab9..bcab622 100644
+--- a/src/test/objectstore/store_test.cc
++++ b/src/test/objectstore/store_test.cc
+@@ -8733,22 +8733,24 @@ TEST_P(RVReclaimTest, EpochLengthChange) {
+ TEST(RVWallEpoch, Numbering) {
+   const uint64_t NS = 1000000000ull;
+   replicavault::WallEpoch w(600);
+-  ASSERT_EQ(10u, w.now(6000, 5 * NS));
+-  ASSERT_EQ(10u, w.now(6599, 600 * NS));
+-  ASSERT_EQ(11u, w.now(6600, 601 * NS));     // the wall boundary
+-  ASSERT_EQ(601 * NS, w.start_vt());
++  ASSERT_EQ(10u, w.now(6000 * NS, 5 * NS));
++  ASSERT_EQ(10u, w.now(6599 * NS, 600 * NS));
++  ASSERT_EQ(11u, w.now(6610 * NS, 611 * NS)); // noticed 10 s late
++  ASSERT_EQ(601 * NS, w.start_vt());          // but started at the boundary
+   ASSERT_EQ(1201 * NS, w.end_vt());
+-  ASSERT_EQ(11u, w.now(100, 1200 * NS));     // the wall clock set back
+-  ASSERT_EQ(12u, w.now(100, 1201 * NS));     // one epoch of vault time passed
+-  ASSERT_EQ(20u, w.now(12000, 1300 * NS));   // set forward: a new epoch
+-  replicavault::WallEpoch r(600);            // a restart continues the epoch
++  ASSERT_EQ(11u, w.now(100 * NS, 1200 * NS)); // the wall clock set back
++  ASSERT_EQ(12u, w.now(100 * NS, 1201 * NS)); // one epoch of vault time passed
++  ASSERT_EQ(20u, w.now(12300 * NS, 1300 * NS)); // set forward: a new epoch,
++  ASSERT_EQ(1201 * NS, w.start_vt());         // not before the last call
++  replicavault::WallEpoch r(600);             // a restart continues the epoch
+   r.resume(20, 1900 * NS);
+-  ASSERT_EQ(20u, r.now(12100, 1500 * NS));
++  r.set_floor(1400 * NS);
++  ASSERT_EQ(20u, r.now(12100 * NS, 1500 * NS));
+   ASSERT_EQ(1300 * NS, r.start_vt());
+-  ASSERT_EQ(21u, r.now(12100, 1900 * NS));
++  ASSERT_EQ(21u, r.now(12100 * NS, 1900 * NS));
+   replicavault::WallEpoch m(600);
+   m.set_min(50);
+-  ASSERT_EQ(50u, m.now(6000, 0));
++  ASSERT_EQ(50u, m.now(6000 * NS, 0));
+ }
+ 
+ // rv_epoch_clock=wall in the store: records are numbered from the wall clock
+-- 
+2.43.0
+

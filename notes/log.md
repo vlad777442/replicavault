@@ -2317,3 +2317,5 @@ torn down (whose is it?); SSH access to the others; the baselines research note.
 - `rc-eval` = `5e6fde57` (2 commits on `e94457e`, patches in `ceph-patch/eval/`), RelWithDebInfo,
   on all nodes. Unit tests: 45/45 pass (the 42 existing ones with every option at its default, plus
   3 new), `results/eval/phase2/`.
+- `rc-eval` rebuilt with the epoch fix, `8fa1b44` (3 commits on `e94457e`): 45/45 unit tests; all
+  daemons of the primary run it. The smoke test passed on the previous commit `5e6fde5`.
