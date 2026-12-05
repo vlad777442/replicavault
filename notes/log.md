@@ -2293,3 +2293,9 @@ torn down (whose is it?); SSH access to the others; the baselines research note.
 - `/users/vlad777/research/replicavault` disappeared at 18:04 with five unpushed commits. Rebuilt
   in `/build/recover/replicavault` from GitHub (eb8f701) plus the edits in the session transcript.
   Lost: the five Phase 0 smoke JSON files (summaries kept).
+
+## 2026-12-04: eval Phase 1 STOP: plan and draft criteria ready for review
+
+- `notes/eval/plan.md`, with decisions D1-D6 for Vlad. Draft criteria in `notes/eval/drafts/`
+  (not frozen; copied to the root and committed only after approval).
+- No measurements were made. Nothing from Phase 2 has been started.
