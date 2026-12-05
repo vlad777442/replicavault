@@ -12,6 +12,7 @@ ts=$(date -u +%Y%m%dT%H%M%SZ)
 log=/build/logs/build-$name-$ts.log
 jobs=${JOBS:-30}
 export CCACHE_DIR=/build/ccache CCACHE_BASEDIR=/build/src CCACHE_NOHASHDIR=1 CCACHE_MAXSIZE=120G
+here=$(dirname "$(readlink -f "$0")")
 cd "$src"
 commit=$(git rev-parse HEAD); tree=$(git rev-parse 'HEAD^{tree}')
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "tracked files modified" >&2; exit 1; }
@@ -40,5 +41,5 @@ commit=$(git rev-parse HEAD); tree=$(git rev-parse 'HEAD^{tree}')
   t3=$(date +%s)
   echo "== cmake $((t1-t0)) s, ninja $((t2-t1)) s, install $((t3-t2)) s"
 } > "$log" 2>&1
-"$(dirname "$(readlink -f "$0")")/finalize.sh" "$name" "$src" "$ts" "$log"
+"$here/finalize.sh" "$name" "$src" "$ts" "$log"
 tail -1 "$log"
