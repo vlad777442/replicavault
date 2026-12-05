@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """E2 measurement harness: one workload run -> one JSON file. Run on node0 with the
 primary's admin keyring (sudo -E, rv-env). Protocol (EVAL_CRITERIA draft, plan.md §4.2):
-30 s warm-up + 120 s measured unless stated, client page caches dropped before each run,
+30 s warm-up + 120 s measured unless stated; before each run the harness waits until the OSD
+devices are quiet (< 5 MB/s for 10 s, at most 300 s; recorded), then drops client page caches;
 device bytes written on every OSD partition, and the run's metadata.
 
   bench.py prep  --workload W [--pool P] [--image-size 16G] [--count N]
@@ -17,7 +18,7 @@ Workloads (17, CLAUDE.md §1.4 E2):
   rados-delete                           `rados rm` at 64 in flight over a prefilled set of
                                          4 KiB objects: measured by count (--count, 10 % warm-up)
   cephfs-create  cephfs-stat  cephfs-unlink   libcephfs, 8 threads, 4 KiB files
-  rgw-put  rgw-get  rgw-delete           boto3, 16 threads, 4 KiB objects
+  rgw-put  rgw-get  rgw-delete           boto3, 16 client processes, 4 KiB objects
 
 Reads need a prepared target: `prep` fills the RBD image (sequential 1 MiB writes), the
 rados objects, the CephFS files or the bucket. Write workloads use the same targets.
@@ -153,6 +154,24 @@ def diff_written(a, b):
                 for k in ("block", "db")} for o in b if o in a}
 
 
+def settle(rate_mb, max_s, quiet_s=10):
+    """Wait until the OSD devices together write less than rate_mb MB/s for quiet_s seconds
+    (the previous run's flushes and compaction), at most max_s. Returns what it saw."""
+    t0, quiet, last = time.time(), 0, dev_written()
+    rates = []
+    while time.time() - t0 < max_s:
+        time.sleep(5)
+        cur = dev_written()
+        d = diff_written(last, cur)
+        r = sum((v["block"] or 0) + (v["db"] or 0) for v in d.values()) / 5 / 1e6
+        rates.append(round(r, 1))
+        last = cur
+        quiet = quiet + 5 if r < rate_mb else 0
+        if quiet >= quiet_s:
+            return {"waited_s": round(time.time() - t0, 1), "quiet": True, "rates_mb_s": rates}
+    return {"waited_s": round(time.time() - t0, 1), "quiet": False, "rates_mb_s": rates}
+
+
 def drop_caches():
     sh(["sh", "-c", "sync; echo 3 > /proc/sys/vm/drop_caches"])
 
@@ -168,6 +187,7 @@ def rados_cluster():
 def ensure_pool(name, app, pg=128):
     if name not in sh([CEPH, "osd", "pool", "ls"]).stdout.split():
         sh([CEPH, "osd", "pool", "create", name, str(pg)])
+        sh([CEPH, "osd", "pool", "set", name, "pg_autoscale_mode", "off"])   # fixed PG count
         sh([CEPH, "osd", "pool", "application", "enable", name, app])
         if app == "rbd":
             sh(["/usr/local/bin/rbd", "pool", "init", name])
@@ -458,75 +478,67 @@ def s3():
                         config=Config(max_pool_connections=32, retries={"max_attempts": 1}))
 
 
-def run_rgw(a):
-    nthreads = 16
+def _rgw_worker(args):
+    """One process: its own boto3 client; ops until t_end; latencies inside [t_meas, t_end)."""
+    wl, run, idx, keys, t_meas, t_end = args
     cl = s3()
+    data = os.urandom(SMALL)
+    rng = random.Random("%d:%d" % (run, idx))
+    lat, made, errors, i = [], [], 0, 0
+    while time.time() < t_end:
+        if wl == "rgw-delete" and i >= len(keys):
+            break
+        t0 = time.time()
+        try:
+            if wl == "rgw-put":
+                k = "r%d-%d-%d" % (run, idx, i)
+                cl.put_object(Bucket=BUCKET, Key=k, Body=data)
+                made.append(k)
+            elif wl == "rgw-get":
+                cl.get_object(Bucket=BUCKET, Key=rng.choice(keys))["Body"].read()
+            else:
+                cl.delete_object(Bucket=BUCKET, Key=keys[i])
+            if t0 >= t_meas:
+                lat.append(time.time() - t0)
+        except Exception:
+            errors += 1
+        i += 1
+    done = i if wl == "rgw-delete" else 0
+    return lat, made, errors, done
+
+
+def run_rgw(a):
+    """16 client processes (16 boto3 threads in one process were GIL-bound: about 200 ops/s)."""
+    import multiprocessing as mp
+    nproc = 16
     lists = "/var/tmp/bench-rgw-keys.json"
     try:
-        cl.create_bucket(Bucket=BUCKET)
+        s3().create_bucket(Bucket=BUCKET)
     except Exception:
         pass
-    data = os.urandom(SMALL)
     keys = json.load(open(lists)) if a.workload != "rgw-put" and os.path.exists(lists) else []
     if a.workload != "rgw-put" and not keys:
         sys.exit("no keys: run rgw-put first")
     if a.workload == "rgw-delete":
         random.Random(a.run).shuffle(keys)
-    lock = threading.Lock()
-    st = {"measuring": False, "lat": [], "made": [], "errors": 0, "stop": False, "i": 0}
-
-    def worker(t):
-        i = 0
-        while not st["stop"]:
-            t0 = time.monotonic()
-            try:
-                if a.workload == "rgw-put":
-                    k = "r%d-%d-%d" % (a.run, t, i)
-                    cl.put_object(Bucket=BUCKET, Key=k, Body=data)
-                elif a.workload == "rgw-get":
-                    cl.get_object(Bucket=BUCKET, Key=random.choice(keys))["Body"].read()
-                else:
-                    with lock:
-                        j = st["i"]
-                        st["i"] += 1
-                    if j >= len(keys):
-                        return
-                    cl.delete_object(Bucket=BUCKET, Key=keys[j])
-                dt = time.monotonic() - t0
-                with lock:
-                    if a.workload == "rgw-put":
-                        st["made"].append(k)
-                    if st["measuring"]:
-                        st["lat"].append(dt)
-            except Exception:
-                with lock:
-                    st["errors"] += 1
-            i += 1
-
-    ths = [threading.Thread(target=worker, args=(t,)) for t in range(nthreads)]
-    for th in ths:
-        th.start()
-    time.sleep(a.warmup)
-    with lock:
-        st["measuring"] = True
-    m0 = time.monotonic()
-    while time.monotonic() - m0 < a.runtime and any(th.is_alive() for th in ths):
-        time.sleep(0.5)
-    with lock:
-        st["measuring"] = False
-    dur = time.monotonic() - m0
-    st["stop"] = True
-    for th in ths:
-        th.join()
+        parts = [keys[i::nproc] for i in range(nproc)]
+    else:
+        parts = [keys] * nproc
+    t_meas = time.time() + a.warmup
+    t_end = t_meas + a.runtime
+    with mp.get_context("fork").Pool(nproc) as pool:
+        res = pool.map(_rgw_worker, [(a.workload, a.run, i, parts[i], t_meas, t_end) for i in range(nproc)])
+    dur = min(time.time(), t_end) - t_meas
+    lat = [x for r in res for x in r[0]]
     if a.workload == "rgw-put":
         with open(lists, "w") as f:
-            json.dump(st["made"], f)
+            json.dump([k for r in res for k in r[1]], f)
     elif a.workload == "rgw-delete":
         with open(lists, "w") as f:
-            json.dump(keys[st["i"]:], f)
-    n = len(st["lat"])
-    return {"ops": n, "errors": st["errors"], "seconds": dur, "ops_per_s": n / dur if dur else 0,
-            "lat_ms": lat_summary(st["lat"]), "threads": nthreads, "object_size": SMALL}
+            json.dump([k for i, r in enumerate(res) for k in parts[i][r[3]:]], f)
+    n = len(lat)
+    return {"ops": n, "errors": sum(r[2] for r in res), "seconds": dur, "ops_per_s": n / dur if dur > 0 else 0,
+            "lat_ms": lat_summary(lat), "processes": nproc, "object_size": SMALL}
 
 
 # ------------------------------------------------------------------ commands
@@ -544,6 +556,7 @@ def cmd_run(a):
         sys.exit("unknown workload " + a.workload)
     os.makedirs(a.out, exist_ok=True)
     m = meta(a)
+    m["settle"] = settle(a.settle_rate, a.settle_max)
     drop_caches()
     w0 = dev_written()
     t0 = time.time()
@@ -598,6 +611,8 @@ def main():
     p.add_argument("--warmup", type=int, default=30)
     p.add_argument("--runtime", type=int, default=120)
     p.add_argument("--count", type=int, default=100000, help="rados-delete: objects deleted")
+    p.add_argument("--settle-rate", type=float, default=5.0, help="MB/s: devices quiet below this")
+    p.add_argument("--settle-max", type=int, default=300, help="s: give up waiting (recorded)")
     p.set_defaults(f=cmd_run)
     p = sp.add_parser("list")
     p.set_defaults(f=lambda a: print("\n".join(WORKLOADS)))

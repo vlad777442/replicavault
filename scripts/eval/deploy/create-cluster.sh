@@ -51,6 +51,9 @@ cluster_network = $NET
 auth_allow_insecure_global_id_reclaim = false
 osd_pool_default_size = 3
 osd_pool_default_min_size = 2
+# fixed PG counts: the autoscaler merges and splits PGs on its own, which moves data in the
+# middle of measurements and, on RV, leaves stray copies (2026-12-05, bench smoke test)
+osd_pool_default_pg_autoscale_mode = off
 log_to_file = true
 mon_cluster_log_to_file = true
 
