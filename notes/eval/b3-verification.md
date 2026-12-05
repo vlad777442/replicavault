@@ -4,7 +4,7 @@ Ceph 19.2.3 release builds, 2026-12-04. Primary (`183e4885…`, rc) and the seco
 
 | # | Question | Result |
 |---|---|---|
-| V3 | Does the primary hold a node5 credential? | **No.** The primary lists no peer site after the bootstrap. Its config-key store holds only its own `peer_client_id` and `site_name`. Not yet rechecked with the daemon running |
+| V3 | Does the primary hold a node5 credential? | **No.** The primary lists no peer site after the bootstrap. Its config-key store holds only its own `peer_client_id` and `site_name`. With the daemon running, the primary lists node5 as a `tx-only` peer with an empty key and no MON address |
 | V1 | Can node5 snapshot the mirrored image? | **No.** `rbd snap create` fails with "Read-only file system" |
 | V1b | Can node5 clone the mirror snapshot (clone format 2, `--snap-id`)? | It succeeds, but the **clone's contents do not match the source**. Seen on 3 of 3 images with a source hash, with and without `object-map`. An image's first clone read as all zeros. The image head matched the source each time it was compared with it. Cause not established |
 | V1c | Can node5 copy the image to another image? | **Yes.** `rbd cp` of the idle image matched the source |
