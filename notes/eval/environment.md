@@ -91,3 +91,14 @@ Single 30 s runs on un-preconditioned SSDs: **they show that the setup works and
 Also exercised: `teardown.sh`, `switch-build.sh` (vanilla → rc rolling), `set-profile.sh`, `redeploy-osds.sh`, `secondary/create.sh`. Not exercised: `secondary/teardown.sh`.
 
 Current clusters: the primary in config A on rc, profile rv-full; the second cluster on node5, vanilla, 4 OSDs. Fsids: `/etc/ceph/rv-eval.state` on node0 and `/etc/ceph/rv-eval-secondary.state` on node5. Daemon units are not enabled at boot: after a reboot, start them by hand (`systemctl start rv-ceph@...`).
+
+## OSD device paths: stable by-id links, not by-partlabel (2026-12-05)
+
+On node1, `/dev/disk/by-partlabel/rv-hdd1` disappeared while osd.7 was running on it; on node3, `rv-hdd0` did too. The GPT names were intact (`sgdisk -i`), but udev had dropped the links. **Cause:** the partitions' contents matched two signatures. `wipefs -n /dev/sda4` showed `ceph_bluestore` at 0 and `xfs_external_log` at 0x2b000: guest XFS log bytes, from the first `wl.py` version's XFS images, stored by BlueStore at that offset. udev's blkid probe is then ambiguous and imports nothing, partition name included. On the next re-probe (a change event after the OSD closes the device) the by-partlabel and by-partuuid links vanish. Any client data can do this, so an OSD restart could have failed to find its device.
+
+Fix (deployment scripts only): `scripts/eval/deploy/files/rv-part`, installed in `/usr/local/sbin` on node0–node5. It reads GPT names with `sfdisk` and returns the partition's `/dev/disk/by-id/wwn-…-partN` link, which udev builds from the disk serial and partition number, not from blkid. `lib-osd.sh`, `teardown.sh` (now wipes every OSD partition by GPT name), `secondary/create.sh` and `secondary/teardown.sh` use it. node5's running OSDs were relinked to the by-id paths (each checked to resolve to the same device first). The primary was redeployed with them.
+
+## The primary, redeployed 2026-12-05 05:13 UTC
+
+fsid `722360c5-9355-4f0c-9ed7-1da254bf80a0`, config A, **build vanilla** (profile vanilla), for B0 and the attack driver's validation. The previous primary (`183e4885…`, rc-eval) was torn down with every test pool, RGW and CephFS. node5's mirrored test pools `v1test` and `b3s` were deleted, and its `/etc/ceph/primary` keys removed, since they belonged to the old cluster.
+

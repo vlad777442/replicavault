@@ -11,7 +11,7 @@ H=$SECONDARY_HOST; BUILD=${1:-vanilla}; IPH=${IP[$H]}
 BKSTATE=/etc/ceph/rv-eval-secondary.state
 on $H "test -e $BKSTATE" && die "secondary exists ($BKSTATE on $H): secondary/teardown.sh first"
 on $H "test -x /opt/ceph-$BUILD/bin/ceph-osd" || die "no /opt/ceph-$BUILD on $H"
-on $H "set -e; for i in 0 1 2 3; do test -b /dev/disk/by-partlabel/rv-bk\$i; test -b /dev/disk/by-partlabel/rv-bkdb\$i; done
+on $H "set -e; for i in 0 1 2 3; do test -b \$(rv-part rv-bk\$i); test -b \$(rv-part rv-bkdb\$i); done
   mountpoint -q /var/lib/ceph/mon; ! ls -d /var/lib/ceph/osd/ceph-* >/dev/null 2>&1" || die "$H: run prep-disks.sh / teardown first"
 FSID=$(on $H uuidgen)
 log "secondary $FSID on $H, build $BUILD"
@@ -53,7 +53,7 @@ EOC
   ceph auth get-or-create mgr.$H mon 'allow profile mgr' osd 'allow *' mds 'allow *' -o /var/lib/ceph/mgr/ceph-$H/keyring
   systemctl start rv-ceph@mgr.$H
   for i in 0 1 2 3; do
-    blk=/dev/disk/by-partlabel/rv-bk\$i; db=/dev/disk/by-partlabel/rv-bkdb\$i
+    blk=\$(rv-part rv-bk\$i); db=\$(rv-part rv-bkdb\$i)
     for d in \$blk \$db; do
       r=\$(readlink -f \$d); wipefs -aq \$r; sz=\$(blockdev --getsize64 \$r)
       dd if=/dev/zero of=\$r bs=1M count=200 oflag=direct status=none

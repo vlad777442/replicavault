@@ -23,7 +23,7 @@ if [[ $WHICH == primary ]]; then
 $KEY
 EOK
     chown ceph:ceph /var/lib/ceph/radosgw/ceph-rgw.$H/keyring
-    systemctl enable rv-ceph@rgw.$H; systemctl restart rv-ceph@rgw.$H"
+    systemctl restart rv-ceph@rgw.$H"
 elif [[ $WHICH == secondary ]]; then
   H=$SECONDARY_HOST; PORT=${2:-7480}
   on $H "set -e
@@ -34,7 +34,7 @@ elif [[ $WHICH == secondary ]]; then
     ceph auth get-or-create client.rgw.$H mon 'allow rw' osd 'allow rwx' mgr 'allow rw' -o \$K
     chown ceph:ceph \$K; chmod 600 \$K
     ceph config set client.rgw.$H rgw_frontends 'beast port=$PORT'
-    systemctl enable rv-ceph@rgw.$H; systemctl restart rv-ceph@rgw.$H"
+    systemctl restart rv-ceph@rgw.$H"
 else
   die "usage: add-rgw.sh primary [host] [port] | secondary [port]"
 fi

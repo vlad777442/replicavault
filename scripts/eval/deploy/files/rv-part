@@ -1,0 +1,35 @@
+#!/bin/bash
+# rv-part LABEL       -> a stable path to the GPT partition named LABEL
+#                        (/dev/disk/by-id/wwn-...-partN if present, else /dev/<name>)
+# rv-part --label DEV -> the GPT name of partition DEV (any path to it)
+# The names are read from the partition tables with sfdisk, never from udev's blkid probe:
+# a BlueStore partition whose contents also match another signature (seen 2026-12-05: guest
+# XFS log bytes at 0x2b000 of an OSD's data partition) makes that probe ambiguous, and udev
+# then drops the partition's by-partlabel and by-partuuid links on the next re-probe.
+# by-id links come from the disk's serial and the partition number, so they stay.
+set -euo pipefail
+tables() {
+  for disk in /sys/block/sd* /sys/block/nvme*; do
+    [ -e "$disk" ] || continue
+    sfdisk -J "/dev/${disk##*/}" 2>/dev/null | python3 -c '
+import json, sys
+for p in json.load(sys.stdin)["partitiontable"].get("partitions", []):
+    print(p["node"], p.get("name", ""))' || true
+  done
+}
+stable() {   # stable /dev/sdXN -> by-id path if one exists
+  local k=$1 l
+  for l in /dev/disk/by-id/wwn-*; do
+    [ "$(readlink -f "$l")" = "$k" ] && { echo "$l"; return; }
+  done
+  echo "$k"
+}
+if [ "${1:-}" = --label ]; then
+  k=$(readlink -f "${2:?device}")
+  tables | awk -v k="$k" '$1 == k {print $2; f=1} END {exit !f}'
+else
+  L=${1:?label}
+  n=$(tables | awk -v l="$L" '$2 == l {print $1}')
+  [ "$(echo "$n" | grep -c .)" = 1 ] || { echo "rv-part: '$L' matches '${n}'" >&2; exit 1; }
+  stable "$n"
+fi

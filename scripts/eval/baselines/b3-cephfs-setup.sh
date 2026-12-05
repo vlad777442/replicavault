@@ -3,8 +3,8 @@
 # add-cephfs.sh on both clusters and b3-install.sh.
 #   b3-cephfs-setup.sh
 # Creates client.b3fsread on the primary (`ceph fs authorize cephfs client.b3fsread / r`: read
-# only, no snapshot rights) and appends its key to node5:/etc/ceph/primary/keyring. If
-# /etc/ceph/primary/ceph.conf is missing, writes it as b3-rados-setup.sh does.
+# only, no snapshot rights) and writes its key to node5:/etc/ceph/primary/client.b3fsread.keyring,
+# and the primary's fsid and mon addresses to /etc/ceph/primary/ceph.conf (as b3-rados-setup.sh).
 set -euo pipefail
 . "$(dirname "$(readlink -f "$0")")/../deploy/env.sh"
 H=$SECONDARY_HOST; C="sudo /usr/local/bin/ceph"
@@ -17,9 +17,8 @@ scp -q "$(dirname "$(readlink -f "$0")")/b3-cephfs-checkpoint.py" root@$H:/root/
 on $H "set -e
   chmod 700 /root/b3-cephfs-checkpoint.py
   install -d -m 700 /etc/ceph/primary; umask 077
-  [ -s /etc/ceph/primary/ceph.conf ] || printf '# the primary cluster, read-only for B3\n[global]\nfsid = %s\nmon_host = %s\nkeyring = /etc/ceph/primary/keyring\n' '$FSID' '$MONH' > /etc/ceph/primary/ceph.conf
-  touch /etc/ceph/primary/keyring
-  grep -q 'client.b3fsread' /etc/ceph/primary/keyring || cat >> /etc/ceph/primary/keyring <<'EOK'
+  printf '# the primary cluster, read-only for B3 (b3-*-setup.sh); one keyring per user\n[global]\nfsid = %s\nmon_host = %s\nkeyring = /etc/ceph/primary/\$name.keyring\n' '$FSID' '$MONH' > /etc/ceph/primary/ceph.conf
+  cat > /etc/ceph/primary/client.b3fsread.keyring <<'EOK'
 $KEY
 EOK
 "

@@ -1,12 +1,15 @@
 # OSD device and creation helpers (sourced after env.sh).
 
-# config_devsets CONFIG HOST -> lines "block_path db_path|-"
+# Partitions are named by their GPT names and resolved on each host by /usr/local/sbin/rv-part
+# (files/rv-part), which reads the partition tables directly. Never by-partlabel: udev drops
+# those links when an OSD partition's contents also match another signature (2026-12-05).
+
+# config_devsets CONFIG HOST -> lines "block_label db_label|-"
 config_devsets() {
-  local d=/dev/disk/by-partlabel
   case $1 in
-    A) echo "$d/$PL_HDD0 $d/$PL_DB0"
-       echo "$d/$PL_HDD1 $d/$PL_DB1" ;;
-    B) echo "$d/$PL_FLASH -" ;;
+    A) echo "$PL_HDD0 $PL_DB0"
+       echo "$PL_HDD1 $PL_DB1" ;;
+    B) echo "$PL_FLASH -" ;;
     *) die "config must be A or B" ;;
   esac
 }
@@ -15,7 +18,7 @@ config_devsets() {
 host_devices_safe() {   # host_devices_safe HOST
   on "$1" "set -e
     for l in $PL_HDD0 $PL_HDD1 $PL_DB0 $PL_DB1 $PL_FLASH; do
-      p=/dev/disk/by-partlabel/\$l; test -b \$p || { echo \"no \$l: run prep-disks.sh\" >&2; exit 1; }
+      p=\$(/usr/local/sbin/rv-part \$l) && test -b \$p || { echo \"no \$l: run prep-disks.sh\" >&2; exit 1; }
       if lsblk -nr -o MOUNTPOINT \$p | grep -q .; then echo \"\$l mounted\" >&2; exit 1; fi
     done
     mountpoint -q /var/lib/ceph/mon || { echo '/var/lib/ceph/mon not mounted' >&2; exit 1; }"
@@ -24,9 +27,10 @@ host_devices_safe() {   # host_devices_safe HOST
 # Wipe one OSD partition: zero its head and the BlueStore label copies (1, 10, 100 GiB).
 # No discard: it would undo the SSD's preconditioning (ground rule 13). Only rv-* OSD
 # partitions are accepted.
-wipe_dev() {   # wipe_dev HOST PATH
-  on "$1" "set -e; d=\$(readlink -f $2)
-    l=\$(lsblk -dn -o PARTLABEL \$d)
+wipe_dev() {   # wipe_dev HOST LABEL|PATH
+  on "$1" "set -e; x=$2
+    case \$x in /*) d=\$(readlink -f \$x) ;; *) d=\$(readlink -f \$(/usr/local/sbin/rv-part \$x)) ;; esac
+    l=\$(/usr/local/sbin/rv-part --label \$d)
     case \$l in rv-hdd[01]|rv-db[01]|rv-flash) ;; *) echo \"refuse \$d (partlabel '\$l')\" >&2; exit 1;; esac
     wipefs -aq \$d; sz=\$(blockdev --getsize64 \$d)
     dd if=/dev/zero of=\$d bs=1M count=200 oflag=direct status=none
@@ -35,9 +39,11 @@ wipe_dev() {   # wipe_dev HOST PATH
     done; true"
 }
 
-# create_osd HOST BLOCK DB|- : manual BlueStore mkfs, then start the unit. Prints the id.
+# create_osd HOST BLOCK_LABEL DB_LABEL|- : manual BlueStore mkfs, then start the unit. Prints the id.
 create_osd() {
-  local h=$1 block=$2 db=$3 uuid secret id
+  local h=$1 block db uuid secret id
+  block=$(on "$h" "/usr/local/sbin/rv-part $2") || die "$h: no partition $2"
+  db=-; [[ $3 == - ]] || db=$(on "$h" "/usr/local/sbin/rv-part $3") || die "$h: no partition $3"
   uuid=$(uuidgen)
   secret=$(/usr/local/bin/ceph-authtool --gen-print-key)
   id=$(echo "{\"cephx_secret\": \"$secret\"}" | ceph osd new "$uuid" -i -)

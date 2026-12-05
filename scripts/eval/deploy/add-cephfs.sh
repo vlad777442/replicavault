@@ -24,7 +24,7 @@ if [[ $WHICH == primary ]]; then
 $KEY
 EOK
       chown ceph:ceph /var/lib/ceph/mds/ceph-$h/keyring
-      systemctl enable rv-ceph@mds.$h >/dev/null 2>&1; systemctl restart rv-ceph@mds.$h"
+      systemctl restart rv-ceph@mds.$h"
   done
   CHK="$C mds stat"
 elif [[ $WHICH == secondary ]]; then
@@ -37,7 +37,7 @@ elif [[ $WHICH == secondary ]]; then
     install -d -o ceph -g ceph /var/lib/ceph/mds/ceph-$H
     ceph auth get-or-create mds.$H $CAPS -o /var/lib/ceph/mds/ceph-$H/keyring
     chown ceph:ceph /var/lib/ceph/mds/ceph-$H/keyring; chmod 600 /var/lib/ceph/mds/ceph-$H/keyring
-    systemctl enable rv-ceph@mds.$H >/dev/null 2>&1; systemctl restart rv-ceph@mds.$H"
+    systemctl restart rv-ceph@mds.$H"
   CHK="ssh -n root@$H '. /usr/local/lib/rv-env; ceph mds stat'"
 else
   die "usage: add-cephfs.sh primary [hosts...] | secondary"

@@ -14,7 +14,7 @@ TOOLS="ceph rados rbd radosgw-admin ceph-authtool monmaptool osdmaptool crushtoo
 for h in "${hosts[@]}"; do
   (
   if [[ $h != "$(hostname -s)" ]]; then
-    scp -q "$F/rv-env" "$F/rv-wrap" "$F/rv-daemon" "$F/rv-prestart" "$F/rv-ceph@.service" root@"$h":/tmp/
+    scp -q "$F/rv-env" "$F/rv-wrap" "$F/rv-daemon" "$F/rv-prestart" "$F/rv-part" "$F/rv-ceph@.service" root@"$h":/tmp/
     src=/tmp
   else src=$F; fi
   on "$h" "set -e
@@ -30,7 +30,7 @@ for h in "${hosts[@]}"; do
     install -m 0644 $src/rv-env /usr/local/lib/rv-env
     install -d /usr/local/rv/bin
     install -m 0755 $src/rv-wrap /usr/local/rv/bin/rv-wrap
-    install -m 0755 $src/rv-daemon $src/rv-prestart /usr/local/sbin/
+    install -m 0755 $src/rv-daemon $src/rv-prestart $src/rv-part /usr/local/sbin/
     install -m 0644 $src/rv-ceph@.service /etc/systemd/system/rv-ceph@.service
     for t in $TOOLS; do ln -sfn rv-wrap /usr/local/rv/bin/\$t; done
     for t in $TOOLS; do ln -sfn /usr/local/rv/bin/rv-wrap /usr/local/bin/\$t; done
