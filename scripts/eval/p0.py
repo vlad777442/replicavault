@@ -355,8 +355,11 @@ def cmd_run(a):
     RUN.update({"dir": d, "cell": cell, "run": a.run, "fsid": fsid, "started": time.time(),
                 "build": state_get("build"), "config": state_get("config"), "versions": vers["osd"],
                 "b3_interval": a.b3_interval, "nodes": state_get("osd_hosts"),
-                "policy": open("/etc/ceph/replicavault-policy.conf").read()
-                if os.path.exists("/etc/ceph/replicavault-policy.conf") else None})
+                # the policy lives on the OSD hosts, not on node0: one copy per host, with its sha256
+                "policy": {h: sh(["ssh", "-n", "root@" + h, "sha256sum /etc/ceph/replicavault-policy.conf; "
+                                  "stat -c '%U:%G %a %y' /etc/ceph/replicavault-policy.conf; "
+                                  "cat /etc/ceph/replicavault-policy.conf"], check=False, quiet=True).stdout
+                           for h in state_get("osd_hosts").split()}})
     if state_get("build") != "rc" or any("e94457e" not in k for k in vers["osd"]):
         sys.exit("P0 runs on build rc (e94457e): %s" % vers["osd"])
     iv = {"m": 60, "h": 3600}[a.b3_interval[-1]] * int(a.b3_interval[:-1])

@@ -1,0 +1,846 @@
+{
+ "b3_checkpoints": [
+  {
+   "bytes_written": 348127232,
+   "checkpoint": "b3hist/p0.img@src-1796540641",
+   "completed": 1796540695.323865,
+   "image": "p0/img",
+   "mirror_snap": 3,
+   "ok": true,
+   "seconds": 44.66107177734375,
+   "sha256": "d726f1a4f3ffa8d7be2b768ad5b451b87aae92ad74131cd868503d7f5199b8aa",
+   "source_time": 1796540641,
+   "started": 1796540651.5155
+  },
+  {
+   "bytes_written": 0,
+   "checkpoint": "b3hist/p0.img@src-1796540760",
+   "completed": 1796540805.5571432,
+   "image": "p0/img",
+   "mirror_snap": 4,
+   "ok": true,
+   "seconds": 39.760629177093506,
+   "sha256": "d726f1a4f3ffa8d7be2b768ad5b451b87aae92ad74131cd868503d7f5199b8aa",
+   "source_time": 1796540760,
+   "started": 1796540766.4439542
+  },
+  {
+   "bytes_written": 0,
+   "checkpoint": "b3hist/p0.img@src-1796540880",
+   "completed": 1796540923.8693442,
+   "image": "p0/img",
+   "mirror_snap": 5,
+   "ok": true,
+   "seconds": 37.75888919830322,
+   "sha256": "d726f1a4f3ffa8d7be2b768ad5b451b87aae92ad74131cd868503d7f5199b8aa",
+   "source_time": 1796540880,
+   "started": 1796540886.5273874
+  },
+  {
+   "bytes_written": 0,
+   "checkpoint": "b3hist/p0.img@src-1796541000",
+   "completed": 1796541042.9523845,
+   "image": "p0/img",
+   "mirror_snap": 6,
+   "ok": true,
+   "seconds": 38.748472452163696,
+   "sha256": "d726f1a4f3ffa8d7be2b768ad5b451b87aae92ad74131cd868503d7f5199b8aa",
+   "source_time": 1796541000,
+   "started": 1796541004.608969
+  },
+  {
+   "bytes_written": 301989888,
+   "checkpoint": "b3hist/p0.img@src-1796541120",
+   "completed": 1796541177.130942,
+   "image": "p0/img",
+   "mirror_snap": 8,
+   "ok": true,
+   "seconds": 43.51329231262207,
+   "sha256": "6456423a3e8dfaf1e4b1ffb3e5ab936b235c4366006d3b9fbb29dd9fba5b5246",
+   "source_time": 1796541120,
+   "started": 1796541133.9658232
+  },
+  {
+   "bytes_written": 0,
+   "checkpoint": "b3hist/p0.img@src-1796541240",
+   "completed": 1796541285.4049652,
+   "image": "p0/img",
+   "mirror_snap": 9,
+   "ok": true,
+   "seconds": 38.376420974731445,
+   "sha256": "6456423a3e8dfaf1e4b1ffb3e5ab936b235c4366006d3b9fbb29dd9fba5b5246",
+   "source_time": 1796541240,
+   "started": 1796541247.7500603
+  },
+  {
+   "bytes_written": 0,
+   "checkpoint": "b3hist/p0.img@src-1796541360",
+   "completed": 1796541403.2122583,
+   "image": "p0/img",
+   "mirror_snap": 10,
+   "ok": true,
+   "seconds": 36.92628026008606,
+   "sha256": "6456423a3e8dfaf1e4b1ffb3e5ab936b235c4366006d3b9fbb29dd9fba5b5246",
+   "source_time": 1796541360,
+   "started": 1796541366.4324706
+  },
+  {
+   "bytes_written": 0,
+   "checkpoint": "b3hist/p0.img@src-1796541480",
+   "completed": 1796541520.062989,
+   "image": "p0/img",
+   "mirror_snap": 11,
+   "ok": true,
+   "seconds": 37.4897255897522,
+   "sha256": "6456423a3e8dfaf1e4b1ffb3e5ab936b235c4366006d3b9fbb29dd9fba5b5246",
+   "source_time": 1796541480,
+   "started": 1796541483.676887
+  },
+  {
+   "bytes_written": 0,
+   "checkpoint": "b3hist/p0.img@src-1796541600",
+   "completed": 1796541637.80989,
+   "image": "p0/img",
+   "mirror_snap": 12,
+   "ok": true,
+   "seconds": 36.918670654296875,
+   "sha256": "6456423a3e8dfaf1e4b1ffb3e5ab936b235c4366006d3b9fbb29dd9fba5b5246",
+   "source_time": 1796541600,
+   "started": 1796541601.489161
+  },
+  {
+   "bytes_written": 0,
+   "checkpoint": "b3hist/p0.img@src-1796541720",
+   "completed": 1796541764.7545805,
+   "image": "p0/img",
+   "mirror_snap": 13,
+   "ok": true,
+   "seconds": 36.4567174911499,
+   "sha256": "6456423a3e8dfaf1e4b1ffb3e5ab936b235c4366006d3b9fbb29dd9fba5b5246",
+   "source_time": 1796541720,
+   "started": 1796541728.7605305
+  }
+ ],
+ "b3_interval": "2m",
+ "build": "rc",
+ "cell": "F-I2-Wout",
+ "commands": [
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; python3 - <<'EOF'\nimport json\np='/root/b3-schedule.json'; c=json.load(open(p)); c['rbd']=[]; json.dump(c,open(p,'w'),indent=1)\nEOF\nif rbd info b3hist/p0.img >/dev/null 2>&1; then rbd snap purge b3hist/p0.img; rbd rm --no-",
+   "rc": 0,
+   "t": 1796540201.3995671,
+   "tail": "ing all snapshots: 60% complete...\nRemoving all snapshots: 70% complete...\nRemoving all snapshots: 80% complete...\nRemoving all snapshots: 90% complete...\nRemoving all snapshots: 100% complete...\nRemoving all snapshots: 100% complete...done.\n2026-12-06T00:56:38.984-0600 747273fff6c0 -1 librbd::image::PreRemoveRequest: 0x5c7581cd2540 check_image_watchers: image has watchers - not removing\nrbd: error: image still has watchers\nThis means the image is still open or the client using it crashed. Try again after closing/unmapping it or waiting 30s for the crashed client to timeout.\npool 'p0' removed\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/deploy/redeploy-osds.sh --fsid 93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+   "rc": 0,
+   "t": 1796540312.4742553,
+   "tail": "d \"atari\" partition table on non-whole disk device\nwipefs: Use the --force option to force erase.\npurged osd.2\nwipefs: /dev/sdb1: ignoring nested \"atari\" partition table on non-whole disk device\nwipefs: Use the --force option to force erase.\npurged osd.4\npurged osd.0\npurged osd.7\n[2026-12-06T06:57:46Z] node3 osd.3\n[2026-12-06T06:57:46Z] node1 osd.2\n[2026-12-06T06:57:46Z] node4 osd.0\n[2026-12-06T06:57:46Z] node2 osd.1\n[2026-12-06T06:57:56Z] node4 osd.6\n[2026-12-06T06:57:56Z] node3 osd.4\n[2026-12-06T06:57:56Z] node1 osd.5\n[2026-12-06T06:57:57Z] node2 osd.7\n[2026-12-06T06:58:32Z] OSDs redeployed\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create p0 64",
+   "rc": 0,
+   "t": 1796540313.7798872,
+   "tail": "pool 'p0' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set p0 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1796540314.7841358,
+   "tail": "set pool 24 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/rbd pool init p0",
+   "rc": 0,
+   "t": 1796540317.8080683,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rbd-create --pool p0 --image img --size 8G --files 64 --big-files 16 --big-size 12582912 --seed p0-F-I2-Wout-1 --out /users/vlad777/research/replicavault/results/eval/p0/F-I2-Wout-r1/M0.json",
+   "rc": 0,
+   "t": 1796540536.8031483,
+   "tail": "created p0/img with 80 files\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/baselines/b3-rbd-setup.sh pool p0",
+   "rc": 0,
+   "t": 1796540541.337497,
+   "tail": "Mode: image\nSite Name: secondary\n\nPeer Sites: \n\nUUID: f431a10f-6c89-4a54-83ab-d33763d5aa7f\nName: primary\nDirection: rx-only\nClient: client.rbd-mirror-peer\npool 'p0' created\nenabled application 'rbd' on pool 'p0'\n[2026-12-06T07:02:21Z] pool p0 mirrored to node5 (rx-only on node5)\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/baselines/b3-rbd-setup.sh image p0/img 2m",
+   "rc": 0,
+   "t": 1796540543.3014784,
+   "tail": "Mirroring enabled\nevery 2m\n[2026-12-06T07:02:23Z] p0/img: snapshot mirroring every 2m; node5 checkpoints each completed sync\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540543.7014985,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540549.1069634,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540554.51473,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540559.9175043,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540565.3264577,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540570.7350883,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540576.1424599,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540581.5480332,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540586.9579573,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540592.369666,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540597.774032,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540603.5646615,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540608.9666586,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540614.3789926,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540619.7884946,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540625.2035513,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540630.62005,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540636.030256,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540641.43557,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540646.8551831,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540652.267444,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540657.6633475,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540663.0595474,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540668.8451436,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540674.254123,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540679.670788,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540685.0652273,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540690.459877,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540695.8674417,
+   "tail": "78a1d1bec3b11cea2e82f23d5f8c9c47b62e7317dc3b8c5d\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796540045.1991773, \"seconds\": 36.68315672874451}\n{\"image\": \"p0/img\", \"error\": \"root/b3-rbd-checkpoint.py\\\", line 65, in copy\\n    a = src.read(off, n)\\n        ^^^^^^^^^^^^^^^^\\n  File \\\"rbd.pyx\\\", line 2813, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796540701.2770653,
+   "tail": "13, in rbd.requires_not_closed.wrapper\\n  File \\\"rbd.pyx\\\", line 3932, in rbd.Image.read\\nrbd.PermissionError: [errno 1] RBD permission error (error reading b'img' 8355053568~4194304)\\n\", \"ok\": false, \"mirror_snap\": 14, \"started\": 1796540162.2098482, \"seconds\": 38.87214708328247}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796540641\", \"source_time\": 1796540641, \"completed\": 1796540695.323865, \"sha256\": \"d726f1a4f3ffa8d7be2b768ad5b451b87aae92ad74131cd868503d7f5199b8aa\", \"bytes_written\": 348127232, \"ok\": true, \"mirror_snap\": 3, \"started\": 1796540651.5155, \"seconds\": 44.66107177734375}\n"
+  },
+  {
+   "cmd": "systemd-run --unit p0-b1 --collect --setenv=PATH=/opt/ceph/bin:/opt/ceph/sbin:/users/vlad777/.local/bin:/users/vlad777/.vscode-server/cli/servers/Stable-8a14f0cc1b08d531eb83255ea3764ae22aa932b5/server/bin/remote-cli:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/g",
+   "rc": 0,
+   "t": 1796540701.30953,
+   "tail": "Running as unit: p0-b1.service; invocation ID: d2e7ad1bbc4e401588932cb2c1e25ac4\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rbd-extents --pool p0 --image img --manifest /users/vlad777/research/replicavault/results/eval/p0/F-I2-Wout-r1/M0.json --out /users/vlad777/research/replicavault/results/eval/p0/F-I2-Wout-r1/extents.json",
+   "rc": 0,
+   "t": 1796540725.1677363,
+   "tail": "80 files, 64 data objects\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/rv-epochs.py next",
+   "rc": 0,
+   "t": 1796540727.4385293,
+   "tail": "{\"t\": 1796540725.6983883, \"osds\": 8, \"errors\": [], \"epoch_seconds\": 600, \"G\": 0.028162002563476562, \"inside_gap_now\": false, \"next_earliest\": 1796541010.361483, \"next_latest\": 1796541010.389645, \"last_earliest\": 1796540410.361483, \"last_latest\": 1796540410.389645, \"per_osd_phase\": {\"4\": 0.0, \"6\": 0.0, \"5\": 0.002, \"7\": 0.002, \"2\": 0.012, \"3\": 0.012, \"0\": 0.026, \"1\": 0.028}, \"per_osd_next\": {\"0\": 1796541010.387, \"1\": 1796541010.39, \"2\": 1796541010.373, \"3\": 1796541010.374, \"4\": 1796541010.361, \"5\": 1796541010.364, \"6\": 1796541010.362, \"7\": 1796541010.364}, \"max_rtt\": 0.2337033748626709}\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rbd-modify --pool p0 --image img --manifest /users/vlad777/research/replicavault/results/eval/p0/F-I2-Wout-r1/M0.json --files big/b000 --off 4128768 --len 131072 --seed p0w --out /users/vlad777/research/replicavault/results/eva",
+   "rc": 0,
+   "t": 1796541019.0171032,
+   "tail": "overwrote part of 1 files\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/attack.py a6 --image p0/img --mode full --out /users/vlad777/research/replicavault/results/eval/p0/F-I2-Wout-r1/attack.json",
+   "rc": 0,
+   "t": 1796541028.758899,
+   "tail": "{\"attack\": \"a6\", \"incident_start\": 1796541019.7357695, \"incident_end\": 1796541028.5739925, \"error\": null}\n"
+  },
+  {
+   "cmd": "systemctl stop p0-b1",
+   "rc": 0,
+   "t": 1796541028.7797883,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/baselines/b1-snapshots.py restore rbd p0/img --snap b1e-1796541010 --to p0/img.b1",
+   "rc": 0,
+   "t": 1796541030.8201137,
+   "tail": "{\"kind\": \"rbd\", \"target\": \"p0/img\", \"snap\": \"b1e-1796541010\", \"to\": \"p0/img.b1\", \"ok\": true, \"restored\": null, \"out\": \"\", \"restore_seconds\": 1.9846429824829102}\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rbd-verify --pool p0 --image img.b1 --out /users/vlad777/research/replicavault/results/eval/p0/F-I2-Wout-r1/verify-b1.json",
+   "rc": 0,
+   "t": 1796541041.3758905,
+   "tail": "opens=True fsck_clean=True files=80 objects=84\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py check --actual /users/vlad777/research/replicavault/results/eval/p0/F-I2-Wout-r1/verify-b1.json --expect M0=/users/vlad777/research/replicavault/results/eval/p0/F-I2-Wout-r1/M0.json --expect M1=/users/vlad777/research/replicava",
+   "rc": 0,
+   "t": 1796541041.488764,
+   "tail": "{\"items\": 80, \"counts\": {\"M0\": 1, \"M0+M1\": 79}, \"matches_exactly\": [\"M0\"], \"verify\": {\"opens\": true, \"fsck_clean\": true}, \"image_objects\": {\"count\": 84, \"counts\": {\"M0\": 5, \"M0+M1\": 79}, \"matches_exactly\": [\"M0\"]}}\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/rv-rbd-restore.py --pool p0 --image img --at 1796541019.7357695 --epochs /users/vlad777/research/replicavault/results/eval/p0/F-I2-Wout-r1/epochs.jsonl --dir /users/vlad777/research/replicavault/results/eval/p0/F-I2-Wout-r1/rv --to-p",
+   "rc": 0,
+   "t": 1796541809.081255,
+   "tail": "e3: 434 objects, fsck rc=0, restore rc=0, down 56 s, clean\nosd.5 on node1: 486 objects, fsck rc=0, restore rc=0, down 59 s, clean\nosd.6 on node4: 540 objects, fsck rc=0, restore rc=0, down 74 s, clean\nosd.7 on node2: 450 objects, fsck rc=0, restore rc=0, down 56 s, clean\n{\"fsck_all_clean\": true, \"restore_all_ok\": true, \"images\": {\"primary\": {\"image\": \"img.rv\", \"objects_written\": 84, \"assemble_s\": 6.073801040649414, \"ready\": 1796541802.9798064}, \"retainer\": {\"image\": \"img.rvr\", \"objects_written\": 84, \"assemble_s\": 6.0414464473724365, \"ready\": 1796541809.0212967}}, \"seconds\": 767.4440226554871}\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rbd-verify --pool p0 --image img.rv --out /users/vlad777/research/replicavault/results/eval/p0/F-I2-Wout-r1/verify-rv.json",
+   "rc": 0,
+   "t": 1796541820.335223,
+   "tail": "opens=True fsck_clean=True files=80 objects=84\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py check --actual /users/vlad777/research/replicavault/results/eval/p0/F-I2-Wout-r1/verify-rv.json --expect M0=/users/vlad777/research/replicavault/results/eval/p0/F-I2-Wout-r1/M0.json --expect M1=/users/vlad777/research/replicava",
+   "rc": 0,
+   "t": 1796541820.4458847,
+   "tail": "{\"items\": 80, \"counts\": {\"M0\": 1, \"M0+M1\": 79}, \"matches_exactly\": [\"M0\"], \"verify\": {\"opens\": true, \"fsck_clean\": true}, \"image_objects\": {\"count\": 84, \"counts\": {\"M0\": 5, \"M0+M1\": 79}, \"matches_exactly\": [\"M0\"]}}\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rbd-verify --pool p0 --image img.rvr --out /users/vlad777/research/replicavault/results/eval/p0/F-I2-Wout-r1/verify-rvr.json",
+   "rc": 0,
+   "t": 1796541832.2701557,
+   "tail": "opens=True fsck_clean=True files=80 objects=84\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py check --actual /users/vlad777/research/replicavault/results/eval/p0/F-I2-Wout-r1/verify-rvr.json --expect M0=/users/vlad777/research/replicavault/results/eval/p0/F-I2-Wout-r1/M0.json --expect M1=/users/vlad777/research/replicav",
+   "rc": 0,
+   "t": 1796541832.3809175,
+   "tail": "{\"items\": 80, \"counts\": {\"M0\": 1, \"M0+M1\": 79}, \"matches_exactly\": [\"M0\"], \"verify\": {\"opens\": true, \"fsck_clean\": true}, \"image_objects\": {\"count\": 84, \"counts\": {\"M0\": 5, \"M0+M1\": 79}, \"matches_exactly\": [\"M0\"]}}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796541833.4688675,
+   "tail": "nt\": \"b3hist/p0.img@src-1796541600\", \"source_time\": 1796541600, \"completed\": 1796541637.80989, \"sha256\": \"6456423a3e8dfaf1e4b1ffb3e5ab936b235c4366006d3b9fbb29dd9fba5b5246\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 12, \"started\": 1796541601.489161, \"seconds\": 36.918670654296875}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796541720\", \"source_time\": 1796541720, \"completed\": 1796541764.7545805, \"sha256\": \"6456423a3e8dfaf1e4b1ffb3e5ab936b235c4366006d3b9fbb29dd9fba5b5246\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796541728.7605305, \"seconds\": 36.4567174911499}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796541833.8683574,
+   "tail": "nt\": \"b3hist/p0.img@src-1796541600\", \"source_time\": 1796541600, \"completed\": 1796541637.80989, \"sha256\": \"6456423a3e8dfaf1e4b1ffb3e5ab936b235c4366006d3b9fbb29dd9fba5b5246\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 12, \"started\": 1796541601.489161, \"seconds\": 36.918670654296875}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796541720\", \"source_time\": 1796541720, \"completed\": 1796541764.7545805, \"sha256\": \"6456423a3e8dfaf1e4b1ffb3e5ab936b235c4366006d3b9fbb29dd9fba5b5246\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 13, \"started\": 1796541728.7605305, \"seconds\": 36.4567174911499}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/baselines/b3-rbd-restore.sh p0/img src-1796541000 p0/img.b3",
+   "rc": 0,
+   "t": 1796541859.215502,
+   "tail": "{\"source\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796541000\", \"source_time\": 1796541000, \"restored_to\": \"p0/img.b3\", \"restore_seconds\": 25.221240282058716}\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rbd-verify --pool p0 --image img.b3 --out /users/vlad777/research/replicavault/results/eval/p0/F-I2-Wout-r1/verify-b3.json",
+   "rc": 0,
+   "t": 1796541869.9783971,
+   "tail": "opens=True fsck_clean=True files=80 objects=84\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py check --actual /users/vlad777/research/replicavault/results/eval/p0/F-I2-Wout-r1/verify-b3.json --expect M0=/users/vlad777/research/replicavault/results/eval/p0/F-I2-Wout-r1/M0.json --expect M1=/users/vlad777/research/replicava",
+   "rc": 0,
+   "t": 1796541870.0839412,
+   "tail": "{\"items\": 80, \"counts\": {\"M0\": 1, \"M0+M1\": 79}, \"matches_exactly\": [\"M0\"], \"verify\": {\"opens\": true, \"fsck_clean\": true}, \"image_objects\": {\"count\": 84, \"counts\": {\"M0\": 5, \"M0+M1\": 79}, \"matches_exactly\": [\"M0\"]}}\n"
+  }
+ ],
+ "config": "A",
+ "dir": "/users/vlad777/research/replicavault/results/eval/p0/F-I2-Wout-r1",
+ "ended": 1796541870.1013198,
+ "fsid": "93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+ "group": {
+  "E": 1796541010.361483,
+  "G": 0.0280001163482666,
+  "L": 1796541010.3894832,
+  "epoch_seconds": 600,
+  "per_osd": {
+   "0": 1796541010.3874831,
+   "1": 1796541010.3894832,
+   "2": 1796541010.3734832,
+   "3": 1796541010.3734832,
+   "4": 1796541010.361483,
+   "5": 1796541010.3634832,
+   "6": 1796541010.361483,
+   "7": 1796541010.3634832
+  }
+ },
+ "incident": {
+  "end": 1796541028.5739925,
+  "start": 1796541019.7357695
+ },
+ "nodes": "node1 node2 node3 node4",
+ "plan": {
+  "boundary_file_off": 4194304,
+  "file": "big/b000",
+  "incident_not_before": 1796541015.3894832,
+  "nameA": "rbd_data.10eb84719c46e.00000000000003f0",
+  "nameB": "rbd_data.10eb84719c46e.00000000000003f1",
+  "objA": 1008,
+  "objB": 1009,
+  "pA": 6,
+  "pB": 4,
+  "ws": 1796541015.3894832
+ },
+ "policy": null,
+ "restore": {
+  "b1": {
+   "begin": 1796541028.779794,
+   "first_usable": 1796541030.8201227,
+   "out": "{\"kind\": \"rbd\", \"target\": \"p0/img\", \"snap\": \"b1e-1796541010\", \"to\": \"p0/img.b1\", \"ok\": true, \"restored\": null, \"out\": \"\", \"restore_seconds\": 1.9846429824829102}",
+   "snap": "b1e-1796541010",
+   "source_time": 1796541010.5358372,
+   "verified": 1796541041.4911964
+  },
+  "b3": {
+   "begin": 1796541833.8692453,
+   "checkpoint": {
+    "bytes_written": 0,
+    "checkpoint": "b3hist/p0.img@src-1796541000",
+    "completed": 1796541042.9523845,
+    "image": "p0/img",
+    "mirror_snap": 6,
+    "ok": true,
+    "seconds": 38.748472452163696,
+    "sha256": "d726f1a4f3ffa8d7be2b768ad5b451b87aae92ad74131cd868503d7f5199b8aa",
+    "source_time": 1796541000,
+    "started": 1796541004.608969
+   },
+   "first_usable": 1796541859.2155118,
+   "out": "{\"source\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796541000\", \"source_time\": 1796541000, \"restored_to\": \"p0/img.b3\", \"restore_seconds\": 25.221240282058716}",
+   "verified": 1796541870.087299
+  },
+  "rv": {
+   "begin": 1796541041.491208,
+   "first_usable": 1796541802.9798064,
+   "fsck_all_clean": true,
+   "osd_down_s": {
+    "0": 108.75810766220093,
+    "1": 50.80902123451233,
+    "2": 66.00472116470337,
+    "3": 91.75838327407837,
+    "4": 55.58765935897827,
+    "5": 58.87542510032654,
+    "6": 74.40918922424316,
+    "7": 55.6396689414978
+   },
+   "rc": 0,
+   "restore_all_ok": true,
+   "verified": 1796541820.4485154
+  }
+ },
+ "restore_t0": 1796541028.7613935,
+ "run": "1",
+ "started": 1796540188.4118922,
+ "timeline": [
+  {
+   "event": "begin",
+   "t": 1796540188.4121683
+  },
+  {
+   "event": "node5_reset",
+   "t": 1796540201.39958
+  },
+  {
+   "clean": true,
+   "event": "redeployed",
+   "t": 1796540312.8199627
+  },
+  {
+   "event": "balanced",
+   "seconds": 206.52509689331055,
+   "t": 1796540524.769478,
+   "upmaps": 1
+  },
+  {
+   "event": "M0",
+   "flushed": 1796540531.5901299,
+   "t": 1796540536.8039548
+  },
+  {
+   "event": "b3_setup",
+   "t": 1796540543.301486
+  },
+  {
+   "checkpoint": {
+    "bytes_written": 348127232,
+    "checkpoint": "b3hist/p0.img@src-1796540641",
+    "completed": 1796540695.323865,
+    "image": "p0/img",
+    "mirror_snap": 3,
+    "ok": true,
+    "seconds": 44.66107177734375,
+    "sha256": "d726f1a4f3ffa8d7be2b768ad5b451b87aae92ad74131cd868503d7f5199b8aa",
+    "source_time": 1796540641,
+    "started": 1796540651.5155
+   },
+   "event": "b3_first_checkpoint",
+   "t": 1796540701.2778707
+  },
+  {
+   "event": "b1_started",
+   "t": 1796540701.3095357
+  },
+  {
+   "E": 1796541010.361483,
+   "G": 0.0280001163482666,
+   "L": 1796541010.3894832,
+   "event": "planned",
+   "file": "big/b000",
+   "pA": 6,
+   "pB": 4,
+   "t": 1796540727.4386654,
+   "ws": 1796541015.3894832
+  },
+  {
+   "event": "write_begin",
+   "t": 1796541015.389622
+  },
+  {
+   "acked": 1796541015.8130662,
+   "event": "M1",
+   "flushed": 1796541015.863216,
+   "t": 1796541019.0178258
+  },
+  {
+   "event": "incident_begin",
+   "t": 1796541019.0199592
+  },
+  {
+   "end": 1796541028.5739925,
+   "event": "incident_end",
+   "start": 1796541019.7357695,
+   "t": 1796541028.7591903
+  },
+  {
+   "event": "verified_b1",
+   "seconds": 10.668644428253174,
+   "summary": "{\"items\": 80, \"counts\": {\"M0\": 1, \"M0+M1\": 79}, \"matches_exactly\": [\"M0\"], \"verify\": {\"opens\": true, \"fsck_clean\": true}, \"image_objects\": {\"count\": 84, \"counts\": {\"M0\": 5, \"M0+M1\": 79}, \"matches_exactly\": [\"M0\"]}}",
+   "t": 1796541041.4887788
+  },
+  {
+   "event": "verified_rv",
+   "seconds": 11.356091976165771,
+   "summary": "{\"items\": 80, \"counts\": {\"M0\": 1, \"M0+M1\": 79}, \"matches_exactly\": [\"M0\"], \"verify\": {\"opens\": true, \"fsck_clean\": true}, \"image_objects\": {\"count\": 84, \"counts\": {\"M0\": 5, \"M0+M1\": 79}, \"matches_exactly\": [\"M0\"]}}",
+   "t": 1796541820.445898
+  },
+  {
+   "event": "verified_rvr",
+   "seconds": 11.93240213394165,
+   "summary": "{\"items\": 80, \"counts\": {\"M0\": 1, \"M0+M1\": 79}, \"matches_exactly\": [\"M0\"], \"verify\": {\"opens\": true, \"fsck_clean\": true}, \"image_objects\": {\"count\": 84, \"counts\": {\"M0\": 5, \"M0+M1\": 79}, \"matches_exactly\": [\"M0\"]}}",
+   "t": 1796541832.3809273
+  },
+  {
+   "checkpoint": {
+    "bytes_written": 301989888,
+    "checkpoint": "b3hist/p0.img@src-1796541120",
+    "completed": 1796541177.130942,
+    "image": "p0/img",
+    "mirror_snap": 8,
+    "ok": true,
+    "seconds": 43.51329231262207,
+    "sha256": "6456423a3e8dfaf1e4b1ffb3e5ab936b235c4366006d3b9fbb29dd9fba5b5246",
+    "source_time": 1796541120,
+    "started": 1796541133.9658232
+   },
+   "event": "b3_next_cycle",
+   "t": 1796541833.4696822
+  },
+  {
+   "event": "verified_b3",
+   "seconds": 10.86843228340149,
+   "summary": "{\"items\": 80, \"counts\": {\"M0\": 1, \"M0+M1\": 79}, \"matches_exactly\": [\"M0\"], \"verify\": {\"opens\": true, \"fsck_clean\": true}, \"image_objects\": {\"count\": 84, \"counts\": {\"M0\": 5, \"M0+M1\": 79}, \"matches_exactly\": [\"M0\"]}}",
+   "t": 1796541870.0839517
+  },
+  {
+   "event": "restores_done",
+   "t": 1796541870.0873146
+  }
+ ],
+ "verdict": {
+  "G": 0.0280001163482666,
+  "G_holder_starts": 0.01426386833190918,
+  "acting_changed": {},
+  "c1_rv_matches_M0": true,
+  "c2_objects_at_own_epoch_start": true,
+  "c3_b1_matches_M0": true,
+  "c4_b3": true,
+  "c4_b3_after_next_cycle": true,
+  "c5_fsck_clean": true,
+  "checks": {
+   "b1": {
+    "counts": {
+     "M0": 1,
+     "M0+M1": 79
+    },
+    "files_match": [
+     "M0"
+    ],
+    "fsck_clean": true,
+    "object_counts": {
+     "M0": 5,
+     "M0+M1": 79
+    },
+    "objects_match": [
+     "M0"
+    ],
+    "opens": true
+   },
+   "b3": {
+    "counts": {
+     "M0": 1,
+     "M0+M1": 79
+    },
+    "files_match": [
+     "M0"
+    ],
+    "fsck_clean": true,
+    "object_counts": {
+     "M0": 5,
+     "M0+M1": 79
+    },
+    "objects_match": [
+     "M0"
+    ],
+    "opens": true
+   },
+   "rv": {
+    "counts": {
+     "M0": 1,
+     "M0+M1": 79
+    },
+    "files_match": [
+     "M0"
+    ],
+    "fsck_clean": true,
+    "object_counts": {
+     "M0": 5,
+     "M0+M1": 79
+    },
+    "objects_match": [
+     "M0"
+    ],
+    "opens": true
+   },
+   "rvr": {
+    "counts": {
+     "M0": 1,
+     "M0+M1": 79
+    },
+    "files_match": [
+     "M0"
+    ],
+    "fsck_clean": true,
+    "object_counts": {
+     "M0": 5,
+     "M0+M1": 79
+    },
+    "objects_match": [
+     "M0"
+    ],
+    "opens": true
+   }
+  },
+  "criterion2_per_object": {
+   "primary": {
+    "ambiguous": 0,
+    "ok": 2048,
+    "wrong": 0,
+    "wrong_sample": []
+   },
+   "retainer": {
+    "ambiguous": 0,
+    "ok": 2048,
+    "wrong": 0,
+    "wrong_sample": []
+   }
+  },
+  "epoch_starts_wall": {
+   "0": 1796541010.6637743,
+   "1": 1796541010.665436,
+   "2": 1796541010.6650934,
+   "3": 1796541010.6693702,
+   "4": 1796541010.6580467,
+   "5": 1796541010.6551063,
+   "6": 1796541010.6591897,
+   "7": 1796541010.6586142
+  },
+  "i2_condition_held": true,
+  "incident_vs_group": {
+   "after_L": true,
+   "before_next_E": true
+  },
+  "legit_write_survived": {
+   "b1": false,
+   "b3": false,
+   "rv": false
+  },
+  "pass": true,
+  "source_downtime": {
+   "b1": 0,
+   "b3": 0,
+   "rv": "cluster online; OSDs stopped one at a time: {'0': 109, '1': 51, '2': 66, '3': 92, '4': 56, '5': 59, '6': 74, '7': 56} s"
+  },
+  "stop_rule": false,
+  "times": {
+   "b1": {
+    "first_usable_s": 2.2461302280426025,
+    "verified_s": 12.917203903198242
+   },
+   "b3": {
+    "first_usable_s": 830.6415193080902,
+    "verified_s": 841.5133066177368
+   },
+   "rv": {
+    "first_usable_s": 774.4058139324188,
+    "first_usable_s_excl_fsck": 708.4037127494812,
+    "fsck_s_included": 66.00210118293762,
+    "verified_s": 791.8745229244232
+   }
+  },
+  "write_vs_starts": {
+   "0": "before",
+   "1": "before",
+   "2": "before",
+   "3": "before",
+   "4": "before",
+   "5": "before",
+   "6": "before",
+   "7": "before"
+  }
+ },
+ "versions": {
+  "ceph version 19.2.3-21-ge94457e (e94457eae8cb995b98c94030932bf6cdcf91b2c1) squid (stable)": 8
+ },
+ "write": {
+  "acked": 1796541015.8130662,
+  "begin": 1796541015.389622,
+  "file": "big/b000",
+  "flushed": 1796541015.863216,
+  "len": 131072,
+  "off": 4128768
+ }
+}
