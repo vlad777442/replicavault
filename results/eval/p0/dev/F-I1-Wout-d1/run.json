@@ -1,0 +1,93 @@
+{
+ "b3_interval": "2m",
+ "build": "rc",
+ "cell": "F-I1-Wout",
+ "commands": [
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; python3 - <<'EOF'\nimport json\np='/root/b3-schedule.json'; c=json.load(open(p)); c['rbd']=[]; json.dump(c,open(p,'w'),indent=1)\nEOF\nif rbd info b3hist/p0.img >/dev/null 2>&1; then rbd snap purge b3hist/p0.img; rbd rm --no-",
+   "rc": 0,
+   "t": 1796531440.8049312,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/deploy/redeploy-osds.sh --fsid 93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+   "rc": 0,
+   "t": 1796531567.793893,
+   "tail": " /dev/sda4: ignoring nested \"atari\" partition table on non-whole disk device\nwipefs: Use the --force option to force erase.\npurged osd.2\nwipefs: /dev/sdb1: ignoring nested \"atari\" partition table on non-whole disk device\nwipefs: Use the --force option to force erase.\npurged osd.7\n[2026-12-06T04:32:01Z] node4 osd.0\n[2026-12-06T04:32:02Z] node2 osd.3\n[2026-12-06T04:32:02Z] node3 osd.1\n[2026-12-06T04:32:02Z] node1 osd.2\n[2026-12-06T04:32:10Z] node4 osd.4\n[2026-12-06T04:32:12Z] node1 osd.7\n[2026-12-06T04:32:12Z] node3 osd.6\n[2026-12-06T04:32:12Z] node2 osd.5\n[2026-12-06T04:32:47Z] OSDs redeployed\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create p0 64",
+   "rc": 0,
+   "t": 1796531569.0928502,
+   "tail": "pool 'p0' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set p0 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1796531570.0986996,
+   "tail": "set pool 14 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/rbd pool init p0",
+   "rc": 0,
+   "t": 1796531573.131094,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rbd-create --pool p0 --image img --size 8G --files 64 --big-files 16 --big-size 12582912 --seed p0-F-I1-Wout-d1 --out /users/vlad777/research/replicavault/results/eval/p0/dev/F-I1-Wout-d1/M0.json",
+   "rc": 0,
+   "t": 1796531585.6444159,
+   "tail": "created p0/img with 80 files\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/baselines/b3-rbd-setup.sh pool p0",
+   "rc": 0,
+   "t": 1796531589.9423163,
+   "tail": "Mode: image\nSite Name: secondary\n\nPeer Sites: \n\nUUID: b56a6184-22db-4bfa-bdb5-0c43aa302060\nName: primary\nDirection: rx-only\nClient: client.rbd-mirror-peer\npool 'p0' created\nenabled application 'rbd' on pool 'p0'\n[2026-12-06T04:33:09Z] pool p0 mirrored to node5 (rx-only on node5)\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/baselines/b3-rbd-setup.sh image p0/img 2m",
+   "rc": 0,
+   "t": 1796531592.1846042,
+   "tail": "Mirroring enabled\nevery 2m\n[2026-12-06T04:33:12Z] p0/img: snapshot mirroring every 2m; node5 checkpoints each completed sync\n"
+  }
+ ],
+ "config": "A",
+ "dir": "/users/vlad777/research/replicavault/results/eval/p0/dev/F-I1-Wout-d1",
+ "fsid": "93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+ "nodes": "node1 node2 node3 node4",
+ "policy": null,
+ "run": "d1",
+ "started": 1796531439.1408763,
+ "timeline": [
+  {
+   "event": "begin",
+   "t": 1796531439.14115
+  },
+  {
+   "event": "node5_reset",
+   "t": 1796531440.8049457
+  },
+  {
+   "clean": true,
+   "event": "redeployed",
+   "t": 1796531568.1657097
+  },
+  {
+   "event": "M0",
+   "flushed": {
+    "mono": 112711.567602067,
+    "unix": 1796531580.4808626,
+    "wall": "2026-12-06T04:33:00Z"
+   },
+   "t": 1796531585.6452777
+  },
+  {
+   "event": "b3_setup",
+   "t": 1796531592.1846137
+  }
+ ],
+ "versions": {
+  "ceph version 19.2.3-21-ge94457e (e94457eae8cb995b98c94030932bf6cdcf91b2c1) squid (stable)": 8
+ }
+}

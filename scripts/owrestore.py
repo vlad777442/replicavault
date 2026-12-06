@@ -18,6 +18,9 @@ unmounted with fusermount -u on exit) and prints JSON lines:
                             of that epoch from this OSD alone, compared with the client's
                             checksums (owmanifest.py)
   {"kind": "meta", ...}     the meta collection's object count, record and vault counts
+--dump DIR: also write every restored object's bytes to DIR/<name>.<snap> (for an RBD
+image restore, scripts/eval/rv-rbd-restore.py). "size", "sha256" and "blocks" in --expect
+are then optional: without them "ok" only says the object exists as expected.
 
 --expect: JSON lines {"name", "snap": "head"|<hex>, "ns", "pg", "epoch", "exists",
 "size", "sha256", "blocks"}; epoch E means "the state at the start of epoch E".
@@ -266,6 +269,11 @@ class Restorer:
             d = self.current(pg, g)
             if d:
                 content = vs.read_file(os.path.join(d, "data"))   # a clone never changes
+            elif self.vaults.get(g):
+                # a clone never changes: a vault entry of it (a vaulted trim, or a
+                # stray copy of its PG) holds all of it, whatever its record says
+                t, d = sorted(self.vaults[g])[-1]
+                content = vs.read_file(os.path.join(d, "data"))
             elif self.records.get(g):
                 # a removed clone: its newest record holds all of it (d, or c if it was
                 # made in that epoch); only the asked range is resolved
@@ -284,9 +292,6 @@ class Restorer:
                 self.apply(g, pg, b, sub, depth,
                            ("d", "h", "s") if r["existed0"] else ("c", "h", "s"))
                 content = bytes(b)
-            elif self.vaults.get(g):
-                t, d = sorted(self.vaults[g])[-1]
-                content = vs.read_file(os.path.join(d, "data"))
             else:
                 return None
         return content[off:off + ln] if off + ln <= len(content) else None
@@ -307,6 +312,8 @@ def main():
     ap.add_argument("--expect")
     ap.add_argument("--no-read", action="store_true",
                     help="record stats from the omap only; do not read the retained data")
+    ap.add_argument("--dump", help="write each restored object's bytes to DUMP/<name>.<snap> "
+                    "(nothing for an object restored as absent)")
     ap.add_argument("--epoch-seconds", type=int, default=0,
                     help="for vault-entry selection; default: the records' own value")
     a = ap.parse_args()
@@ -432,7 +439,12 @@ def scan(a):
             continue
         res["start"] = t0
         try:
-            res.update(restore_one(rs, ident, x["pg"], t0, x))
+            out, state = restore_one(rs, ident, x["pg"], t0, x)
+            res.update(out)
+            if a.dump and state is not None:
+                os.makedirs(a.dump, exist_ok=True)
+                with open(os.path.join(a.dump, "%s.%s" % (x["name"], snap)), "wb") as f:
+                    f.write(state)
         except OSError as ex:
             res.update(ok=False, error=str(ex))
         print(json.dumps(res))
@@ -444,17 +456,17 @@ def restore_one(rs, ident, pg, t0, x):
     out = {**info, "exists": exists, "size": len(state) if exists else 0}
     if exists:
         out["sha256"] = hashlib.sha256(state).hexdigest()
-    ok = exists == x["exists"] and (not exists or (out["size"] == x["size"] and
-                                                   out["sha256"] == x["sha256"]))
+    ok = exists == x["exists"] and (not exists or "sha256" not in x or
+                                    (out["size"] == x["size"] and out["sha256"] == x["sha256"]))
     out["ok"] = ok
-    if not ok and exists and x["exists"]:
+    if not ok and exists and x["exists"] and x.get("blocks"):
         mine_b = blocks(state)
         exp_b = [x["blocks"][i:i + 16] for i in range(0, len(x["blocks"]), 16)]
         bad = [i for i in range(max(len(mine_b), len(exp_b)))
                if i >= len(mine_b) or i >= len(exp_b) or mine_b[i] != exp_b[i]]
         out["bad_blocks"] = len(bad)
         out["bad_block_sample"] = bad[:20]
-    return out
+    return out, state
 
 
 if __name__ == "__main__":

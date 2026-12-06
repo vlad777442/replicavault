@@ -1,0 +1,5 @@
+d3 (dev, not a measurement): B1 matched M0, B3 matched M1, RV retainers' image matched M0, deep fsck clean on all 8 OSDs.
+RV primaries' image failed on one object (…0200, PG 18.1e): the upmap balancer moved the PG [3,1,x] -> [0,1,7] at 23:24:36, during
+the restore; osd.3 vaulted the PG as a stray; owrestore resolved the head's reference to clone 9 from the clone's empty record
+instead of its vault entry. Fixed: owrestore checks a removed clone's vault entry first (verified offline on osd.3: the object
+restores to M0's hash); p0.py waits for the balancer to settle before M0; rv-rbd-restore.py reports acting-set changes.
