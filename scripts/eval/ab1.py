@@ -150,8 +150,21 @@ def pool_info(name):
 
 
 def config_of(d):
-    c = {k: sh([CEPH, "config", "show", "osd.0", k]).stdout.strip()
-         for k in ("rv_retain_policy", "rv_stray_retention", "rv_epoch_clock", "rv_overwrite_retention")}
+    # Every OSD's running values, which must agree. A just-recreated OSD (ab1 wipe) has no
+    # config state until it reports in; wait for it rather than fail (2026-12-07: replica-
+    # strayoff wipe 2 asked osd.0 1 s after wipe 1 had recreated it).
+    keys = ("rv_retain_policy", "rv_stray_retention", "rv_epoch_clock", "rv_overwrite_retention")
+    c = {}
+    for o in sorted(int(x) for x in cj("osd", "ls")):
+        for i in range(25):
+            r = sh([CEPH, "config", "show", "osd.%d" % o, keys[0]], check=False)
+            if r.returncode == 0:
+                break
+            time.sleep(5)
+        v = {k: sh([CEPH, "config", "show", "osd.%d" % o, k]).stdout.strip() for k in keys}
+        if c and v != c:
+            raise RuntimeError("osd.%d config %s differs from %s" % (o, v, c))
+        c = v
     c["versions"] = cj("versions")["osd"]
     c["fsid"] = sh([CEPH, "fsid"]).stdout.strip()
     c["build"], c["profile"], c["config"] = state_get("build"), state_get("profile"), state_get("config")
@@ -482,6 +495,31 @@ def scan_osd(d, o, tag, pools):
             "seconds": time.time() - t0}
 
 
+def cmd_fsck(a):
+    """AB1 criterion 3: a deep BlueStore fsck of every OSD, one at a time under noout (as
+    rv-rbd-restore.py does in P0). Writes fsck-<tag>.json; fails if any fsck is not clean."""
+    d, res = a.dir, []
+    for o in sorted(int(x) for x in cj("osd", "ls")):
+        h = osd_host(o)
+        sh([CEPH, "osd", "set", "noout"])
+        t0 = time.time()
+        try:
+            on(h, "systemctl stop rv-ceph@osd.%d" % o, timeout=600)
+            r = on(h, "set -o pipefail; ceph-bluestore-tool fsck --deep true --path /var/lib/ceph/osd/ceph-%d "
+                      "2>&1 | tail -3" % o, check=False, timeout=7200)
+        finally:
+            start_osd(o, h)
+            sh([CEPH, "osd", "unset", "noout"], check=False)
+        wait_clean()
+        res.append({"osd": o, "host": h, "rc": r.returncode, "out": r.stdout[-300:],
+                    "seconds": time.time() - t0})
+        print("osd.%d fsck rc=%d %s" % (o, r.returncode, r.stdout.strip().splitlines()[-1:]), flush=True)
+    with open(os.path.join(d, "fsck-%s.json" % a.tag), "w") as f:
+        json.dump({"t": time.time(), "osds": res, "all_clean": all(x["rc"] == 0 for x in res)}, f, indent=1)
+    if any(x["rc"] for x in res):
+        raise RuntimeError("fsck not clean: %s" % [x["osd"] for x in res if x["rc"]])
+
+
 def cmd_scan(a):
     d = a.dir
     pools = [pool_info(p)[0] for p in (POOL, POOL1)]
@@ -641,7 +679,7 @@ def cmd_wipe(a):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("setup", "calibrate", "trials", "special", "scan", "judge", "wipe"):
+    for name in ("setup", "calibrate", "trials", "special", "scan", "judge", "wipe", "fsck"):
         p = sp.add_parser(name)
         p.add_argument("--dir", required=True)
         if name == "calibrate":
@@ -650,7 +688,7 @@ def main():
             p.add_argument("--seq", required=True, choices=["kill-replica", "kill-primary"])
             p.add_argument("--max", type=int, default=100)
             p.add_argument("--straddling", type=int, default=20)
-        if name in ("scan", "judge"):
+        if name in ("scan", "judge", "fsck"):
             p.add_argument("--tag", default="final")
         if name == "scan":
             p.add_argument("--skip-osd", type=int, default=-1)

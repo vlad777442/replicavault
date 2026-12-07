@@ -4,8 +4,8 @@
 #   SET = <policy>-stray<on|off>, e.g. both-strayoff replica-strayoff
 # Per set: redeploy-osds.sh with profile ab1-SET; policy-ab1.conf (48 h windows) on the OSD
 # hosts; ab1.py setup, calibrate, trials kill-replica, trials kill-primary, special, scan,
-# judge; then (stray off only) N permanent-loss runs (ab1.py wipe). Sets already judged
-# (judge-final.json) are skipped; a failed step stops the batch (the set's files stay).
+# judge, fsck; then (stray off only) N permanent-loss runs (ab1.py wipe). Sets already judged
+# (judge-final.json) skip to their wipes; sets marked done are skipped; a failed step stops the batch (the set's files stay).
 # Run on node0 as the eval user (it sudoes ab1.py). Log: $OUT/batch.log.
 set -uo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd)
@@ -24,7 +24,7 @@ FSID=$(expected_fsid)
 [[ $(ceph fsid) == "$FSID" ]] || { say "FAIL not the primary cluster"; exit 1; }
 for set in "$@"; do
   d=$OUT/$set
-  [[ -f $d/judge-final.json ]] && { say "skip $set (judged)"; continue; }
+  [[ -f $d/done ]] && { say "skip $set (done)"; continue; }
   mkdir -p "$d"
   say "start $set"
   run() { say "  $set: $*"; "$@" >> "$d/run.log" 2>&1 || { say "FAIL $set: $* (see $d/run.log)"; exit 1; }; }
@@ -37,13 +37,16 @@ for set in "$@"; do
     sleep 40   # the OSDs re-read the policy every 30 s
     run ab1 setup --dir "$d"
   fi
-  [[ -f $d/calibration.json ]] || run ab1 calibrate --dir "$d"
-  run ab1 trials --dir "$d" --seq kill-replica --max "$MAX" --straddling "$STRAD"
-  run ab1 trials --dir "$d" --seq kill-primary --max "$MAX" --straddling "$STRAD"
-  [[ -f $d/special.jsonl ]] || run ab1 special --dir "$d"
-  run ab1 scan --dir "$d" --tag final
-  run ab1 judge --dir "$d" --tag final
-  say "judged $set: $(tail -1 "$d/run.log" | cut -c1-600)"
+  if [[ ! -f $d/judge-final.json ]]; then   # once judged, the final scan is never redone
+    [[ -f $d/calibration.json ]] || run ab1 calibrate --dir "$d"
+    run ab1 trials --dir "$d" --seq kill-replica --max "$MAX" --straddling "$STRAD"
+    run ab1 trials --dir "$d" --seq kill-primary --max "$MAX" --straddling "$STRAD"
+    [[ -f $d/special.jsonl ]] || run ab1 special --dir "$d"
+    run ab1 scan --dir "$d" --tag final
+    run ab1 judge --dir "$d" --tag final
+    run ab1 fsck --dir "$d" --tag final   # criterion 3, before the wipes recreate OSDs
+    say "judged $set: $(tail -1 "$d/run.log" | cut -c1-600)"
+  fi
   if [[ $set == *-strayoff ]]; then
     for k in $(seq 1 "$WIPES"); do
       grep -q "\"run\": $k," "$d/wipe.jsonl" 2>/dev/null && continue
@@ -51,6 +54,6 @@ for set in "$@"; do
       say "  wipe $k: $(grep '"victim"' "$d/run.log" | tail -1 | cut -c1-300)"
     done
   fi
-  say "done $set"
+  touch "$d/done"; say "done $set"
 done
 say "batch finished"
