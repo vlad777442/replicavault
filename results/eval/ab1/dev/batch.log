@@ -1,0 +1,22 @@
+2026-12-07T15:13:05Z start replica-strayoff
+2026-12-07T15:13:05Z   replica-strayoff: bash /users/vlad777/research/replicavault/scripts/eval/deploy/redeploy-osds.sh --fsid 93d06126-dd6a-45ae-8bf8-f17c0091e5e3 --profile ab1-replica-strayoff
+2026-12-07T15:15:01Z   replica-strayoff: scp -q /users/vlad777/research/replicavault/scripts/eval/deploy/policy-ab1.conf root@node1:/etc/ceph/replicavault-policy.conf
+2026-12-07T15:15:02Z   replica-strayoff: on node1 chown root:root /etc/ceph/replicavault-policy.conf; chmod 0644 /etc/ceph/replicavault-policy.conf
+2026-12-07T15:15:02Z   replica-strayoff: scp -q /users/vlad777/research/replicavault/scripts/eval/deploy/policy-ab1.conf root@node2:/etc/ceph/replicavault-policy.conf
+2026-12-07T15:15:03Z   replica-strayoff: on node2 chown root:root /etc/ceph/replicavault-policy.conf; chmod 0644 /etc/ceph/replicavault-policy.conf
+2026-12-07T15:15:04Z   replica-strayoff: scp -q /users/vlad777/research/replicavault/scripts/eval/deploy/policy-ab1.conf root@node3:/etc/ceph/replicavault-policy.conf
+2026-12-07T15:15:04Z   replica-strayoff: on node3 chown root:root /etc/ceph/replicavault-policy.conf; chmod 0644 /etc/ceph/replicavault-policy.conf
+2026-12-07T15:15:05Z   replica-strayoff: scp -q /users/vlad777/research/replicavault/scripts/eval/deploy/policy-ab1.conf root@node4:/etc/ceph/replicavault-policy.conf
+2026-12-07T15:15:05Z   replica-strayoff: on node4 chown root:root /etc/ceph/replicavault-policy.conf; chmod 0644 /etc/ceph/replicavault-policy.conf
+2026-12-07T15:15:46Z   replica-strayoff: ab1 setup --dir results/eval/ab1/dev/replica-strayoff
+2026-12-07T15:18:18Z   replica-strayoff: ab1 calibrate --dir results/eval/ab1/dev/replica-strayoff
+2026-12-07T15:18:35Z   replica-strayoff: ab1 trials --dir results/eval/ab1/dev/replica-strayoff --seq kill-replica --max 3 --straddling 3
+2026-12-07T15:21:16Z   replica-strayoff: ab1 trials --dir results/eval/ab1/dev/replica-strayoff --seq kill-primary --max 3 --straddling 3
+2026-12-07T15:23:46Z   replica-strayoff: ab1 special --dir results/eval/ab1/dev/replica-strayoff
+2026-12-07T15:26:05Z   replica-strayoff: ab1 scan --dir results/eval/ab1/dev/replica-strayoff --tag final
+2026-12-07T15:30:25Z   replica-strayoff: ab1 judge --dir results/eval/ab1/dev/replica-strayoff --tag final
+2026-12-07T15:30:26Z judged replica-strayoff: {"policy": "replica", "stray": "false", "seqs": {"kill-replica": {"trials": 3, "straddling_trials": 3, "non_straddling_trials": 0, "acked": 48, "acked_after_kill": 33, "lost": 21, "lost_in_straddling_trials": 21, "lost_in_non_straddling_trials": 0, "trials_with_loss": 3, "holders_hist": {"1": 27, "0": 21}}, "kill-primary": {"trials": 3, "straddling_trials": 3, "non_straddling_trials": 0, "acked": 48, "acked_after_kill": 48, "lost": 0, "lost_in_straddling_trials": 0, "lost_in_non_straddling_trials": 0, "trials_with_loss": 0, "holders_hist": {"1": 48}}}, "special": {"size1": {"runs": 3, "deletes
+2026-12-07T15:30:26Z   replica-strayoff: ab1 wipe --dir results/eval/ab1/dev/replica-strayoff --run 1
+2026-12-07T15:35:10Z   wipe 1: {"run": 1, "policy": "replica", "victim": 5, "acked": 16, "holders_hist": {"0": 16}, "lost": 16}
+2026-12-07T15:35:10Z done replica-strayoff
+2026-12-07T15:35:10Z batch finished
