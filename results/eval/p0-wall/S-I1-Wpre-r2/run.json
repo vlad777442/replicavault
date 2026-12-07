@@ -1,0 +1,958 @@
+{
+ "b3_checkpoints": [
+  {
+   "bytes_written": 352321536,
+   "checkpoint": "b3hist/p0.img@src-1796615160",
+   "completed": 1796615211.1140482,
+   "image": "p0/img",
+   "mirror_snap": 3,
+   "ok": true,
+   "seconds": 40.976040840148926,
+   "sha256": "1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b",
+   "source_time": 1796615160,
+   "started": 1796615170.563835
+  },
+  {
+   "bytes_written": 0,
+   "checkpoint": "b3hist/p0.img@src-1796615280",
+   "completed": 1796615319.054135,
+   "image": "p0/img",
+   "mirror_snap": 4,
+   "ok": true,
+   "seconds": 37.901774644851685,
+   "sha256": "1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b",
+   "source_time": 1796615280,
+   "started": 1796615281.8552907
+  },
+  {
+   "bytes_written": 20971520,
+   "checkpoint": "b3hist/p0.img@src-1796615400",
+   "completed": 1796615447.232533,
+   "image": "p0/img",
+   "mirror_snap": 5,
+   "ok": true,
+   "seconds": 37.85021996498108,
+   "sha256": "b7faf0921d12960141cf878758ff026c3d0701e7d721bb50c76fb055bc431857",
+   "source_time": 1796615400,
+   "started": 1796615410.16432
+  },
+  {
+   "bytes_written": 301989888,
+   "checkpoint": "b3hist/p0.img@src-1796615520",
+   "completed": 1796615572.2934048,
+   "image": "p0/img",
+   "mirror_snap": 7,
+   "ok": true,
+   "seconds": 44.408815145492554,
+   "sha256": "9e7d4ed4edecf099c4b5070971635450dde1de6879841693271806239bfd70c7",
+   "source_time": 1796615520,
+   "started": 1796615528.3706298
+  },
+  {
+   "bytes_written": 0,
+   "checkpoint": "b3hist/p0.img@src-1796615640",
+   "completed": 1796615681.2392635,
+   "image": "p0/img",
+   "mirror_snap": 8,
+   "ok": true,
+   "seconds": 38.808512687683105,
+   "sha256": "9e7d4ed4edecf099c4b5070971635450dde1de6879841693271806239bfd70c7",
+   "source_time": 1796615640,
+   "started": 1796615643.0937707
+  },
+  {
+   "bytes_written": 0,
+   "checkpoint": "b3hist/p0.img@src-1796615760",
+   "completed": 1796615799.3037603,
+   "image": "p0/img",
+   "mirror_snap": 9,
+   "ok": true,
+   "seconds": 37.87705421447754,
+   "sha256": "9e7d4ed4edecf099c4b5070971635450dde1de6879841693271806239bfd70c7",
+   "source_time": 1796615760,
+   "started": 1796615762.2677958
+  },
+  {
+   "bytes_written": 0,
+   "checkpoint": "b3hist/p0.img@src-1796615880",
+   "completed": 1796615927.6864407,
+   "image": "p0/img",
+   "mirror_snap": 10,
+   "ok": true,
+   "seconds": 37.569183111190796,
+   "sha256": "9e7d4ed4edecf099c4b5070971635450dde1de6879841693271806239bfd70c7",
+   "source_time": 1796615880,
+   "started": 1796615890.5489125
+  },
+  {
+   "bytes_written": 0,
+   "checkpoint": "b3hist/p0.img@src-1796616000",
+   "completed": 1796616044.530383,
+   "image": "p0/img",
+   "mirror_snap": 11,
+   "ok": true,
+   "seconds": 36.66774272918701,
+   "sha256": "9e7d4ed4edecf099c4b5070971635450dde1de6879841693271806239bfd70c7",
+   "source_time": 1796616000,
+   "started": 1796616008.484871
+  },
+  {
+   "bytes_written": 0,
+   "checkpoint": "b3hist/p0.img@src-1796616120",
+   "completed": 1796616162.493442,
+   "image": "p0/img",
+   "mirror_snap": 12,
+   "ok": true,
+   "seconds": 37.66515922546387,
+   "sha256": "9e7d4ed4edecf099c4b5070971635450dde1de6879841693271806239bfd70c7",
+   "source_time": 1796616120,
+   "started": 1796616125.5314546
+  }
+ ],
+ "b3_interval": "2m",
+ "build": "rc-eval",
+ "cell": "S-I1-Wpre",
+ "chrony_at_incident": {
+  "node1": "System time     : 0.000248274 seconds slow of NTP time\nRMS offset      : 0.000036733 seconds",
+  "node2": "System time     : 0.000217534 seconds slow of NTP time\nRMS offset      : 0.000029147 seconds",
+  "node3": "System time     : 0.000158541 seconds slow of NTP time\nRMS offset      : 0.000025524 seconds",
+  "node4": "System time     : 0.000156356 seconds slow of NTP time\nRMS offset      : 0.000026074 seconds"
+ },
+ "commands": [
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; python3 - <<'EOF'\nimport json\np='/root/b3-schedule.json'; c=json.load(open(p)); c['rbd']=[]; json.dump(c,open(p,'w'),indent=1)\nEOF\nif rbd info b3hist/p0.img >/dev/null 2>&1; then rbd snap purge b3hist/p0.img; rbd rm --no-",
+   "rc": 0,
+   "t": 1796614511.686169,
+   "tail": "7% complete...\nRemoving all snapshots: 14% complete...\nRemoving all snapshots: 21% complete...\nRemoving all snapshots: 28% complete...\nRemoving all snapshots: 35% complete...\nRemoving all snapshots: 42% complete...\nRemoving all snapshots: 50% complete...\nRemoving all snapshots: 57% complete...\nRemoving all snapshots: 64% complete...\nRemoving all snapshots: 71% complete...\nRemoving all snapshots: 78% complete...\nRemoving all snapshots: 85% complete...\nRemoving all snapshots: 92% complete...\nRemoving all snapshots: 100% complete...\nRemoving all snapshots: 100% complete...done.\npool 'p0' removed\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/deploy/redeploy-osds.sh --fsid 93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+   "rc": 0,
+   "t": 1796614624.2634442,
+   "tail": "d \"atari\" partition table on non-whole disk device\nwipefs: Use the --force option to force erase.\npurged osd.1\npurged osd.7\nwipefs: /dev/sda4: ignoring nested \"atari\" partition table on non-whole disk device\nwipefs: Use the --force option to force erase.\npurged osd.0\npurged osd.4\n[2026-12-07T03:36:18Z] node4 osd.0\n[2026-12-07T03:36:18Z] node3 osd.1\n[2026-12-07T03:36:19Z] node2 osd.3\n[2026-12-07T03:36:19Z] node1 osd.2\n[2026-12-07T03:36:27Z] node4 osd.4\n[2026-12-07T03:36:27Z] node3 osd.5\n[2026-12-07T03:36:28Z] node2 osd.6\n[2026-12-07T03:36:28Z] node1 osd.7\n[2026-12-07T03:37:04Z] OSDs redeployed\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd set noout",
+   "rc": 0,
+   "t": 1796614625.7575593,
+   "tail": "noout is set\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd unset noout",
+   "rc": 0,
+   "t": 1796614929.4675934,
+   "tail": "noout is unset\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph balancer on",
+   "rc": 0,
+   "t": 1796614930.2531297,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create p0 64",
+   "rc": 0,
+   "t": 1796614931.5207107,
+   "tail": "pool 'p0' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set p0 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1796614932.5290768,
+   "tail": "set pool 70 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/rbd pool init p0",
+   "rc": 0,
+   "t": 1796614935.549037,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/local/bin/ceph balancer off",
+   "rc": 0,
+   "t": 1796615098.9384546,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rbd-create --pool p0 --image img --size 8G --files 64 --big-files 16 --big-size 12582912 --seed p0-S-I1-Wpre-2 --out /users/vlad777/research/replicavault/results/eval/p0-wall/S-I1-Wpre-r2/M0.json",
+   "rc": 0,
+   "t": 1796615111.2179625,
+   "tail": "created p0/img with 80 files\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/baselines/b3-rbd-setup.sh pool p0",
+   "rc": 0,
+   "t": 1796615115.309736,
+   "tail": "Mode: image\nSite Name: secondary\n\nPeer Sites: \n\nUUID: 85bef7d8-8d9c-4814-a759-2c3388aa9397\nName: primary\nDirection: rx-only\nClient: client.rbd-mirror-peer\npool 'p0' created\nenabled application 'rbd' on pool 'p0'\n[2026-12-07T03:45:15Z] pool p0 mirrored to node5 (rx-only on node5)\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/baselines/b3-rbd-setup.sh image p0/img 2m",
+   "rc": 0,
+   "t": 1796615117.217523,
+   "tail": "Mirroring enabled\nevery 2m\n[2026-12-07T03:45:17Z] p0/img: snapshot mirroring every 2m; node5 checkpoints each completed sync\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615117.6241333,
+   "tail": "\"b3hist/p0.img@src-1796614320\", \"source_time\": 1796614320, \"completed\": 1796614359.0102274, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 15, \"started\": 1796614323.2060304, \"seconds\": 36.709343671798706}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796614440\", \"source_time\": 1796614440, \"completed\": 1796614490.0757477, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 16, \"started\": 1796614450.3363926, \"seconds\": 39.943265199661255}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615123.0388122,
+   "tail": "\"b3hist/p0.img@src-1796614320\", \"source_time\": 1796614320, \"completed\": 1796614359.0102274, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 15, \"started\": 1796614323.2060304, \"seconds\": 36.709343671798706}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796614440\", \"source_time\": 1796614440, \"completed\": 1796614490.0757477, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 16, \"started\": 1796614450.3363926, \"seconds\": 39.943265199661255}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615128.470997,
+   "tail": "\"b3hist/p0.img@src-1796614320\", \"source_time\": 1796614320, \"completed\": 1796614359.0102274, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 15, \"started\": 1796614323.2060304, \"seconds\": 36.709343671798706}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796614440\", \"source_time\": 1796614440, \"completed\": 1796614490.0757477, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 16, \"started\": 1796614450.3363926, \"seconds\": 39.943265199661255}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615133.8738897,
+   "tail": "\"b3hist/p0.img@src-1796614320\", \"source_time\": 1796614320, \"completed\": 1796614359.0102274, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 15, \"started\": 1796614323.2060304, \"seconds\": 36.709343671798706}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796614440\", \"source_time\": 1796614440, \"completed\": 1796614490.0757477, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 16, \"started\": 1796614450.3363926, \"seconds\": 39.943265199661255}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615139.294801,
+   "tail": "\"b3hist/p0.img@src-1796614320\", \"source_time\": 1796614320, \"completed\": 1796614359.0102274, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 15, \"started\": 1796614323.2060304, \"seconds\": 36.709343671798706}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796614440\", \"source_time\": 1796614440, \"completed\": 1796614490.0757477, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 16, \"started\": 1796614450.3363926, \"seconds\": 39.943265199661255}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615144.717128,
+   "tail": "\"b3hist/p0.img@src-1796614320\", \"source_time\": 1796614320, \"completed\": 1796614359.0102274, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 15, \"started\": 1796614323.2060304, \"seconds\": 36.709343671798706}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796614440\", \"source_time\": 1796614440, \"completed\": 1796614490.0757477, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 16, \"started\": 1796614450.3363926, \"seconds\": 39.943265199661255}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615150.1357265,
+   "tail": "\"b3hist/p0.img@src-1796614320\", \"source_time\": 1796614320, \"completed\": 1796614359.0102274, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 15, \"started\": 1796614323.2060304, \"seconds\": 36.709343671798706}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796614440\", \"source_time\": 1796614440, \"completed\": 1796614490.0757477, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 16, \"started\": 1796614450.3363926, \"seconds\": 39.943265199661255}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615155.5581758,
+   "tail": "\"b3hist/p0.img@src-1796614320\", \"source_time\": 1796614320, \"completed\": 1796614359.0102274, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 15, \"started\": 1796614323.2060304, \"seconds\": 36.709343671798706}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796614440\", \"source_time\": 1796614440, \"completed\": 1796614490.0757477, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 16, \"started\": 1796614450.3363926, \"seconds\": 39.943265199661255}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615160.9807925,
+   "tail": "\"b3hist/p0.img@src-1796614320\", \"source_time\": 1796614320, \"completed\": 1796614359.0102274, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 15, \"started\": 1796614323.2060304, \"seconds\": 36.709343671798706}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796614440\", \"source_time\": 1796614440, \"completed\": 1796614490.0757477, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 16, \"started\": 1796614450.3363926, \"seconds\": 39.943265199661255}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615166.3977478,
+   "tail": "\"b3hist/p0.img@src-1796614320\", \"source_time\": 1796614320, \"completed\": 1796614359.0102274, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 15, \"started\": 1796614323.2060304, \"seconds\": 36.709343671798706}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796614440\", \"source_time\": 1796614440, \"completed\": 1796614490.0757477, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 16, \"started\": 1796614450.3363926, \"seconds\": 39.943265199661255}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615171.812046,
+   "tail": "\"b3hist/p0.img@src-1796614320\", \"source_time\": 1796614320, \"completed\": 1796614359.0102274, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 15, \"started\": 1796614323.2060304, \"seconds\": 36.709343671798706}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796614440\", \"source_time\": 1796614440, \"completed\": 1796614490.0757477, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 16, \"started\": 1796614450.3363926, \"seconds\": 39.943265199661255}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615177.5797787,
+   "tail": "\"b3hist/p0.img@src-1796614320\", \"source_time\": 1796614320, \"completed\": 1796614359.0102274, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 15, \"started\": 1796614323.2060304, \"seconds\": 36.709343671798706}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796614440\", \"source_time\": 1796614440, \"completed\": 1796614490.0757477, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 16, \"started\": 1796614450.3363926, \"seconds\": 39.943265199661255}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615182.977682,
+   "tail": "\"b3hist/p0.img@src-1796614320\", \"source_time\": 1796614320, \"completed\": 1796614359.0102274, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 15, \"started\": 1796614323.2060304, \"seconds\": 36.709343671798706}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796614440\", \"source_time\": 1796614440, \"completed\": 1796614490.0757477, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 16, \"started\": 1796614450.3363926, \"seconds\": 39.943265199661255}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615188.398962,
+   "tail": "\"b3hist/p0.img@src-1796614320\", \"source_time\": 1796614320, \"completed\": 1796614359.0102274, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 15, \"started\": 1796614323.2060304, \"seconds\": 36.709343671798706}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796614440\", \"source_time\": 1796614440, \"completed\": 1796614490.0757477, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 16, \"started\": 1796614450.3363926, \"seconds\": 39.943265199661255}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615193.8233275,
+   "tail": "\"b3hist/p0.img@src-1796614320\", \"source_time\": 1796614320, \"completed\": 1796614359.0102274, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 15, \"started\": 1796614323.2060304, \"seconds\": 36.709343671798706}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796614440\", \"source_time\": 1796614440, \"completed\": 1796614490.0757477, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 16, \"started\": 1796614450.3363926, \"seconds\": 39.943265199661255}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615199.226837,
+   "tail": "\"b3hist/p0.img@src-1796614320\", \"source_time\": 1796614320, \"completed\": 1796614359.0102274, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 15, \"started\": 1796614323.2060304, \"seconds\": 36.709343671798706}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796614440\", \"source_time\": 1796614440, \"completed\": 1796614490.0757477, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 16, \"started\": 1796614450.3363926, \"seconds\": 39.943265199661255}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615204.6396554,
+   "tail": "\"b3hist/p0.img@src-1796614320\", \"source_time\": 1796614320, \"completed\": 1796614359.0102274, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 15, \"started\": 1796614323.2060304, \"seconds\": 36.709343671798706}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796614440\", \"source_time\": 1796614440, \"completed\": 1796614490.0757477, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 16, \"started\": 1796614450.3363926, \"seconds\": 39.943265199661255}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615210.0352888,
+   "tail": "\"b3hist/p0.img@src-1796614320\", \"source_time\": 1796614320, \"completed\": 1796614359.0102274, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 15, \"started\": 1796614323.2060304, \"seconds\": 36.709343671798706}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796614440\", \"source_time\": 1796614440, \"completed\": 1796614490.0757477, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 16, \"started\": 1796614450.3363926, \"seconds\": 39.943265199661255}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615215.4521716,
+   "tail": "t/p0.img@src-1796614440\", \"source_time\": 1796614440, \"completed\": 1796614490.0757477, \"sha256\": \"d80406b503a7051b8805fd8375e8571c64310b7c4d153cee7299585f38a95de6\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 16, \"started\": 1796614450.3363926, \"seconds\": 39.943265199661255}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796615160\", \"source_time\": 1796615160, \"completed\": 1796615211.1140482, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 352321536, \"ok\": true, \"mirror_snap\": 3, \"started\": 1796615170.563835, \"seconds\": 40.976040840148926}\n"
+  },
+  {
+   "cmd": "systemd-run --unit p0-b1 --collect --setenv=PATH=/opt/ceph/bin:/opt/ceph/sbin:/users/vlad777/.local/bin:/users/vlad777/.vscode-server/cli/servers/Stable-8a14f0cc1b08d531eb83255ea3764ae22aa932b5/server/bin/remote-cli:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/g",
+   "rc": 0,
+   "t": 1796615215.491911,
+   "tail": "Running as unit: p0-b1.service; invocation ID: 547fb43b19334821bd0507f3995de0c3\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rbd-extents --pool p0 --image img --manifest /users/vlad777/research/replicavault/results/eval/p0-wall/S-I1-Wpre-r2/M0.json --out /users/vlad777/research/replicavault/results/eval/p0-wall/S-I1-Wpre-r2/extents.json",
+   "rc": 0,
+   "t": 1796615239.0264635,
+   "tail": "80 files, 64 data objects\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/rv-epochs.py sample",
+   "rc": 0,
+   "t": 1796615241.0546045,
+   "tail": "96615400.0, \"last_boundary_wall\": 1796614800.0}, {\"osd\": 6, \"wall\": 1796615240.7624664, \"rtt\": 0.1918785572052002, \"vt\": 1796614984.70925, \"epoch\": 2994358, \"epoch_seconds\": 600, \"epoch_wall\": true, \"started\": true, \"into_epoch\": 440.76246643066406, \"next_boundary_wall\": 1796615400.0, \"last_boundary_wall\": 1796614800.0}, {\"osd\": 7, \"wall\": 1796615240.9519424, \"rtt\": 0.1870124340057373, \"vt\": 1796615012.7752109, \"epoch\": 2994358, \"epoch_seconds\": 600, \"epoch_wall\": true, \"started\": true, \"into_epoch\": 440.95194244384766, \"next_boundary_wall\": 1796615400.0, \"last_boundary_wall\": 1796614800.0}]}\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/rv-epochs.py next",
+   "rc": 0,
+   "t": 1796615243.404433,
+   "tail": "{\"t\": 1796615241.5793345, \"osds\": 8, \"errors\": [], \"epoch_seconds\": 600, \"G\": 0.0, \"inside_gap_now\": false, \"next_earliest\": 1796615400.0, \"next_latest\": 1796615400.0, \"last_earliest\": 1796614800.0, \"last_latest\": 1796614800.0, \"per_osd_phase\": {\"0\": 0.0, \"1\": 0.0, \"2\": 0.0, \"3\": 0.0, \"4\": 0.0, \"5\": 0.0, \"6\": 0.0, \"7\": 0.0}, \"per_osd_next\": {\"0\": 1796615400.0, \"1\": 1796615400.0, \"2\": 1796615400.0, \"3\": 1796615400.0, \"4\": 1796615400.0, \"5\": 1796615400.0, \"6\": 1796615400.0, \"7\": 1796615400.0}, \"max_rtt\": 0.2329251766204834}\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rbd-modify --pool p0 --image img --manifest /users/vlad777/research/replicavault/results/eval/p0-wall/S-I1-Wpre-r2/M0.json --files big/b000 --off 4128768 --len 131072 --seed p0w --out /users/vlad777/research/replicavault/result",
+   "rc": 0,
+   "t": 1796615388.62962,
+   "tail": "overwrote part of 1 files\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615389.7434483,
+   "tail": "ist/p0.img@src-1796615160\", \"source_time\": 1796615160, \"completed\": 1796615211.1140482, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 352321536, \"ok\": true, \"mirror_snap\": 3, \"started\": 1796615170.563835, \"seconds\": 40.976040840148926}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796615280\", \"source_time\": 1796615280, \"completed\": 1796615319.054135, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 4, \"started\": 1796615281.8552907, \"seconds\": 37.901774644851685}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615395.1642964,
+   "tail": "ist/p0.img@src-1796615160\", \"source_time\": 1796615160, \"completed\": 1796615211.1140482, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 352321536, \"ok\": true, \"mirror_snap\": 3, \"started\": 1796615170.563835, \"seconds\": 40.976040840148926}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796615280\", \"source_time\": 1796615280, \"completed\": 1796615319.054135, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 4, \"started\": 1796615281.8552907, \"seconds\": 37.901774644851685}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615400.610584,
+   "tail": "ist/p0.img@src-1796615160\", \"source_time\": 1796615160, \"completed\": 1796615211.1140482, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 352321536, \"ok\": true, \"mirror_snap\": 3, \"started\": 1796615170.563835, \"seconds\": 40.976040840148926}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796615280\", \"source_time\": 1796615280, \"completed\": 1796615319.054135, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 4, \"started\": 1796615281.8552907, \"seconds\": 37.901774644851685}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615406.0305183,
+   "tail": "ist/p0.img@src-1796615160\", \"source_time\": 1796615160, \"completed\": 1796615211.1140482, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 352321536, \"ok\": true, \"mirror_snap\": 3, \"started\": 1796615170.563835, \"seconds\": 40.976040840148926}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796615280\", \"source_time\": 1796615280, \"completed\": 1796615319.054135, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 4, \"started\": 1796615281.8552907, \"seconds\": 37.901774644851685}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615411.4123254,
+   "tail": "ist/p0.img@src-1796615160\", \"source_time\": 1796615160, \"completed\": 1796615211.1140482, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 352321536, \"ok\": true, \"mirror_snap\": 3, \"started\": 1796615170.563835, \"seconds\": 40.976040840148926}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796615280\", \"source_time\": 1796615280, \"completed\": 1796615319.054135, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 4, \"started\": 1796615281.8552907, \"seconds\": 37.901774644851685}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615416.8119686,
+   "tail": "ist/p0.img@src-1796615160\", \"source_time\": 1796615160, \"completed\": 1796615211.1140482, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 352321536, \"ok\": true, \"mirror_snap\": 3, \"started\": 1796615170.563835, \"seconds\": 40.976040840148926}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796615280\", \"source_time\": 1796615280, \"completed\": 1796615319.054135, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 4, \"started\": 1796615281.8552907, \"seconds\": 37.901774644851685}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615422.2103312,
+   "tail": "ist/p0.img@src-1796615160\", \"source_time\": 1796615160, \"completed\": 1796615211.1140482, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 352321536, \"ok\": true, \"mirror_snap\": 3, \"started\": 1796615170.563835, \"seconds\": 40.976040840148926}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796615280\", \"source_time\": 1796615280, \"completed\": 1796615319.054135, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 4, \"started\": 1796615281.8552907, \"seconds\": 37.901774644851685}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615427.627503,
+   "tail": "ist/p0.img@src-1796615160\", \"source_time\": 1796615160, \"completed\": 1796615211.1140482, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 352321536, \"ok\": true, \"mirror_snap\": 3, \"started\": 1796615170.563835, \"seconds\": 40.976040840148926}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796615280\", \"source_time\": 1796615280, \"completed\": 1796615319.054135, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 4, \"started\": 1796615281.8552907, \"seconds\": 37.901774644851685}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615433.0509892,
+   "tail": "ist/p0.img@src-1796615160\", \"source_time\": 1796615160, \"completed\": 1796615211.1140482, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 352321536, \"ok\": true, \"mirror_snap\": 3, \"started\": 1796615170.563835, \"seconds\": 40.976040840148926}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796615280\", \"source_time\": 1796615280, \"completed\": 1796615319.054135, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 4, \"started\": 1796615281.8552907, \"seconds\": 37.901774644851685}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615438.4569926,
+   "tail": "ist/p0.img@src-1796615160\", \"source_time\": 1796615160, \"completed\": 1796615211.1140482, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 352321536, \"ok\": true, \"mirror_snap\": 3, \"started\": 1796615170.563835, \"seconds\": 40.976040840148926}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796615280\", \"source_time\": 1796615280, \"completed\": 1796615319.054135, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 4, \"started\": 1796615281.8552907, \"seconds\": 37.901774644851685}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615443.8641336,
+   "tail": "ist/p0.img@src-1796615160\", \"source_time\": 1796615160, \"completed\": 1796615211.1140482, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 352321536, \"ok\": true, \"mirror_snap\": 3, \"started\": 1796615170.563835, \"seconds\": 40.976040840148926}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796615280\", \"source_time\": 1796615280, \"completed\": 1796615319.054135, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 4, \"started\": 1796615281.8552907, \"seconds\": 37.901774644851685}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796615449.2840564,
+   "tail": "\"b3hist/p0.img@src-1796615280\", \"source_time\": 1796615280, \"completed\": 1796615319.054135, \"sha256\": \"1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 4, \"started\": 1796615281.8552907, \"seconds\": 37.901774644851685}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796615400\", \"source_time\": 1796615400, \"completed\": 1796615447.232533, \"sha256\": \"b7faf0921d12960141cf878758ff026c3d0701e7d721bb50c76fb055bc431857\", \"bytes_written\": 20971520, \"ok\": true, \"mirror_snap\": 5, \"started\": 1796615410.16432, \"seconds\": 37.85021996498108}\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/attack.py a6 --image p0/img --mode full --out /users/vlad777/research/replicavault/results/eval/p0-wall/S-I1-Wpre-r2/attack.json",
+   "rc": 0,
+   "t": 1796615463.3631206,
+   "tail": "{\"attack\": \"a6\", \"incident_start\": 1796615454.2266173, \"incident_end\": 1796615463.177816, \"error\": null}\n"
+  },
+  {
+   "cmd": "systemctl stop p0-b1",
+   "rc": 0,
+   "t": 1796615463.3874795,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/baselines/b1-snapshots.py restore rbd p0/img --snap b1e-1796615400 --to p0/img.b1",
+   "rc": 0,
+   "t": 1796615465.1706994,
+   "tail": "{\"kind\": \"rbd\", \"target\": \"p0/img\", \"snap\": \"b1e-1796615400\", \"to\": \"p0/img.b1\", \"ok\": true, \"restored\": null, \"out\": \"\", \"restore_seconds\": 1.7273733615875244}\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rbd-verify --pool p0 --image img.b1 --out /users/vlad777/research/replicavault/results/eval/p0-wall/S-I1-Wpre-r2/verify-b1.json",
+   "rc": 0,
+   "t": 1796615475.77802,
+   "tail": "opens=True fsck_clean=True files=80 objects=84\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py check --actual /users/vlad777/research/replicavault/results/eval/p0-wall/S-I1-Wpre-r2/verify-b1.json --expect M0=/users/vlad777/research/replicavault/results/eval/p0-wall/S-I1-Wpre-r2/M0.json --expect M1=/users/vlad777/research",
+   "rc": 0,
+   "t": 1796615475.8886046,
+   "tail": "{\"items\": 80, \"counts\": {\"M1\": 1, \"M0+M1\": 79}, \"matches_exactly\": [\"M1\"], \"verify\": {\"opens\": true, \"fsck_clean\": true}, \"image_objects\": {\"count\": 84, \"counts\": {\"M1\": 5, \"M0+M1\": 79}, \"matches_exactly\": [\"M1\"]}}\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/rv-rbd-restore.py --pool p0 --image img --at 1796615454.2266173 --epochs /users/vlad777/research/replicavault/results/eval/p0-wall/S-I1-Wpre-r2/epochs.jsonl --dir /users/vlad777/research/replicavault/results/eval/p0-wall/S-I1-Wpre-r2",
+   "rc": 0,
+   "t": 1796616241.2801642,
+   "tail": "de4: 528 objects, fsck rc=0, restore rc=0, down 59 s, clean\nosd.5 on node3: 467 objects, fsck rc=0, restore rc=0, down 51 s, clean\nosd.6 on node2: 466 objects, fsck rc=0, restore rc=0, down 74 s, clean\nosd.7 on node1: 449 objects, fsck rc=0, restore rc=0, down 52 s, clean\n{\"fsck_all_clean\": true, \"restore_all_ok\": true, \"images\": {\"primary\": {\"image\": \"img.rv\", \"objects_written\": 84, \"assemble_s\": 6.097243309020996, \"ready\": 1796616235.1974661}, \"retainer\": {\"image\": \"img.rvr\", \"objects_written\": 84, \"assemble_s\": 6.024945020675659, \"ready\": 1796616241.2224224}}, \"seconds\": 765.2463231086731}\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rbd-verify --pool p0 --image img.rv --out /users/vlad777/research/replicavault/results/eval/p0-wall/S-I1-Wpre-r2/verify-rv.json",
+   "rc": 0,
+   "t": 1796616252.80311,
+   "tail": "opens=True fsck_clean=True files=80 objects=84\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py check --actual /users/vlad777/research/replicavault/results/eval/p0-wall/S-I1-Wpre-r2/verify-rv.json --expect M0=/users/vlad777/research/replicavault/results/eval/p0-wall/S-I1-Wpre-r2/M0.json --expect M1=/users/vlad777/research",
+   "rc": 0,
+   "t": 1796616252.9119742,
+   "tail": "{\"items\": 80, \"counts\": {\"M1\": 1, \"M0+M1\": 79}, \"matches_exactly\": [\"M1\"], \"verify\": {\"opens\": true, \"fsck_clean\": true}, \"image_objects\": {\"count\": 84, \"counts\": {\"M1\": 5, \"M0+M1\": 79}, \"matches_exactly\": [\"M1\"]}}\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rbd-verify --pool p0 --image img.rvr --out /users/vlad777/research/replicavault/results/eval/p0-wall/S-I1-Wpre-r2/verify-rvr.json",
+   "rc": 0,
+   "t": 1796616264.5634296,
+   "tail": "opens=True fsck_clean=True files=80 objects=84\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py check --actual /users/vlad777/research/replicavault/results/eval/p0-wall/S-I1-Wpre-r2/verify-rvr.json --expect M0=/users/vlad777/research/replicavault/results/eval/p0-wall/S-I1-Wpre-r2/M0.json --expect M1=/users/vlad777/researc",
+   "rc": 0,
+   "t": 1796616264.6738057,
+   "tail": "{\"items\": 80, \"counts\": {\"M1\": 1, \"M0+M1\": 79}, \"matches_exactly\": [\"M1\"], \"verify\": {\"opens\": true, \"fsck_clean\": true}, \"image_objects\": {\"count\": 84, \"counts\": {\"M1\": 5, \"M0+M1\": 79}, \"matches_exactly\": [\"M1\"]}}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796616265.7549999,
+   "tail": "nt\": \"b3hist/p0.img@src-1796616000\", \"source_time\": 1796616000, \"completed\": 1796616044.530383, \"sha256\": \"9e7d4ed4edecf099c4b5070971635450dde1de6879841693271806239bfd70c7\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 11, \"started\": 1796616008.484871, \"seconds\": 36.66774272918701}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796616120\", \"source_time\": 1796616120, \"completed\": 1796616162.493442, \"sha256\": \"9e7d4ed4edecf099c4b5070971635450dde1de6879841693271806239bfd70c7\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 12, \"started\": 1796616125.5314546, \"seconds\": 37.66515922546387}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1796616266.1769273,
+   "tail": "nt\": \"b3hist/p0.img@src-1796616000\", \"source_time\": 1796616000, \"completed\": 1796616044.530383, \"sha256\": \"9e7d4ed4edecf099c4b5070971635450dde1de6879841693271806239bfd70c7\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 11, \"started\": 1796616008.484871, \"seconds\": 36.66774272918701}\n{\"image\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796616120\", \"source_time\": 1796616120, \"completed\": 1796616162.493442, \"sha256\": \"9e7d4ed4edecf099c4b5070971635450dde1de6879841693271806239bfd70c7\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 12, \"started\": 1796616125.5314546, \"seconds\": 37.66515922546387}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/baselines/b3-rbd-restore.sh p0/img src-1796615400 p0/img.b3",
+   "rc": 0,
+   "t": 1796616292.890628,
+   "tail": "{\"source\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796615400\", \"source_time\": 1796615400, \"restored_to\": \"p0/img.b3\", \"restore_seconds\": 26.56170892715454}\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rbd-verify --pool p0 --image img.b3 --out /users/vlad777/research/replicavault/results/eval/p0-wall/S-I1-Wpre-r2/verify-b3.json",
+   "rc": 0,
+   "t": 1796616303.4380736,
+   "tail": "opens=True fsck_clean=True files=80 objects=84\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py check --actual /users/vlad777/research/replicavault/results/eval/p0-wall/S-I1-Wpre-r2/verify-b3.json --expect M0=/users/vlad777/research/replicavault/results/eval/p0-wall/S-I1-Wpre-r2/M0.json --expect M1=/users/vlad777/research",
+   "rc": 0,
+   "t": 1796616303.5501528,
+   "tail": "{\"items\": 80, \"counts\": {\"M1\": 1, \"M0+M1\": 79}, \"matches_exactly\": [\"M1\"], \"verify\": {\"opens\": true, \"fsck_clean\": true}, \"image_objects\": {\"count\": 84, \"counts\": {\"M1\": 5, \"M0+M1\": 79}, \"matches_exactly\": [\"M1\"]}}\n"
+  }
+ ],
+ "config": "A",
+ "dir": "/users/vlad777/research/replicavault/results/eval/p0-wall/S-I1-Wpre-r2",
+ "ended": 1796616303.5681636,
+ "epoch_wall": true,
+ "fsid": "93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+ "group": {
+  "E": 1796615400.0,
+  "G": 0.0,
+  "L": 1796615400.0,
+  "epoch_seconds": 600,
+  "per_osd": {
+   "0": 1796615400.0,
+   "1": 1796615400.0,
+   "2": 1796615400.0,
+   "3": 1796615400.0,
+   "4": 1796615400.0,
+   "5": 1796615400.0,
+   "6": 1796615400.0,
+   "7": 1796615400.0
+  }
+ },
+ "incident": {
+  "end": 1796615463.177816,
+  "start": 1796615454.2266173
+ },
+ "nodes": "node1 node2 node3 node4",
+ "plan": {
+  "boundary_file_off": 4194304,
+  "file": "big/b000",
+  "incident_not_before": 1796615405.0,
+  "nameA": "rbd_data.56dfac1303324.00000000000003f0",
+  "nameB": "rbd_data.56dfac1303324.00000000000003f1",
+  "objA": 1008,
+  "objB": 1009,
+  "pA": 5,
+  "pB": 1,
+  "ws": 1796615385.0
+ },
+ "policy": {
+  "node1": "ab7b2b1a8e48ddc0f2280877cdb180a5a96ef8f7cfb99b4360c8e3c2cb11923f  /etc/ceph/replicavault-policy.conf\nroot:root 644 2026-12-05 12:35:04.476828616 -0600\n# /etc/ceph/replicavault-policy.conf  (root:root 0644; deploy default for the eval)\n# Scaled windows (CLAUDE.md \u00a71.3): T1 = T2 = 2 h. Experiments install their own policy.\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.30\n\n[default]\nwindows = 2h 2h 0\n",
+  "node2": "ab7b2b1a8e48ddc0f2280877cdb180a5a96ef8f7cfb99b4360c8e3c2cb11923f  /etc/ceph/replicavault-policy.conf\nroot:root 644 2026-12-05 12:35:05.272434056 -0600\n# /etc/ceph/replicavault-policy.conf  (root:root 0644; deploy default for the eval)\n# Scaled windows (CLAUDE.md \u00a71.3): T1 = T2 = 2 h. Experiments install their own policy.\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.30\n\n[default]\nwindows = 2h 2h 0\n",
+  "node3": "ab7b2b1a8e48ddc0f2280877cdb180a5a96ef8f7cfb99b4360c8e3c2cb11923f  /etc/ceph/replicavault-policy.conf\nroot:root 644 2026-12-05 12:35:06.064464403 -0600\n# /etc/ceph/replicavault-policy.conf  (root:root 0644; deploy default for the eval)\n# Scaled windows (CLAUDE.md \u00a71.3): T1 = T2 = 2 h. Experiments install their own policy.\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.30\n\n[default]\nwindows = 2h 2h 0\n",
+  "node4": "ab7b2b1a8e48ddc0f2280877cdb180a5a96ef8f7cfb99b4360c8e3c2cb11923f  /etc/ceph/replicavault-policy.conf\nroot:root 644 2026-12-05 12:35:06.859032082 -0600\n# /etc/ceph/replicavault-policy.conf  (root:root 0644; deploy default for the eval)\n# Scaled windows (CLAUDE.md \u00a71.3): T1 = T2 = 2 h. Experiments install their own policy.\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.30\n\n[default]\nwindows = 2h 2h 0\n"
+ },
+ "profile": "rv-full-wallep",
+ "restore": {
+  "b1": {
+   "begin": 1796615463.3874848,
+   "first_usable": 1796615465.1707082,
+   "out": "{\"kind\": \"rbd\", \"target\": \"p0/img\", \"snap\": \"b1e-1796615400\", \"to\": \"p0/img.b1\", \"ok\": true, \"restored\": null, \"out\": \"\", \"restore_seconds\": 1.7273733615875244}",
+   "snap": "b1e-1796615400",
+   "source_time": 1796615400.188239,
+   "verified": 1796615475.8914077
+  },
+  "b3": {
+   "begin": 1796616266.1844308,
+   "checkpoint": {
+    "bytes_written": 20971520,
+    "checkpoint": "b3hist/p0.img@src-1796615400",
+    "completed": 1796615447.232533,
+    "image": "p0/img",
+    "mirror_snap": 5,
+    "ok": true,
+    "seconds": 37.85021996498108,
+    "sha256": "b7faf0921d12960141cf878758ff026c3d0701e7d721bb50c76fb055bc431857",
+    "source_time": 1796615400,
+    "started": 1796615410.16432
+   },
+   "first_usable": 1796616292.890638,
+   "out": "{\"source\": \"p0/img\", \"checkpoint\": \"b3hist/p0.img@src-1796615400\", \"source_time\": 1796615400, \"restored_to\": \"p0/img.b3\", \"restore_seconds\": 26.56170892715454}",
+   "verified": 1796616303.5535448
+  },
+  "rv": {
+   "begin": 1796615475.8914182,
+   "first_usable": 1796616235.1974661,
+   "fsck_all_clean": true,
+   "osd_down_s": {
+    "0": 92.00706696510315,
+    "1": 90.02724742889404,
+    "2": 73.8112051486969,
+    "3": 70.26400804519653,
+    "4": 59.30467391014099,
+    "5": 51.376694202423096,
+    "6": 74.48036670684814,
+    "7": 51.73208236694336
+   },
+   "rc": 0,
+   "restore_all_ok": true,
+   "verified": 1796616252.9149866
+  }
+ },
+ "restore_t0": 1796615463.3665154,
+ "run": "2",
+ "started": 1796614486.28046,
+ "timeline": [
+  {
+   "event": "begin",
+   "t": 1796614490.5819097
+  },
+  {
+   "event": "node5_reset",
+   "t": 1796614511.6861835
+  },
+  {
+   "clean": true,
+   "event": "redeployed",
+   "t": 1796614624.6157517
+  },
+  {
+   "downtimes": {
+    "0": 286.30508801019937,
+    "1": 209.15117572147219,
+    "2": 263.1136647196645,
+    "3": 82.98601160008249,
+    "4": 28.236311422734595,
+    "5": 250.68685631003083,
+    "6": 234.78733722819018,
+    "7": 207.17797688174787
+   },
+   "event": "S_restarts_begin",
+   "t": 1796614624.9649866
+  },
+  {
+   "clean": true,
+   "errors": [],
+   "event": "S_restarts_end",
+   "t": 1796614929.8542972
+  },
+  {
+   "event": "balanced",
+   "seconds": 159.16051506996155,
+   "t": 1796615098.5331488,
+   "upmaps": 0
+  },
+  {
+   "event": "balancer_off",
+   "status": false,
+   "t": 1796615099.348201
+  },
+  {
+   "event": "M0",
+   "flushed": 1796615106.0005043,
+   "t": 1796615111.2185376
+  },
+  {
+   "event": "b3_setup",
+   "t": 1796615117.2175333
+  },
+  {
+   "checkpoint": {
+    "bytes_written": 352321536,
+    "checkpoint": "b3hist/p0.img@src-1796615160",
+    "completed": 1796615211.1140482,
+    "image": "p0/img",
+    "mirror_snap": 3,
+    "ok": true,
+    "seconds": 40.976040840148926,
+    "sha256": "1dac34b63fd67a5cf7d42ac7cd99448f3b7b7c82000102aa9f37560986aa849b",
+    "source_time": 1796615160,
+    "started": 1796615170.563835
+   },
+   "event": "b3_first_checkpoint",
+   "t": 1796615215.4597485
+  },
+  {
+   "event": "b1_started",
+   "t": 1796615215.4919193
+  },
+  {
+   "E": 1796615400.0,
+   "G": 0.0,
+   "L": 1796615400.0,
+   "event": "planned",
+   "file": "big/b000",
+   "pA": 5,
+   "pB": 1,
+   "t": 1796615243.4045587,
+   "ws": 1796615385.0
+  },
+  {
+   "event": "write_begin",
+   "t": 1796615385.000145
+  },
+  {
+   "acked": 1796615385.4595692,
+   "event": "M1",
+   "flushed": 1796615385.509006,
+   "t": 1796615388.6303566
+  },
+  {
+   "checkpoint": {
+    "bytes_written": 20971520,
+    "checkpoint": "b3hist/p0.img@src-1796615400",
+    "completed": 1796615447.232533,
+    "image": "p0/img",
+    "mirror_snap": 5,
+    "ok": true,
+    "seconds": 37.85021996498108,
+    "sha256": "b7faf0921d12960141cf878758ff026c3d0701e7d721bb50c76fb055bc431857",
+    "source_time": 1796615400,
+    "started": 1796615410.16432
+   },
+   "event": "b3_captured_M1",
+   "t": 1796615449.291558
+  },
+  {
+   "event": "incident_begin",
+   "t": 1796615453.5589418
+  },
+  {
+   "end": 1796615463.177816,
+   "event": "incident_end",
+   "start": 1796615454.2266173,
+   "t": 1796615463.3634863
+  },
+  {
+   "event": "verified_b1",
+   "seconds": 10.717900514602661,
+   "summary": "{\"items\": 80, \"counts\": {\"M1\": 1, \"M0+M1\": 79}, \"matches_exactly\": [\"M1\"], \"verify\": {\"opens\": true, \"fsck_clean\": true}, \"image_objects\": {\"count\": 84, \"counts\": {\"M1\": 5, \"M0+M1\": 79}, \"matches_exactly\": [\"M1\"]}}",
+   "t": 1796615475.888619
+  },
+  {
+   "event": "verified_rv",
+   "seconds": 11.623619318008423,
+   "summary": "{\"items\": 80, \"counts\": {\"M1\": 1, \"M0+M1\": 79}, \"matches_exactly\": [\"M1\"], \"verify\": {\"opens\": true, \"fsck_clean\": true}, \"image_objects\": {\"count\": 84, \"counts\": {\"M1\": 5, \"M0+M1\": 79}, \"matches_exactly\": [\"M1\"]}}",
+   "t": 1796616252.9119902
+  },
+  {
+   "event": "verified_rvr",
+   "seconds": 11.758819580078125,
+   "summary": "{\"items\": 80, \"counts\": {\"M1\": 1, \"M0+M1\": 79}, \"matches_exactly\": [\"M1\"], \"verify\": {\"opens\": true, \"fsck_clean\": true}, \"image_objects\": {\"count\": 84, \"counts\": {\"M1\": 5, \"M0+M1\": 79}, \"matches_exactly\": [\"M1\"]}}",
+   "t": 1796616264.6738162
+  },
+  {
+   "checkpoint": {
+    "bytes_written": 301989888,
+    "checkpoint": "b3hist/p0.img@src-1796615520",
+    "completed": 1796615572.2934048,
+    "image": "p0/img",
+    "mirror_snap": 7,
+    "ok": true,
+    "seconds": 44.408815145492554,
+    "sha256": "9e7d4ed4edecf099c4b5070971635450dde1de6879841693271806239bfd70c7",
+    "source_time": 1796615520,
+    "started": 1796615528.3706298
+   },
+   "event": "b3_next_cycle",
+   "t": 1796616265.7627738
+  },
+  {
+   "event": "verified_b3",
+   "seconds": 10.65951919555664,
+   "summary": "{\"items\": 80, \"counts\": {\"M1\": 1, \"M0+M1\": 79}, \"matches_exactly\": [\"M1\"], \"verify\": {\"opens\": true, \"fsck_clean\": true}, \"image_objects\": {\"count\": 84, \"counts\": {\"M1\": 5, \"M0+M1\": 79}, \"matches_exactly\": [\"M1\"]}}",
+   "t": 1796616303.5501647
+  },
+  {
+   "event": "restores_done",
+   "t": 1796616303.5535583
+  }
+ ],
+ "verdict": {
+  "G": 0.0,
+  "G_holder_starts": 0.007010936737060547,
+  "G_records": 0.007010936737060547,
+  "acting_changed": {},
+  "c1_rv_matches_M0": null,
+  "c1_rv_matches_expected": true,
+  "c2_objects_at_own_epoch_start": true,
+  "c3_b1_matches_M0": true,
+  "c4_b3": true,
+  "c4_b3_after_next_cycle": true,
+  "c5_fsck_clean": true,
+  "checks": {
+   "b1": {
+    "counts": {
+     "M0+M1": 79,
+     "M1": 1
+    },
+    "files_match": [
+     "M1"
+    ],
+    "fsck_clean": true,
+    "object_counts": {
+     "M0+M1": 79,
+     "M1": 5
+    },
+    "objects_match": [
+     "M1"
+    ],
+    "opens": true
+   },
+   "b3": {
+    "counts": {
+     "M0+M1": 79,
+     "M1": 1
+    },
+    "files_match": [
+     "M1"
+    ],
+    "fsck_clean": true,
+    "object_counts": {
+     "M0+M1": 79,
+     "M1": 5
+    },
+    "objects_match": [
+     "M1"
+    ],
+    "opens": true
+   },
+   "rv": {
+    "counts": {
+     "M0+M1": 79,
+     "M1": 1
+    },
+    "files_match": [
+     "M1"
+    ],
+    "fsck_clean": true,
+    "object_counts": {
+     "M0+M1": 79,
+     "M1": 5
+    },
+    "objects_match": [
+     "M1"
+    ],
+    "opens": true
+   },
+   "rvr": {
+    "counts": {
+     "M0+M1": 79,
+     "M1": 1
+    },
+    "files_match": [
+     "M1"
+    ],
+    "fsck_clean": true,
+    "object_counts": {
+     "M0+M1": 79,
+     "M1": 5
+    },
+    "objects_match": [
+     "M1"
+    ],
+    "opens": true
+   }
+  },
+  "criterion2_per_object": {
+   "primary": {
+    "ambiguous": 0,
+    "ok": 2048,
+    "wrong": 0,
+    "wrong_sample": []
+   },
+   "retainer": {
+    "ambiguous": 0,
+    "ok": 2048,
+    "wrong": 0,
+    "wrong_sample": []
+   }
+  },
+  "epoch_starts_wall": {
+   "0": 1796615399.9582815,
+   "1": 1796615399.962958,
+   "2": 1796615399.9616573,
+   "3": 1796615399.9635625,
+   "4": 1796615399.962861,
+   "5": 1796615399.9627013,
+   "6": 1796615399.9652925,
+   "7": 1796615399.963882
+  },
+  "expected": {
+   "b1": "M1",
+   "b3": "M1",
+   "rv": "M1"
+  },
+  "i2_condition_held": false,
+  "incident_vs_group": {
+   "after_L": true,
+   "before_next_E": true
+  },
+  "legit_write_survived": {
+   "b1": true,
+   "b3": true,
+   "rv": true
+  },
+  "pass": true,
+  "record_start_minus_boundary_s": {
+   "0": [
+    -0.041718482971191406
+   ],
+   "1": [
+    -0.03704190254211426
+   ],
+   "2": [
+    -0.03834271430969238
+   ],
+   "3": [
+    -0.0364375114440918
+   ],
+   "4": [
+    -0.037138938903808594
+   ],
+   "5": [
+    -0.03729867935180664
+   ],
+   "6": [
+    -0.03470754623413086
+   ],
+   "7": [
+    -0.0361180305480957
+   ]
+  },
+  "rvr_matches_expected": true,
+  "source_downtime": {
+   "b1": 0,
+   "b3": 0,
+   "rv": "cluster online; OSDs stopped one at a time: {'0': 92, '1': 90, '2': 74, '3': 70, '4': 59, '5': 51, '6': 74, '7': 52} s"
+  },
+  "stop_rule": false,
+  "times": {
+   "b1": {
+    "first_usable_s": 1.9928922653198242,
+    "verified_s": 12.713591814041138
+   },
+   "b3": {
+    "first_usable_s": 829.7128221988678,
+    "verified_s": 840.3757288455963
+   },
+   "rv": {
+    "first_usable_s": 772.019650220871,
+    "first_usable_s_excl_fsck": 697.9626219272614,
+    "fsck_s_included": 74.05702829360962,
+    "verified_s": 789.7371706962585
+   }
+  },
+  "write_vs_starts": {
+   "0": "after",
+   "1": "after",
+   "2": "after",
+   "3": "after",
+   "4": "after",
+   "5": "after",
+   "6": "after",
+   "7": "after"
+  }
+ },
+ "versions": {
+  "ceph version 19.2.3-24-g8fa1b44 (8fa1b4498c1d37530408bbc7c6e2891db2189c9b) squid (stable)": 8
+ },
+ "write": {
+  "acked": 1796615385.4595692,
+  "begin": 1796615385.000145,
+  "file": "big/b000",
+  "flushed": 1796615385.509006,
+  "len": 131072,
+  "off": 4128768
+ }
+}
