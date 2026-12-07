@@ -4,12 +4,14 @@
 # directory as <dir>.failed-<n> with its log and is retried, at most twice; every attempt is
 # listed in results/eval/p0/batch.log. Run on node0 as the eval user (it sudoes p0.py).
 #   p0-batch.sh [runs...]     default: 1 2 3
+#   P0_CELLS="S-I1-Wpost S-I2-Wpost S-I1-Wpre" P0_OUT=results/eval/p0-wall p0-batch.sh
+#                             the wall-epoch follow-up (rc-eval, profile rv-full-wallep)
 set -uo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd)
-OUT=$R/results/eval/p0
+OUT=$R/${P0_OUT:-results/eval/p0}
 mkdir -p "$OUT"
 . /usr/local/lib/rv-env
-CELLS="F-I1-Wout F-I2-Wout S-I1-Wout S-I2-Wout S-I1-Win S-I2-Win"
+CELLS=${P0_CELLS:-"F-I1-Wout F-I2-Wout S-I1-Wout S-I2-Wout S-I1-Win S-I2-Win"}
 for k in ${@:-1 2 3}; do
   for c in $CELLS; do
     d=$OUT/$c-r$k

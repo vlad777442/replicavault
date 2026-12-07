@@ -43,6 +43,7 @@ RBD = "/usr/local/bin/rbd"
 CONF = "/etc/ceph/ceph.conf"
 FILES = [os.path.join(REPO, "scripts", f) for f in ("owrestore.py", "vault-scan.py", "rvdigest.py")]
 REMOTE = "/usr/local/lib/rv-scan"
+WALL_SLACK = 2.0
 
 
 def sh(cmd, check=True, timeout=7200, text=True):
@@ -91,10 +92,35 @@ def epoch_starts(path, at, osds):
             continue
         es = d["epoch_seconds"]
         vt = d["vt"] + (at - d["wall"])
+        if d.get("epoch_wall"):
+            # rv_epoch_clock = wall: the epoch began at the wall boundary (BlueStore back-dates
+            # its start to it in vault time). The vault time of that instant is estimated from
+            # the sample (error: the tell round trip, ~0.2 s), and moved WALL_SLACK earlier:
+            # a start a little early still selects the epoch's records (the previous epoch's
+            # began 600 s before); one a little late would miss them. The OSD's own record
+            # starts are reported afterwards (record_start_*) as the measured boundary.
+            bw = (at // es) * es
+            t0 = vt - (at - bw) - WALL_SLACK
+            out[o] = {"vt_at": vt, "start": t0, "epoch": int(bw // es), "epoch_seconds": es,
+                      "epoch_wall": True, "start_wall": bw, "wall_slack": WALL_SLACK,
+                      "vt_minus_wall": d["vt"] - d["wall"], "sample_age": at - d["wall"]}
+            continue
         t0 = (vt // es) * es
         out[o] = {"vt_at": vt, "start": t0, "epoch": int(t0 // es), "epoch_seconds": es,
                   "start_wall": at - (vt - t0), "sample_age": at - d["wall"]}
     return out
+
+
+def record_starts(lines, rec):
+    """Wall-numbered epochs: the starts (vault time) of this OSD's records of the incident's
+    epoch, as owrestore lists them, and their wall time through the clock sample."""
+    if not rec.get("epoch_wall"):
+        return
+    st = sorted({x["start"] for x in lines if x.get("kind") == "record" and x.get("epoch") == rec["epoch"]})
+    rec["record_starts_vt"] = st
+    if st:
+        rec["record_start_wall"] = [s - rec["vt_minus_wall"] for s in st]
+        rec["record_start_minus_boundary_s"] = [s - rec["vt_minus_wall"] - rec["start_wall"] for s in st]
 
 
 def zpad_sha(data, osz):
@@ -170,6 +196,7 @@ def main():
             rec["restored"] = time.time()
             with open(os.path.join(a.dir, "owrestore-osd%d.jsonl" % osd), "w") as f:
                 f.write(r.stdout)
+            record_starts([json.loads(l) for l in r.stdout.splitlines() if l.startswith("{")], rec)
         finally:
             on(h, "systemctl start rv-ceph@osd.%d" % osd, check=False, timeout=600)
             rec["started"] = time.time()

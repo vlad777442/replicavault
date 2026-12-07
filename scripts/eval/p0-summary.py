@@ -23,7 +23,8 @@ import sys
 
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 D = ARGS[0] if ARGS else os.path.join(os.path.dirname(__file__), "..", "..", "results", "eval", "p0")
-CELLS = ["F-I1-Wout", "F-I2-Wout", "S-I1-Wout", "S-I2-Wout", "S-I1-Win", "S-I2-Win"]
+CELLS = ["F-I1-Wout", "F-I2-Wout", "S-I1-Wout", "S-I2-Wout", "S-I1-Win", "S-I2-Win",
+         "S-I1-Wpost", "S-I2-Wpost", "S-I1-Wpre"]
 
 
 def per_run(path):
@@ -47,7 +48,7 @@ def per_run(path):
     w = r["write"]
     return {
         "cell": r["cell"], "run": int(r["run"]), "pass": v["pass"], "stop_rule": v["stop_rule"],
-        "G": v["G"], "matches": {k: c["files_match"] for k, c in v["checks"].items()},
+        "G": v["G"], "G_records": v.get("G_records"), "expected": v.get("expected"), "matches": {k: c["files_match"] for k, c in v["checks"].items()},
         "object_matches": {k: c["objects_match"] for k, c in v["checks"].items()},
         "object_counts": {k: c["object_counts"] for k, c in v["checks"].items()},
         "opens_fsck": {k: (c["opens"], c["fsck_clean"]) for k, c in v["checks"].items()},
@@ -93,7 +94,7 @@ def manifests(run_dirs):
 def main():
     runs = []
     for p in sorted(glob.glob(os.path.join(D, "*-r[0-9]*", "run.json"))):
-        if not re.search(r"/[FS]-I[12]-W(in|out)-r\d+/run\.json$", p):
+        if not re.search(r"/[FS]-I[12]-W(in|out|post|pre)-r\d+/run\.json$", p):
             continue
         if "--manifests" in sys.argv:
             manifests([os.path.dirname(p)])
@@ -108,6 +109,7 @@ def main():
         cells[c] = {
             "runs": len(rr), "pass": sum(x["pass"] for x in rr), "stop_rule": sum(x["stop_rule"] for x in rr),
             "G_s": med([x["G"] for x in rr]),
+            "G_records_s": med([x["G_records"] for x in rr]),
             "matches": {s: sorted({"+".join(x["matches"][s]) or "neither" for x in rr}) for s in ("rv", "rvr", "b1", "b3")},
             "c2_ok": [x["c2"]["primary"]["ok"] for x in rr] + [x["c2"]["retainer"]["ok"] for x in rr],
             "c2_wrong": sum(x["c2"][k]["wrong"] + x["c2"][k]["ambiguous"] for x in rr for k in ("primary", "retainer")),

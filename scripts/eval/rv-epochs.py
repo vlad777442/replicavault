@@ -39,10 +39,14 @@ def dump(o):
     wall = (t0 + t1) / 2
     es = d["epoch_seconds"]
     vt = d["vt_ns"] / 1e9
-    to_next = es - (vt % es)
+    ew = d.get("epoch_wall", False)
+    # wall-numbered epochs (rv_epoch_clock = wall): boundaries are wall multiples of the epoch
+    # length, on the OSD host's clock (chrony; its offset is recorded separately)
+    into = (wall % es) if ew else (vt % es)
+    to_next = es - into
     return {"osd": o, "wall": wall, "rtt": t1 - t0, "vt": vt, "epoch": d["epoch"], "epoch_seconds": es,
-            "epoch_wall": d.get("epoch_wall", False), "started": d.get("started"),
-            "into_epoch": vt % es, "next_boundary_wall": wall + to_next,
+            "epoch_wall": ew, "started": d.get("started"),
+            "into_epoch": into, "next_boundary_wall": wall + to_next,
             "last_boundary_wall": wall + to_next - es}
 
 

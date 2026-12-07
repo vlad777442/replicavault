@@ -16,6 +16,14 @@ Cells: {F,S}-{I1,I2}-{Wout,Win}; Win only with S.
   Wout the legitimate write after the last epoch boundary of the group (outside G)
   Win  the legitimate write between the boundaries of the two objects it spans: after the
        first object's primary's boundary, before the second's (inside G)
+P0 follow-up, wall-numbered epochs (D3; build rc-eval, profile rv-full-wallep,
+rv_epoch_clock = wall; notes/eval/p0-wall-protocol.md). S only, the condition that tore W-in:
+  Wpost the write 5 s after the shared wall boundary E (where, with per-OSD clocks, it
+        falls inside G); expected M0 from RV and B1
+  Wpre  the write 15 s before E, the incident after it; expected M1 from RV and B1
+  Cells: S-I1-Wpost, S-I2-Wpost, S-I1-Wpre. B3's 2-min ticks fall on every wall boundary.
+The balancer: switched on before the pool is created, off once it has balanced the pool
+(wait_balanced), so no PG moves during the run (P0 report, observation 1). Recorded.
 
 Every run, in order (each event's wall time goes into run.json "timeline"):
  1. node5: the previous run's B3 state removed (its pool p0, history image, schedule entry),
@@ -265,6 +273,17 @@ def plan_write(cell, grp, cands, ticks, interval):
     def tick_after(t):
         return ticks + interval * max(0, -(-(t - ticks) // interval))
 
+    if "Wpost" in cell or "Wpre" in cell:
+        c = cands[0]
+        E = grp["E"]
+        if grp["G"] > 1:
+            raise RuntimeError("wall epochs, but the boundaries are %.1f s apart" % grp["G"])
+        if "Wpost" in cell:
+            ws = E + 5
+            if I2 and tick_after(ws) - ws < 15 + INCIDENT_EST:
+                return None   # no room before B3's next tick: the next group
+            return dict(c, ws=ws, incident_not_before=ws)
+        return dict(c, ws=E - 15, incident_not_before=E + 5)
     if "Wout" in cell:
         c = cands[0]
         ws = grp["L"] + 5
@@ -343,9 +362,11 @@ def verify_and_check(tag, image):
 
 def cmd_run(a):
     cell = a.cell
-    m = re.fullmatch(r"([FS])-(I1|I2)-(Wout|Win)", cell)
-    if not m or (m.group(1) == "F" and m.group(3) == "Win"):
-        sys.exit("cell: F-I1-Wout F-I2-Wout S-I1-Wout S-I2-Wout S-I1-Win S-I2-Win")
+    m = re.fullmatch(r"([FS])-(I1|I2)-(Wout|Win|Wpost|Wpre)", cell)
+    if not m or (m.group(1) == "F" and m.group(3) != "Wout") or cell == "S-I2-Wpre":
+        sys.exit("cell: F-I1-Wout F-I2-Wout S-I1-Wout S-I2-Wout S-I1-Win S-I2-Win; "
+                 "wall epochs: S-I1-Wpost S-I2-Wpost S-I1-Wpre")
+    wall = m.group(3) in ("Wpost", "Wpre")
     os.makedirs(a.dir, exist_ok=True)
     d = os.path.abspath(a.dir)
     fsid = state_get("fsid")
@@ -360,7 +381,12 @@ def cmd_run(a):
                                   "stat -c '%U:%G %a %y' /etc/ceph/replicavault-policy.conf; "
                                   "cat /etc/ceph/replicavault-policy.conf"], check=False, quiet=True).stdout
                            for h in state_get("osd_hosts").split()}})
-    if state_get("build") != "rc" or any("e94457e" not in k for k in vers["osd"]):
+    if wall:
+        if state_get("build") != "rc-eval" or any("8fa1b44" not in k for k in vers["osd"]) \
+                or state_get("profile") != "rv-full-wallep":
+            sys.exit("wall-epoch cells run on rc-eval (8fa1b44), profile rv-full-wallep: %s" % vers["osd"])
+        RUN["profile"] = state_get("profile")
+    elif state_get("build") != "rc" or any("e94457e" not in k for k in vers["osd"]):
         sys.exit("P0 runs on build rc (e94457e): %s" % vers["osd"])
     iv = {"m": 60, "h": 3600}[a.b3_interval[-1]] * int(a.b3_interval[:-1])
     ev("begin")
@@ -387,11 +413,14 @@ def cmd_run(a):
 
 def run_body(a, cell, d, iv):
     # 2. pool, image, M0
+    sh([CEPH, "balancer", "on"])
     sh([CEPH, "osd", "pool", "create", POOL, "64"])
     sh([CEPH, "osd", "pool", "set", POOL, "pg_autoscale_mode", "off"])
     sh([RBD, "pool", "init", POOL])
     wait_clean()
     ev("balanced", **wait_balanced())
+    sh([CEPH, "balancer", "off"])
+    ev("balancer_off", status=cj("balancer", "status").get("active"))
     wl("rbd-create", "--pool", POOL, "--image", IMG, "--size", "8G", "--files", "64",
        "--big-files", "16", "--big-size", str(12 << 20), "--seed", "p0-%s-%s" % (cell, a.run),
        "--out", os.path.join(d, "M0.json"))
@@ -412,11 +441,15 @@ def run_body(a, cell, d, iv):
     wl("rbd-extents", "--pool", POOL, "--image", IMG, "--manifest", os.path.join(d, "M0.json"),
        "--out", os.path.join(d, "extents.json"))
     cands = spanning_candidates(json.load(open(os.path.join(d, "extents.json"))))
+    modes = {x.get("epoch_wall") for x in json.loads(py("rv-epochs.py", "sample").stdout)["osds"]}
+    RUN["epoch_wall"] = modes == {True}
+    if RUN["epoch_wall"] != ("Wpost" in cell or "Wpre" in cell):
+        raise RuntimeError("OSD epoch modes %s do not fit cell %s" % (modes, cell))
     ticks = b3_ticks()
     # 5. the epoch group and the write
     setup_done = time.time() + 20
     plan = None
-    for nth in ((1, 2, 3) if "Wout" in cell else (2, 3, 4)):
+    for nth in ((2, 3, 4) if "Win" in cell else (1, 2, 3)):
         grp = groups_after(setup_done, nth)
         plan = plan_write(cell, grp, cands, ticks, iv)
         if plan and plan["ws"] > time.time() + 10:
@@ -451,6 +484,10 @@ def run_body(a, cell, d, iv):
         RUN["timing_missed"] = "incident would cross into the next epoch group"
         ev("timing_missed")
         raise RuntimeError(RUN["timing_missed"])
+    if RUN.get("epoch_wall"):
+        RUN["chrony_at_incident"] = {h: sh(["ssh", "-n", "root@" + h, "chronyc tracking | grep -E 'System time|RMS offset'"],
+                                           check=False, quiet=True).stdout.strip()
+                                     for h in state_get("osd_hosts").split()}
     ev("incident_begin")
     py("attack.py", "a6", "--image", "%s/%s" % (POOL, IMG), "--mode", "full", "--out", os.path.join(d, "attack.json"))
     atk = json.load(open(os.path.join(d, "attack.json")))
@@ -539,6 +576,10 @@ def judge(d):
     m1 = json.load(open(os.path.join(d, "M1.json")))["image_objects"] if os.path.exists(os.path.join(d, "M1.json")) else {}
     per_obj = {}
     starts = {}
+
+    def start_of(x):
+        # wall epochs: the OSD's own record start (measured) where it has one
+        return max(x["record_start_wall"]) if x.get("record_start_wall") else x["start_wall"]
     if rr:
         w0, w1 = run["write"]["begin"], run["write"]["flushed"]
         for role in ("primary", "retainer"):
@@ -548,7 +589,7 @@ def judge(d):
                 o = x.get(role)
                 if o is None:
                     continue
-                sw = rr["osds"][str(o)]["start_wall"]
+                sw = start_of(rr["osds"][str(o)])
                 if sw < w0:
                     exp = m0.get(k)
                 elif sw > w1:
@@ -562,7 +603,14 @@ def judge(d):
                     cnt["wrong"] += 1
                     wrong.append(k)
             per_obj[role] = dict(cnt, wrong_sample=wrong[:20])
-        starts = {o: x["start_wall"] for o, x in rr["osds"].items()}
+        starts = {o: start_of(x) for o, x in rr["osds"].items()}
+        meas = [w for x in rr["osds"].values() for w in x.get("record_start_wall", [])]
+        if meas:
+            # wall epochs: every OSD's measured boundary (its records' start, through its
+            # clock sample), relative to the wall boundary; G_records is their spread
+            v["record_start_minus_boundary_s"] = {o: x.get("record_start_minus_boundary_s")
+                                                  for o, x in rr["osds"].items()}
+            v["G_records"] = max(meas) - min(meas)
         prim = sorted({x["primary"] for x in rr["per_object"].values()})
         sw = [starts[str(o)] for o in prim]
         # spread of the primaries' epoch starts at the incident (a holder whose boundary
@@ -574,8 +622,15 @@ def judge(d):
                                     else "during") for o, s in starts.items()}
     v["criterion2_per_object"] = per_obj
     v["c1_rv_matches_M0"] = matches("rv", "M0") if "Wout" in cell else None
+    # expected manifests: RV and aligned B1 the state at the epoch start (Wpre: after the write)
+    exp = "M1" if "Wpre" in cell else "M0"
+    wall = "Wpost" in cell or "Wpre" in cell
+    v["expected"] = {"rv": exp if "Win" not in cell else None, "b1": exp, "b3": "M1" if "I1" in cell else "M0"}
+    if wall:
+        v["c1_rv_matches_expected"] = matches("rv", exp)
+        v["rvr_matches_expected"] = matches("rvr", exp)
     v["c2_objects_at_own_epoch_start"] = bool(per_obj) and per_obj["primary"]["wrong"] == 0 and per_obj["retainer"]["wrong"] == 0
-    v["c3_b1_matches_M0"] = matches("b1", "M0")
+    v["c3_b1_matches_M0"] = matches("b1", exp)   # wall Wpre: M1 (key kept for the summary)
     b3 = run.get("restore", {}).get("b3", {})
     if "I1" in cell:
         v["c4_b3"] = matches("b3", "M1")
@@ -611,15 +666,17 @@ def judge(d):
             v["c5_fsck_clean"]]
     if "Wout" in cell:
         crit.append(v["c1_rv_matches_M0"])
+    if wall:
+        crit.append(v["c1_rv_matches_expected"])
     v["pass"] = all(crit)
-    v["stop_rule"] = (("Wout" in cell and not v["c1_rv_matches_M0"]) or not v["c3_b1_matches_M0"] or not v["c4_b3"]
+    v["stop_rule"] = (("Wout" in cell and not v["c1_rv_matches_M0"]) or (wall and not v["c1_rv_matches_expected"]) or not v["c3_b1_matches_M0"] or not v["c4_b3"]
                       or ("Win" in cell and v.get("win_rv_matches_neither")))
     run["verdict"] = v
     with open(os.path.join(d, "run.json"), "w") as f:
         json.dump(run, f, indent=1, sort_keys=True)
     print(json.dumps({k: v[k] for k in ("pass", "stop_rule", "c1_rv_matches_M0", "c2_objects_at_own_epoch_start",
                                         "c3_b1_matches_M0", "c4_b3", "c5_fsck_clean", "legit_write_survived")}
-                     | {"G": v.get("G"), "checks": {t: c["files_match"] for t, c in chk.items()}}))
+                     | {"G": v.get("G"), "G_records": v.get("G_records"), "checks": {t: c["files_match"] for t, c in chk.items()}}))
 
 
 def main():
