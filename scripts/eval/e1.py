@@ -107,6 +107,10 @@ def cj(*a):
     return json.loads(sh([CEPH] + list(a) + ["-f", "json"], quiet=True).stdout)
 
 
+def cj_rbd(args):
+    return json.loads(sh([RBD] + list(args) + ["--format", "json"], quiet=True).stdout)
+
+
 def on(h, script, check=True, timeout=3600):
     return sh(["ssh", "-n", "-o", "BatchMode=yes", "root@" + h, ". /usr/local/lib/rv-env; " + script],
               check=check, timeout=timeout)
@@ -209,6 +213,10 @@ def setup_cluster(a):
         sh([CEPH, "config", "rm"] + o.split(), check=False)
     sh(["systemctl", "stop", "e1-b1"], check=False, quiet=True)
     if not a.no_redeploy:
+        # redeploy-osds.sh deletes every pool; a filesystem's pools are refused (EBUSY) while it exists
+        for f in cj("fs", "ls"):
+            sh([CEPH, "fs", "fail", f["name"]])
+            sh([CEPH, "fs", "rm", f["name"], "--yes-i-really-mean-it"])
         sh(["bash", os.path.join(DEPLOY, "redeploy-osds.sh"), "--fsid", fsid], user=True, timeout=7200)
         ev("redeployed", clean=wait_clean())
         sh(["bash", os.path.join(DEPLOY, "add-rgw.sh"), "primary"], user=True, timeout=1800)
@@ -297,6 +305,28 @@ def setup_b3():
     if not b3:
         return
     sh(["bash", os.path.join(BASE, "b3-install.sh")], user=True, timeout=1800)
+    # Earlier E1 runs' targets on node5: drop their schedule entries and their mirrored pools
+    # (their primaries went with the redeploy). Checkpoint logs and b3hist stay as history.
+    tag = RUN["tag"]
+    node5("""set -e
+want=$(awk -F= '$1=="fsid"{print $2}' /etc/ceph/rv-eval-secondary.state)
+[ -n "$want" ] && [ "$(ceph fsid)" = "$want" ] || { echo "node5 fsid mismatch"; exit 1; }
+python3 - <<'EOF'
+import json, os
+p = '/root/b3-schedule.json'
+if os.path.exists(p):
+    c = json.load(open(p))
+    key = {'rbd': 'image', 'rgw': 'bucket', 'rados': 'pool', 'cephfs': 'dir'}
+    old = lambda v: v.strip('/').startswith('c1r') and not v.strip('/').startswith('%(tag)s')
+    c = {k: [t for t in v if not old(t[key[k]])] for k, v in c.items()}
+    json.dump(c, open(p, 'w'), indent=1)
+EOF
+old=$(ceph osd pool ls | grep '^c1r' | grep -v '^%(tag)s-' || true)
+if [ -n "$old" ]; then
+  ceph config set mon mon_allow_pool_delete true
+  for p in $old; do ceph osd pool rm $p $p --yes-i-really-really-mean-it; done
+  ceph config set mon mon_allow_pool_delete false
+fi""" % {"tag": tag}, timeout=1800)
     sh(["bash", os.path.join(BASE, "b3-rgw-setup.sh")], user=True)
     sh(["bash", os.path.join(BASE, "b3-cephfs-setup.sh")], user=True)
     sh(["bash", os.path.join(BASE, "b3-rados-setup.sh")] + [nm(c, t) for c in b3 for t in ("r", "s", "d", "o")],
@@ -317,6 +347,19 @@ def setup_b3():
         sched.setdefault("rados", []).extend({"pool": nm(c, t), "interval": ivs} for t in ("r", "s", "d", "o"))
         sched.setdefault("cephfs", []).extend({"dir": fsdir(c, t), "interval": ivs} for t in ("a1", "a2"))
         node5("cat > /root/b3-schedule.json <<'EOF'\n%s\nEOF" % json.dumps(sched, indent=1))
+    # Initial sync. The mirror snapshot taken at `mirror image enable` predates node5's
+    # rbd-mirror registering as the pool's tx peer, so it lists no peer and is never synced;
+    # without this the first sync waits for the schedule (midnight for 1d). Wait for the
+    # peer, then take one manual mirror snapshot per image, as an operator's initial sync.
+    for c in b3:
+        P = nm(c, "b")
+        end = time.time() + 600
+        while not any(p.get("mirror_uuid") for p in cj_rbd(["mirror", "pool", "info", P]).get("peers", [])):
+            if time.time() > end:
+                raise RuntimeError("no rbd-mirror peer registered on %s" % P)
+            time.sleep(5)
+        for i in ("a1", "a2", "a6f", "a6p"):
+            sh([RBD, "mirror", "image", "snapshot", P + "/" + i])
     ev("b3_setup", copies=b3)
     # the first checkpoint of every target, after M0
     t_m0 = RUN["m0_done"]

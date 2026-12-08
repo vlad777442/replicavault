@@ -1,0 +1,9 @@
+Shakedown attempt 2 (tag c1r0d2), 2026-12-08. Failed in setup_b3 after 1 h:
+"B3 first checkpoints missing: b3d/a1, a2, a6f, a6p".
+Cause: the primary's mirror snapshot taken at `rbd mirror image enable` predates node5's
+rbd-mirror registering as the pool's tx peer (peer_uuids:[]), so it is never synced; the
+first sync then waits for the schedule (next hour for 1h, midnight UTC for 1d).
+Fix (e1.py setup_b3): wait for the peer, then one manual `rbd mirror image snapshot` per
+image (initial sync). Checked by hand on c1r0d2-b3d-b/a1: checkpointed within seconds.
+Also added: per-run removal of earlier c1r* schedule entries and pools on node5.
+Not counted (development).
