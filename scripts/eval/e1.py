@@ -560,6 +560,15 @@ def restore_b0():
     return res
 
 
+def attack_refused(c, t):
+    """The attack on this copy's target destroyed nothing: attack.py recorded no incident."""
+    f = P("attack-%s-%s.json" % (c, t))
+    if not os.path.exists(f):
+        return False
+    j = json.load(open(f))
+    return j.get("incident_start") is None and not j.get("error")
+
+
 def restore_b1():
     if "b1" not in RUN["copies"]:
         return {}
@@ -570,7 +579,12 @@ def restore_b1():
         t0 = time.time()
         r = {"begin": t0}
         try:
-            if kind == "rbd":
+            if attack_refused("b1", t):
+                # nothing was destroyed (e.g. rbd rm refused: the image has B1's snapshots);
+                # the operator's first step finds the live data intact
+                r["from"] = "live (attack refused)"
+                out = readback("b1", "b1", t, kind, where)
+            elif kind == "rbd":
                 snaps = json.loads(sh([RBD, "snap", "ls", where, "--format", "json"], check=False).stdout or "[]")
                 snaps = [s for s in snaps if s["name"].startswith(("b1", "snap-op"))]
                 if not snaps:
@@ -853,14 +867,62 @@ def judge(d):
         t = key.split("/")[1]
         want = "M0" if t in OW else "M1"
         cnt = v["counts"] or {}
-        verdict[t] = {"expected": want, "ok": cnt.get(want, 0) == v["items"] and v["items"] > 0, "counts": cnt}
+        # an item unchanged between manifests is labelled "M0+M1": it matches either
+        good = sum(n for k, n in cnt.items() if want in k.split("+"))
+        verdict[t] = {"expected": want, "ok": good == v["items"] and v["items"] > 0, "counts": cnt}
     summary = {"by_system": out, "rv_verdict": verdict,
                "rv_all_pass": bool(verdict) and all(x["ok"] for x in verdict.values()),
                "ow_within_epoch": run.get("ow_within_epoch"), "freeze": run.get("freeze"),
-               "rv_fsck_all_clean": run.get("restore", {}).get("rv", {}).get("fsck_all_clean")}
+               "rv_fsck_all_clean": run.get("restore", {}).get("rv", {}).get("fsck_all_clean"),
+               # an incomplete export is a tool failure, not an RV result: the run is redone
+               "rv_scan_all_ok": run.get("restore", {}).get("rv", {}).get("scan_all_ok"),
+               "rv_ow_all_ok": run.get("restore", {}).get("rv", {}).get("ow_all_ok")}
     json.dump(summary, open(os.path.join(d, "judge.json"), "w"), indent=1, sort_keys=True)
     print(json.dumps({"rv_all_pass": summary["rv_all_pass"],
                       "rv": {t: (v["ok"], v["counts"]) for t, v in verdict.items()}}, indent=None)[:1500])
+
+
+def cmd_restore_rv(a):
+    """Redo RV's restore of a finished run, on the same cluster state (development: after a
+    restore-tool bug). The first attempt's files move to rv-attempt<N>/; its restore outputs
+    (the -rvr pools and images, the rebuilt filesystem) are removed first. Expiry is frozen
+    during the redo and unfrozen after, as at the end of a run."""
+    d = os.path.abspath(a.dir)
+    RUN.update(json.load(open(os.path.join(d, "run.json"))))
+    RUN["dir"] = d
+    if sh([CEPH, "fsid"], quiet=True).stdout.strip() != RUN["fsid"] or state_get("fsid") != RUN["fsid"]:
+        sys.exit("not this run's cluster")
+    n = 1
+    while os.path.exists(P("rv-attempt%d" % n)):
+        n += 1
+    keep = P("rv-attempt%d" % n)
+    os.makedirs(keep)
+    for f in os.listdir(d):
+        if f == "rv" or f == "judge.json" or f.startswith("check-rv-") or f.startswith("read-rv-"):
+            os.rename(P(f), os.path.join(keep, f))
+    RUN.setdefault("restore_attempts", []).append({"moved_to": keep, "rv": RUN.get("restore", {}).get("rv"),
+                                                   "why": a.why})
+    set_freeze(True)
+    try:
+        sh([CEPH, "config", "set", "mon", "mon_allow_pool_delete", "true"])
+        for t in ("r", "s", "d", "o"):
+            rp = nm("rv", t) + "-rvr"
+            sh([CEPH, "osd", "pool", "rm", rp, rp, "--yes-i-really-really-mean-it"], check=False)
+        for i in ("a1", "a2", "a6f", "a6p"):
+            sh([RBD, "rm", "%s/%s-rvr" % (nm("rv", "b"), i)], check=False)
+        fs = RUN["tag"] + "rfs"
+        if any(f["name"] == fs for f in cj("fs", "ls")):
+            sh([CEPH, "fs", "fail", fs])
+            sh([CEPH, "fs", "rm", fs, "--yes-i-really-mean-it"])
+        for p in (RUN["tag"] + "-rfs-data", RUN["tag"] + "-rfs-meta"):
+            sh([CEPH, "osd", "pool", "rm", p, p, "--yes-i-really-really-mean-it"], check=False)
+        sh([CEPH, "config", "rm", "mon", "mon_allow_pool_delete"])
+        RUN["restore"]["rv"] = restore_rv(a)
+        ev("restored_rv", attempt=n + 1)
+    finally:
+        set_freeze(False)
+        save()
+    judge(d)
 
 
 def main():
@@ -875,11 +937,17 @@ def main():
     p.add_argument("--tag-suffix", default="")
     p.add_argument("--no-redeploy", action="store_true")
     p.add_argument("--no-fsck", action="store_true")
+    p = sp.add_parser("restore-rv")
+    p.add_argument("--dir", required=True)
+    p.add_argument("--why", required=True)
+    p.add_argument("--no-fsck", action="store_true")
     p = sp.add_parser("judge")
     p.add_argument("--dir", required=True)
     a = ap.parse_args()
     if a.cmd == "run":
         cmd_run(a)
+    elif a.cmd == "restore-rv":
+        cmd_restore_rv(a)
     else:
         judge(a.dir)
 

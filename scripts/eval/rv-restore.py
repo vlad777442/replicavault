@@ -91,7 +91,8 @@ def cmd_export(a):
                 ls = [{"name": x["name"], "pg": x["pg"], "start": ow["starts"][str(osd)]["start"], "exists": True}
                       for x in j["objects"] if x["primary"] == osd]
                 if ls:
-                    ow_lines[j["pool_id"]] = ls
+                    # several jobs can share a pool (two images in one RBD pool): accumulate
+                    ow_lines.setdefault(j["pool_id"], []).extend(ls)
             rec["ow_objects"] = {str(k): len(v) for k, v in ow_lines.items()}
         sh(["scp", "-q"] + FILES + ["root@%s:/tmp/" % h])
         on(h, "install -d %s && install -m 0644 %s %s/" % (

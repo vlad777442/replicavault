@@ -56,6 +56,7 @@ import rvdigest  # noqa: E402
 
 RETIRED_KEY = "_rv_retired"
 LIST_ONLY = False   # --list-only: identity, attributes and size; no data read
+EXPORT_ERRORS = []  # vnames whose --export-vault failed; the exit status reports them
 POOLS = None        # --pools: only entries, records and retired collections of these
 PG_COLL = re.compile(r"^(\d+)\.([0-9a-f]+)(s\d+)?_head$")
 
@@ -91,7 +92,12 @@ def export_entry(e, rec, root):
     """--export-vault: the entry's bytes, user xattrs and omap (the deleted object's own,
     kept on the renamed onode), hex-encoded as --export does, for an offline restore."""
     data, xattrs, header, omap = read_object(e)
-    od = os.path.join(root, rec["vname"].replace("/", "%2f"))
+    name = rec["vname"].replace("/", "%2f")
+    if len(name.encode()) > 200:
+        # NAME_MAX is 255: long object names (RGW tails) get a fixed-length name; the full
+        # vname is in meta.json, and readers take identity from there, not from the path
+        name = "rv1_h_" + hashlib.sha256(rec["vname"].encode()).hexdigest()
+    od = os.path.join(root, name)
     os.makedirs(od, exist_ok=True)
     with open(os.path.join(od, "data"), "wb") as f:
         f.write(data)
@@ -147,7 +153,12 @@ def scan_vault(base, osd, digests=False, export=None):
             except OSError as ex:
                 rec.update(read_ok=False, intact=False, error=str(ex))
         if export and rec["intact"]:
-            export_entry(e, rec, export)
+            try:
+                export_entry(e, rec, export)
+            except OSError as ex:
+                # keep scanning: one entry's failure must not hide the rest; exit nonzero
+                rec["export_error"] = str(ex)[:300]
+                EXPORT_ERRORS.append(vname)
         print(json.dumps(rec))
 
 
@@ -335,3 +346,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+    if EXPORT_ERRORS:
+        print(json.dumps({"export_errors": len(EXPORT_ERRORS), "first": EXPORT_ERRORS[:3]}), file=sys.stderr)
+        sys.exit(2)
