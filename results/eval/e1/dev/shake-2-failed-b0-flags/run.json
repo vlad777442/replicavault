@@ -1,0 +1,100 @@
+{
+ "build": "rc-eval",
+ "campaign": "c1",
+ "commands": [
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/baselines/b0-safeguards.sh remove",
+   "rc": 0,
+   "t": 1796758016.0423973,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/local/bin/ceph config rm mon mon_allow_pool_delete",
+   "rc": 0,
+   "t": 1796758016.4695406,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/local/bin/ceph config rm global mon_allow_pool_size_one",
+   "rc": 0,
+   "t": 1796758016.867461,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/local/bin/ceph fs fail cephfs",
+   "rc": 0,
+   "t": 1796758017.7664902,
+   "tail": "cephfs marked not joinable; MDS cannot join the cluster. All MDS ranks marked failed.\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph fs rm cephfs --yes-i-really-mean-it",
+   "rc": 0,
+   "t": 1796758018.7781498,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/deploy/redeploy-osds.sh --fsid 93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+   "rc": 1,
+   "t": 1796758028.7073362,
+   "tail": "pool '.mgr' removed\npool '.rgw.root' removed\npool 'default.rgw.log' removed\npool 'default.rgw.control' removed\npool 'default.rgw.meta' removed\npool 'cephfs_metadata' removed\npool 'cephfs_data' removed\nError EPERM: pool deletion is disabled; you must unset nodelete flag for the pool first\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; sed -i 's/^freeze *=.*/freeze = false/' /etc/ceph/replicavault-policy.conf && grep -n '^freeze' /etc/ceph/replicavault-policy.conf && date +%s.%N",
+   "rc": 0,
+   "t": 1796758029.121502,
+   "tail": "5:freeze = false\n1796758029.117417273\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; sed -i 's/^freeze *=.*/freeze = false/' /etc/ceph/replicavault-policy.conf && grep -n '^freeze' /etc/ceph/replicavault-policy.conf && date +%s.%N",
+   "rc": 0,
+   "t": 1796758029.5335124,
+   "tail": "5:freeze = false\n1796758029.529411438\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; sed -i 's/^freeze *=.*/freeze = false/' /etc/ceph/replicavault-policy.conf && grep -n '^freeze' /etc/ceph/replicavault-policy.conf && date +%s.%N",
+   "rc": 0,
+   "t": 1796758029.9494448,
+   "tail": "5:freeze = false\n1796758029.945400324\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; sed -i 's/^freeze *=.*/freeze = false/' /etc/ceph/replicavault-policy.conf && grep -n '^freeze' /etc/ceph/replicavault-policy.conf && date +%s.%N",
+   "rc": 0,
+   "t": 1796758030.3645604,
+   "tail": "5:freeze = false\n1796758030.360826070\n"
+  }
+ ],
+ "config": "A",
+ "copies": [
+  "rv",
+  "b1",
+  "b3q",
+  "b3h",
+  "b3d"
+ ],
+ "development": true,
+ "dir": "/users/vlad777/research/replicavault/results/eval/e1/dev/shake-2",
+ "ended": 1796758030.3645892,
+ "fsid": "93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+ "nodes": "node1 node2 node3 node4",
+ "policy": {
+  "node1": "ab7b2b1a8e48ddc0f2280877cdb180a5a96ef8f7cfb99b4360c8e3c2cb11923f  /etc/ceph/replicavault-policy.conf\nroot:root 644 2026-12-08 13:24:25.148294959 -0600\n# /etc/ceph/replicavault-policy.conf  (root:root 0644; deploy default for the eval)\n# Scaled windows (CLAUDE.md \u00a71.3): T1 = T2 = 2 h. Experiments install their own policy.\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.30\n\n[default]\nwindows = 2h 2h 0\n",
+  "node2": "ab7b2b1a8e48ddc0f2280877cdb180a5a96ef8f7cfb99b4360c8e3c2cb11923f  /etc/ceph/replicavault-policy.conf\nroot:root 644 2026-12-08 13:24:26.229463469 -0600\n# /etc/ceph/replicavault-policy.conf  (root:root 0644; deploy default for the eval)\n# Scaled windows (CLAUDE.md \u00a71.3): T1 = T2 = 2 h. Experiments install their own policy.\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.30\n\n[default]\nwindows = 2h 2h 0\n",
+  "node3": "ab7b2b1a8e48ddc0f2280877cdb180a5a96ef8f7cfb99b4360c8e3c2cb11923f  /etc/ceph/replicavault-policy.conf\nroot:root 644 2026-12-08 13:24:27.337916063 -0600\n# /etc/ceph/replicavault-policy.conf  (root:root 0644; deploy default for the eval)\n# Scaled windows (CLAUDE.md \u00a71.3): T1 = T2 = 2 h. Experiments install their own policy.\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.30\n\n[default]\nwindows = 2h 2h 0\n",
+  "node4": "ab7b2b1a8e48ddc0f2280877cdb180a5a96ef8f7cfb99b4360c8e3c2cb11923f  /etc/ceph/replicavault-policy.conf\nroot:root 644 2026-12-08 13:24:28.455814577 -0600\n# /etc/ceph/replicavault-policy.conf  (root:root 0644; deploy default for the eval)\n# Scaled windows (CLAUDE.md \u00a71.3): T1 = T2 = 2 h. Experiments install their own policy.\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.30\n\n[default]\nwindows = 2h 2h 0\n"
+ },
+ "profile": "rv-full-wallep",
+ "run": "0",
+ "scale": "small",
+ "started": 1796758006.8769844,
+ "tag": "c1r0d3",
+ "td": 300.0,
+ "timeline": [
+  {
+   "event": "begin",
+   "t": 1796758011.189342
+  }
+ ],
+ "versions": {
+  "ceph version 19.2.3-24-g8fa1b44 (8fa1b4498c1d37530408bbc7c6e2891db2189c9b) squid (stable)": 8
+ }
+}
