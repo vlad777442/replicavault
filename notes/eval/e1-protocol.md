@@ -82,3 +82,32 @@ is the time since setup, reported but not counted as the 24 h point (D5).
 - The CephFS restore rewrites the pool id in each `layout` xattr to the restore pool; without
   it the rebuilt inodes read the emptied original pool (zeros).
 - `export/` trees (object bytes) are kept on node0 and not committed.
+
+## The driver (`scripts/eval/e1.py`), as of the shakedowns (2026-12-08)
+
+- **Naming.** Run tag `c1r<run>`; every copy's targets are `<tag>-<copy>-<what>` (copies `rv`,
+  `b1`, `b3q`, `b3h`, `b3d`; B2 has one RGW bucket), CephFS directories `/<tag>/<copy>/<t>`.
+  RV's restore covers RV's copy only; B0 is judged on RV's copy as Ceph still serves it.
+- **Targets per copy:** librados deletes (`r`), a pool's objects deleted (`s`), a deleted pool
+  (`d`, A3), a RADOS overwrite pool (`o`, A7); RBD images `a1` (A1), `a2` (A2), `a6f` (A6 full),
+  `a6p` (A6 10 %); CephFS `fa1` (A1), `fa2` (A2); RGW bucket `g` (A1). Pools have 8 PGs
+  (`mon_max_pg_per_osd` = 250 with 30+ pools).
+- **A2's snapshots:** operator snapshots `snap-op` on the A2 targets, so A2 has something to
+  purge in every copy.
+- **B1** has one copy: RBD snapshots aligned with RV's epochs, pool snapshots every 600 s,
+  CephFS `snap_schedule` every 10 min. A target whose attack Ceph refused (A1 `rbd rm` on an
+  image with snapshots) is read live, not restored from a snapshot.
+- **B3 initial sync.** After enabling mirroring, the driver waits for node5's rbd-mirror to
+  register as the pool's peer and takes one manual mirror snapshot per image. The enable-time
+  snapshot predates the peer and is never synced; without this, the 24 h copy's first
+  checkpoint would wait until midnight UTC. Until a copy's first scheduled sync, its newest
+  checkpoint is this initial sync; its age is reported as measured.
+- **Early-release check:** only in T_d = 3 h runs. In T_d = 1 h runs the freeze at 1 h comes
+  before every 2 h deadline, so no entry reaches its deadline unfrozen.
+- **Judging.** Per destroyed item: M0, M1, M0+M1 (unchanged between them: matches either),
+  neither, missing. RV passes a target when every item matches the expected manifest (M1 for
+  deletes and PG-level destruction, M0 for A6/A7). A run whose RV export was incomplete
+  (`rv_scan_all_ok` or `rv_ow_all_ok` false) is a tool failure: logged, kept, redone; never
+  counted as an RV result either way.
+- **`e1.py restore-rv`** (development only): redoes RV's restore on a finished run's cluster
+  state, inside the window, moving the earlier attempt's files to `rv-attemptN/`.
