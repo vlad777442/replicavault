@@ -12,3 +12,4 @@ Scripts `rr*.sh` and logs `rr*.log` are copies of the drivers run from node0.
 | rvrestore-5b-cephfs | same, MDS journal flushed after writing | 20/20 names, contents wrong: the `layout` xattr still named the original data pool |
 | rvrestore-5c-cephfs | same, layout pool rewritten to the restore pool | 20/20 files exact, by name (V6: yes, from backtraces) |
 | rvrestore-6-xattr | one object with a user xattr, deleted | the vault entry keeps the xattr |
+| rvrestore-7-ow | A7 on a librados pool (30 × 64 KiB) and A6 full on a 1 GiB image, each after a legitimate write 5 s after E | one offline pass (`export --ow-jobs`): pool 30/30 exact at M0 (the 9 objects written after E match M0 only); image exact at M0, opens, e2fsck clean. First run stopped at `mon_max_pg_per_osd` (dev pools); the re-run's ow-write failed on a dispatch bug (fixed) and was finished by hand on the same export |

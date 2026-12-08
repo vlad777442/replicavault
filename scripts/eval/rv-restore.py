@@ -6,7 +6,8 @@ read offline, and written into a restore pool. Interface-level reassembly (an RB
 RGW objects, CephFS files) is done from the restore pool by e1.py.
 
 Run on node0 as root (sudo -E, rv-env):
-  rv-restore.py export  --pool-ids ID[,ID] --dir D [--osds all|N,N] [--no-fsck]
+  rv-restore.py export  --pool-ids ID[,ID] --dir D [--osds all|N,N] [--no-fsck] [--ow-jobs F]
+  rv-restore.py ow-write --dir D --pool P [--image I --dest-image J] --dest-pool R
   rv-restore.py select  --dir D --before WALL [--pool-ids ID[,ID]]
   rv-restore.py write   --dir D --map OLDID=POOL[,OLDID=POOL] [--names-file F]
   rv-restore.py rgw     --dir D --pool-id ID --data-pool P --bucket B
@@ -41,7 +42,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 CEPH = "/usr/local/bin/ceph"
 CONF = "/etc/ceph/ceph.conf"
-FILES = [os.path.join(REPO, "scripts", f) for f in ("vault-scan.py", "rvdigest.py")]
+FILES = [os.path.join(REPO, "scripts", f) for f in ("vault-scan.py", "rvdigest.py", "owrestore.py")]
+sys.path.insert(0, os.path.join(REPO, "scripts"))
 REMOTE = "/usr/local/lib/rv-scan"
 
 
@@ -79,14 +81,26 @@ def cmd_export(a):
     ids = a.pool_ids
     osds = sorted(int(x) for x in cj("osd", "ls")) if a.osds == "all" else [int(x) for x in a.osds.split(",")]
     per = {}
+    ow = ow_plan(a) if a.ow_jobs else None
     for osd in osds:
         h = cj("osd", "find", str(osd))["host"]
         rec = {"host": h}
+        ow_lines = {}
+        if ow:
+            for j in ow["jobs"]:
+                ls = [{"name": x["name"], "pg": x["pg"], "start": ow["starts"][str(osd)]["start"], "exists": True}
+                      for x in j["objects"] if x["primary"] == osd]
+                if ls:
+                    ow_lines[j["pool_id"]] = ls
+            rec["ow_objects"] = {str(k): len(v) for k, v in ow_lines.items()}
         sh(["scp", "-q"] + FILES + ["root@%s:/tmp/" % h])
         on(h, "install -d %s && install -m 0644 %s %s/" % (
             REMOTE, " ".join("/tmp/" + os.path.basename(f) for f in FILES), REMOTE))
         ex = "/var/tmp/rvx-%d" % osd
         on(h, "rm -rf %s; mkdir -p %s/vault %s/retired" % (ex, ex, ex))
+        for pid, ls in ow_lines.items():
+            on(h, "mkdir -p %s/ow/%d; cat > %s/ow/exp-%d.jsonl <<'EOF'\n%s\nEOF" % (
+                ex, pid, ex, pid, "\n".join(json.dumps(l) for l in ls)))
         sh([CEPH, "osd", "set", "noout"])
         try:
             rec["stop_begin"] = time.time()
@@ -105,6 +119,19 @@ def cmd_export(a):
             rec["scanned"] = time.time()
             with open(os.path.join(a.dir, "scan-osd%d.jsonl" % osd), "w") as f:
                 f.write(r.stdout)
+            rec["ow_rc"] = {}
+            for pid in ow_lines:
+                r = on(h, "python3 %s/owrestore.py $(command -v ceph-objectstore-tool) %s %d /var/tmp/rvx-mnt-%d "
+                          "--pool %d --expect %s/ow/exp-%d.jsonl --dump %s/ow/%d"
+                       % (REMOTE, path, osd, osd, pid, ex, pid, ex, pid), check=False)
+                rec["ow_rc"][str(pid)] = r.returncode
+                if r.returncode:
+                    rec.setdefault("ow_err", {})[str(pid)] = r.stderr[-500:]
+                with open(os.path.join(a.dir, "owrestore-osd%d-pool%d.jsonl" % (osd, pid)), "w") as f:
+                    f.write(r.stdout)
+                record_starts([json.loads(l) for l in r.stdout.splitlines() if l.startswith("{")],
+                              rec.setdefault("ow_start", {}).setdefault(str(pid), dict(ow["starts"][str(osd)])))
+            rec["scanned"] = time.time()
         finally:
             on(h, "systemctl start rv-ceph@osd.%d" % osd, check=False, timeout=600)
             rec["started"] = time.time()
@@ -126,11 +153,12 @@ def cmd_export(a):
         print("osd.%d on %s: fsck rc=%s, scan rc=%s, down %.0f s, %s" % (
             osd, h, rec.get("fsck_rc"), rec["scan_rc"], rec["down_s"], "clean" if rec["clean"] else "NOT clean"),
             flush=True)
-    json.dump({"pool_ids": ids, "osds": per, "fsck_all_clean": all(
+    ow_ok = all(rc == 0 for r in per.values() for rc in r.get("ow_rc", {}).values())
+    json.dump({"pool_ids": ids, "osds": per, "ow_all_ok": ow_ok, "fsck_all_clean": all(
         r.get("fsck_rc", 0) == 0 for r in per.values()), "scan_all_ok": all(r["scan_rc"] == 0 for r in per.values())},
         open(os.path.join(a.dir, "export.json"), "w"), indent=1)
-    if any(r["scan_rc"] for r in per.values()):
-        sys.exit("scan failed on %s" % [o for o, r in per.items() if r["scan_rc"]])
+    if any(r["scan_rc"] for r in per.values()) or not ow_ok:
+        sys.exit("scan failed on %s; ow ok %s" % ([o for o, r in per.items() if r["scan_rc"]], ow_ok))
 
 
 def version_key(v):
@@ -153,6 +181,122 @@ def sha_file(p):
         for b in iter(lambda: f.read(1 << 20), b""):
             h.update(b)
     return h.hexdigest()
+
+
+WALL_SLACK = 2.0
+
+
+def epoch_starts(path, at, osds):
+    """Each OSD's epoch start at wall time `at`, in its vault time (rv-rbd-restore.py, P0)."""
+    last = {}
+    for line in open(path):
+        s = json.loads(line)
+        for d in s["osds"]:
+            if "error" in d or d["wall"] > at:
+                continue
+            last[d["osd"]] = d
+    out = {}
+    for o in osds:
+        d = last.get(o)
+        if d is None:
+            sys.exit("no clock sample of osd.%d before %s" % (o, at))
+        es = d["epoch_seconds"]
+        vt = d["vt"] + (at - d["wall"])
+        if d.get("epoch_wall"):
+            bw = (at // es) * es
+            out[str(o)] = {"vt_at": vt, "start": vt - (at - bw) - WALL_SLACK, "epoch": int(bw // es),
+                           "epoch_seconds": es, "epoch_wall": True, "start_wall": bw, "wall_slack": WALL_SLACK,
+                           "vt_minus_wall": d["vt"] - d["wall"], "sample_age": at - d["wall"]}
+        else:
+            t0 = (vt // es) * es
+            out[str(o)] = {"vt_at": vt, "start": t0, "epoch": int(t0 // es), "epoch_seconds": es,
+                           "start_wall": at - (vt - t0), "sample_age": at - d["wall"]}
+    return out
+
+
+def record_starts(lines, rec):
+    if not rec.get("epoch_wall"):
+        return
+    st = sorted({x["start"] for x in lines if x.get("kind") == "record" and x.get("epoch") == rec["epoch"]})
+    rec["record_starts_vt"] = st
+    if st:
+        rec["record_start_minus_boundary_s"] = [x - rec["vt_minus_wall"] - rec["start_wall"] for x in st]
+
+
+def ow_plan(a):
+    """--ow-jobs FILE: {"at": incident start (wall), "epochs": rv-epochs.py samples,
+    "jobs": [{"pool": NAME, "names": [...]} | {"pool": NAME, "image": NAME}]}. Every object's
+    PG and acting primary now (the copy restored; P0 showed the retainers' agree), and each
+    primary's epoch start at "at". Written to D/ow-plan.json."""
+    import pgmap
+    spec = json.load(open(a.ow_jobs))
+    pools = {p["pool_name"]: p for p in cj("osd", "pool", "ls", "detail")}
+    jobs = []
+    for j in spec["jobs"]:
+        p = pools[j["pool"]]
+        pid, pg_num = p["pool_id"], p["pg_num"]
+        acting = {x["pgid"]: x["acting"] for x in cj("pg", "ls-by-pool", j["pool"])["pg_stats"]}
+        job = {"pool": j["pool"], "pool_id": pid}
+        if "image" in j:
+            info = json.loads(sh(["rbd", "info", "--format", "json", "%s/%s" % (j["pool"], j["image"])]).stdout)
+            osz = 1 << info["order"]
+            names = ["%s.%016x" % (info["block_name_prefix"], o) for o in range(-(-info["size"] // osz))]
+            job.update(image=j["image"], object_size=osz, size=info["size"])
+        else:
+            names = j["names"]
+        job["objects"] = []
+        for n in names:
+            pg = pgmap.pg_of(pid, pg_num, n)
+            job["objects"].append({"name": n, "pg": pg, "primary": acting[pg][0]})
+        jobs.append(job)
+    osds = sorted({x["primary"] for j in jobs for x in j["objects"]})
+    plan = {"at": spec["at"], "epochs": spec["epochs"], "jobs": jobs,
+            "starts": epoch_starts(spec["epochs"], spec["at"], osds)}
+    json.dump(plan, open(os.path.join(a.dir, "ow-plan.json"), "w"), indent=1)
+    return plan
+
+
+def cmd_ow_write(a):
+    """The epoch-start states dumped by export --ow-jobs, written out: for an image, into a new
+    image --dest-image in --dest-pool (objects absent at the epoch start stay unallocated); for
+    a librados pool, every object that existed at the epoch start into --dest-pool under its
+    name. D/ow-write-<pool>[-<image>].json."""
+    import rados
+    plan = json.load(open(os.path.join(a.dir, "ow-plan.json")))
+    job = [j for j in plan["jobs"] if j["pool"] == a.pool and j.get("image") == a.image][0]
+    c = rados.Rados(conffile=CONF)
+    c.connect()
+    io_ = c.open_ioctx(a.dest_pool)
+    t0, res = time.time(), []
+    img = None
+    if a.image:
+        import rbd
+        rbd.RBD().create(io_, a.dest_image, job["size"], old_format=False, features=rbd.RBD_FEATURE_LAYERING)
+        img = rbd.Image(io_, a.dest_image)
+    for i, x in enumerate(job["objects"]):
+        p = os.path.join(a.dir, "export", "osd%d" % x["primary"], "ow", str(job["pool_id"]), x["name"] + ".head")
+        if not os.path.exists(p):
+            res.append({"name": x["name"], "existed0": False, "primary": x["primary"]})
+            continue
+        b = open(p, "rb").read()
+        if img is not None:
+            b = b[:job["object_size"]]
+            if b.count(0) != len(b):
+                img.write(b, i * job["object_size"])
+        else:
+            io_.write_full(x["name"], b)
+        res.append({"name": x["name"], "existed0": True, "size": len(b), "primary": x["primary"]})
+    if img is not None:
+        img.flush()
+        img.close()
+    io_.close()
+    c.shutdown()
+    tag = a.pool + ("-" + a.image if a.image else "")
+    json.dump({"pool": a.pool, "image": a.image, "dest": a.dest_pool + ("/" + a.dest_image if a.image else ""),
+               "seconds": time.time() - t0, "objects": res},
+              open(os.path.join(a.dir, "ow-write-%s.json" % tag), "w"), indent=1)
+    print("%s: %d objects, %d existed at the epoch start -> %s in %.1f s" % (
+        tag, len(res), sum(r["existed0"] for r in res), a.dest_pool, time.time() - t0))
 
 
 def cmd_select(a):
@@ -416,6 +560,13 @@ def main():
     p.add_argument("--dir", required=True)
     p.add_argument("--osds", default="all")
     p.add_argument("--no-fsck", action="store_true")
+    p.add_argument("--ow-jobs", help="also dump epoch-start states (overwrites, A6/A7); see ow_plan")
+    p = sp.add_parser("ow-write")
+    p.add_argument("--dir", required=True)
+    p.add_argument("--pool", required=True)
+    p.add_argument("--image")
+    p.add_argument("--dest-pool", required=True)
+    p.add_argument("--dest-image")
     p = sp.add_parser("select")
     p.add_argument("--dir", required=True)
     p.add_argument("--before", type=float, required=True)
@@ -444,7 +595,7 @@ def main():
     p.add_argument("--meta-pool", required=True)
     a = ap.parse_args()
     os.makedirs(a.dir, exist_ok=True)
-    globals()["cmd_" + a.cmd](a)
+    globals()["cmd_" + a.cmd.replace("-", "_")](a)
 
 
 if __name__ == "__main__":

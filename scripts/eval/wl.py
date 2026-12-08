@@ -46,6 +46,8 @@ written by scripts/eval/baselines/rgw-users.sh)
   rgw-modify    --bucket B --manifest M.json --fraction F [--seed K] --out M1.json
       Overwrite whole objects (S3 has no partial writes): a legitimate write.
   rgw-read      --bucket B --manifest M.json [--endpoint URL] [--user U] --out R.json
+  rgw-restore-versions --bucket B --manifest M.json --before T --out R.json
+      B2: copy back the newest version before T of every key, then read it.
 
 CephFS files (libcephfs, as client.admin; filesystem "cephfs")
   cephfs-write  --dir /D --count N --size S [--seed K] --out M.json
@@ -587,6 +589,50 @@ def cmd_rgw_modify(a):
     print("overwrote %d objects" % len(changes))
 
 
+def cmd_rgw_restore_versions(a):
+    """B2's restore path (baselines-verification.md, B2): per key of M, the newest version
+    (not a delete marker) last modified before --before, copied back as the current version
+    (CopySource with its VersionId), then read back. A key with no such version, or a bucket
+    that is gone, counts as lost."""
+    cl = s3(a.user)
+    exp = load(a.manifest)
+    items, src = {}, {}
+    try:
+        vers = []
+        for pg in cl.get_paginator("list_object_versions").paginate(Bucket=a.bucket):
+            vers += pg.get("Versions", [])
+    except Exception as e:
+        if "NoSuchBucket" not in str(e):
+            raise
+        for n in exp["items"]:
+            items[n] = {"exists": False, "error": "NoSuchBucket"}
+        vers = None
+    t0 = time.time()
+    if vers is not None:
+        by = {}
+        for v in vers:
+            if v["LastModified"].timestamp() <= a.before:
+                by.setdefault(v["Key"], []).append(v)
+        for n in sorted(exp["items"]):
+            vs = sorted(by.get(n, []), key=lambda v: v["LastModified"])
+            if not vs:
+                items[n] = {"exists": False}
+                continue
+            v = vs[-1]
+            try:
+                cl.copy_object(Bucket=a.bucket, Key=n, CopySource={"Bucket": a.bucket, "Key": n, "VersionId": v["VersionId"]})
+                d = cl.get_object(Bucket=a.bucket, Key=n)["Body"].read()
+                it = obj_item(d)
+                it.pop("blocks")
+                items[n] = it
+                src[n] = {"version_id": v["VersionId"], "source_time": v["LastModified"].timestamp()}
+            except Exception as e:
+                items[n] = {"exists": False, "error": str(e)[:200]}
+    save(manifest("rgw", {"bucket": a.bucket, "restore": "b2-versions", "before": a.before,
+                          "restore_seconds": time.time() - t0, "sources": src}, "readback", items, None), a.out)
+    print("%d of %d objects restored from versions" % (sum(1 for it in items.values() if it["exists"]), len(items)))
+
+
 def cmd_rgw_read(a):
     cl = s3(a.user, a.endpoint)
     exp = load(a.manifest)
@@ -866,6 +912,14 @@ def main():
     p.add_argument("--user", default="wl")
     p.add_argument("--out", required=True)
     p.set_defaults(fn=cmd_rgw_read)
+
+    p = sp.add_parser("rgw-restore-versions")
+    p.add_argument("--bucket", required=True)
+    p.add_argument("--manifest", required=True)
+    p.add_argument("--before", type=float, required=True, help="incident start, wall time")
+    p.add_argument("--user", default="wl")
+    p.add_argument("--out", required=True)
+    p.set_defaults(fn=cmd_rgw_restore_versions)
 
     p = sp.add_parser("cephfs-write")
     p.add_argument("--dir", required=True)

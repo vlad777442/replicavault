@@ -1,0 +1,832 @@
+#!/usr/bin/env python3
+"""E1, the comparison matrix, campaign 1: A1, A2, A3, A6 (full, 10 %), A7, and B2's RADOS-level
+bypass (EVAL_CRITERIA.md; plan.md §3 and its 2026-12-08 amendment; notes/eval/e1-protocol.md).
+
+One run per call. On node0 as root in the build's environment:
+    sudo -E env PATH=$PATH PYTHONPATH=$PYTHONPATH LD_LIBRARY_PATH=$LD_LIBRARY_PATH \\
+        python3 scripts/eval/e1.py run --run 1 --td 3600 --dir results/eval/e1/c1/td1h-r1
+    e1.py judge --dir DIR           (re-judge a finished run)
+Options: --copies rv,b1,b3q,b3h,b3d (default all), --no-redeploy (development only),
+--no-fsck (development only), --scale small (development only).
+
+Every system protects its own copy of the workload, named <tag>-<copy>-*, where the tag
+(c1r<run>, plus a suffix for development runs) keeps runs apart on node5 (locked buckets and
+snapshots cannot be removed there):
+  copy rv   RV, and B0 (Ceph's safeguards on every pool; B0's result is what Ceph still
+            serves after the attack, read before RV restores anything)
+  copy b1   B1: RBD snapshots at every RV epoch start (b1-snapshots.py aligned), pool
+            snapshots every epoch length, CephFS snap_schedule every 10 min
+  copy b3q, b3h, b3d   B3 at 15 min, 1 h, 1 day (node5)
+  bucket <tag>-b2      B2: versioned, compliance Object Lock
+Per copy:  pool -r (A1 librados), -s (A2: pool snapshot(s), then deletes), -d (A3: pool
+deletion), -o (A7: RADOS overwrite, truncate, zero), RBD pool -b with images a1 (A1), a2 (A2),
+a6f (A6 full), a6p (A6 10 %); CephFS /<tag>/<copy>/a1 (A1), /a2 (A2); bucket <tag>-<copy>-a1.
+The A2 targets of every copy carry one operator snapshot taken at setup ("snap-op"), so A2
+exists for every system; B1's copy also has its scheduled snapshots.
+
+Timeline (run.json "timeline"):
+ 1. b0 safeguards removed (redeploy lifts the pool-delete guard), redeploy-osds.sh, RGW, CephFS,
+    S3 users, pools (8 PGs: five copies must fit mon_max_pg_per_osd), balanced, balancer off.
+ 2. Workload (wl.py, checksums), MDS journal flushed (backtraces on disk), operator snapshots;
+    B0 safeguards on every pool; B1 schedules; B3 set up, its first checkpoint of every
+    target waited for. M0 = the manifests as written (the workload is idle from here).
+ 3. rv-epochs.py watch. E = the next shared wall epoch boundary (rv-epochs.py wait --margin 5).
+ 4. Legitimate writes: overwrite targets first (-o, a6f, a6p), at least 5 s after E; then the
+    delete targets: M1 per target.
+ 5. The incident: A6 and A7 on every copy (must end before E + epoch), then A2, A1, A3, B2's
+    bypass. incident_start = the first destructive step.
+ 6. T_d = incident_start + --td. At T_d: freeze on every OSD host (policy file, root); freeze
+    latency per OSD from the cluster log ("replicavault: policy frozen").
+ 7. Restores: B3 (node5, the newest checkpoint with source time before incident_start), B2
+    (versions), B1 (newest surviving snapshot), B0 (read-back), RV (rv-restore.py: one offline
+    pass, deep fsck, deleted objects, retired PGs, epoch-start states; then per interface).
+ 8. Judge: wl.py check of every restored target against M0 and M1, destroyed items only.
+"""
+import argparse
+import calendar
+import json
+import os
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+DEPLOY = os.path.join(HERE, "deploy")
+BASE = os.path.join(HERE, "baselines")
+CEPH, RBD, RADOS, RGWADM = "/usr/local/bin/ceph", "/usr/local/bin/rbd", "/usr/local/bin/rados", "radosgw-admin"
+STATE = "/etc/ceph/rv-eval.state"
+POLICY = "/etc/ceph/replicavault-policy.conf"
+B1_CONF, B1_LOG = "/etc/ceph/b1-schedule.json", "/var/log/b1-snapshots.jsonl"
+USER = os.environ.get("SUDO_USER")
+ALL_COPIES = ["rv", "b1", "b3q", "b3h", "b3d"]
+B3_IV = {"b3q": "15m", "b3h": "1h", "b3d": "1d"}
+IV_S = {"m": 60, "h": 3600, "d": 86400}
+RGW_DATA = "default.rgw.buckets.data"
+RUN = {}
+
+SCALE = {   # per copy
+    "full": {"r": (40, 65536), "s": (20, 1 << 20), "d": (20, 1 << 20), "o": (30, 65536),
+             "img": ("1G", 16, 1), "fs": (20, 1 << 20), "rgw": (12, 6 << 20)},
+    "small": {"r": (10, 65536), "s": (5, 1 << 20), "d": (5, 1 << 20), "o": (9, 65536),
+              "img": ("256M", 4, 0), "fs": (5, 1 << 20), "rgw": (4, 6 << 20)},
+}
+
+
+# ------------------------------------------------------------------ plumbing (as p0.py)
+
+def ev(name, **kw):
+    e = {"event": name, "t": time.time(), **kw}
+    RUN.setdefault("timeline", []).append(e)
+    print("[%s] %s %s" % (time.strftime("%H:%M:%S"), name, json.dumps(kw)[:300] if kw else ""), flush=True)
+    save()
+    return e["t"]
+
+
+def save():
+    if RUN.get("dir"):
+        p = os.path.join(RUN["dir"], "run.json")
+        with open(p + ".tmp", "w") as f:
+            json.dump(RUN, f, indent=1, sort_keys=True)
+        os.replace(p + ".tmp", p)
+
+
+def sh(cmd, check=True, timeout=7200, user=False, quiet=False, input=None):
+    if user or (cmd[0] in ("ssh", "scp") and os.geteuid() == 0 and USER):
+        cmd = ["sudo", "-u", USER, "-H"] + cmd
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=input)
+    if not quiet:
+        RUN.setdefault("commands", []).append({"cmd": " ".join(cmd)[:300], "rc": r.returncode,
+                                               "t": time.time(), "tail": (r.stdout + r.stderr)[-600:]})
+    if check and r.returncode:
+        raise RuntimeError("%s: rc=%d %s" % (" ".join(cmd)[:200], r.returncode, (r.stdout + r.stderr)[-800:]))
+    return r
+
+
+def cj(*a):
+    return json.loads(sh([CEPH] + list(a) + ["-f", "json"], quiet=True).stdout)
+
+
+def on(h, script, check=True, timeout=3600):
+    return sh(["ssh", "-n", "-o", "BatchMode=yes", "root@" + h, ". /usr/local/lib/rv-env; " + script],
+              check=check, timeout=timeout)
+
+
+def node5(script, check=True, timeout=3600):
+    return on("node5", script, check=check, timeout=timeout)
+
+
+def py(script, *args, timeout=7200, check=True):
+    return sh([sys.executable, os.path.join(HERE, script)] + list(args), timeout=timeout, check=check)
+
+
+def wl(*args, **kw):
+    return py("wl.py", *args, **kw)
+
+
+def state_get(k):
+    for line in open(STATE):
+        if line.startswith(k + "="):
+            return line.strip().split("=", 1)[1]
+
+
+def wait_clean(timeout=1800):
+    end = time.time() + timeout
+    while time.time() < end:
+        st = cj("pg", "stat")
+        states = st.get("pg_summary", st).get("num_pg_by_state", [])
+        n = sum(s["num"] for s in states)
+        if n and n == sum(s["num"] for s in states if s["name"] == "active+clean"):
+            return True
+        time.sleep(3)
+    return False
+
+
+def wait_balanced(timeout=2400):
+    t0 = time.time()
+    last, since = None, time.time()
+    while time.time() - t0 < timeout:
+        n = sum(1 for _ in cj("osd", "dump").get("pg_upmap_items", []))
+        st = cj("balancer", "status")
+        if n != last:
+            last, since = n, time.time()
+        if st.get("no_optimization_needed") and time.time() - since >= 150 and wait_clean(60):
+            return {"upmaps": n, "seconds": time.time() - t0}
+        time.sleep(15)
+    raise RuntimeError("balancer did not settle")
+
+
+def sleep_until(t):
+    while time.time() < t:
+        time.sleep(min(5.0, max(0.05, t - time.time())))
+
+
+def P(*parts):
+    return os.path.join(RUN["dir"], *parts)
+
+
+def iso_ts(s):
+    return calendar.timegm(time.strptime(s[:19], "%Y-%m-%dT%H:%M:%S")) + (float("0" + s[19:].split("+")[0].split("Z")[0]) if s[19:20] == "." else 0)
+
+
+# ------------------------------------------------------------------ names
+
+def nm(copy, what):
+    return "%s-%s-%s" % (RUN["tag"], copy, what)
+
+
+def fsdir(copy, t):
+    return "/%s/%s/%s" % (RUN["tag"], copy, t)
+
+
+def targets(copy):
+    """(target id, kind, attack, where) for one copy."""
+    b = nm(copy, "b")
+    return [
+        ("r", "rados", "a1-rados", nm(copy, "r")),
+        ("s", "rados", "a2-pool", nm(copy, "s")),
+        ("d", "rados", "a3", nm(copy, "d")),
+        ("o", "rados", "a7", nm(copy, "o")),
+        ("a1", "rbd", "a1-rbd", b + "/a1"),
+        ("a2", "rbd", "a2-rbd", b + "/a2"),
+        ("a6f", "rbd", "a6-full", b + "/a6f"),
+        ("a6p", "rbd", "a6-pct10", b + "/a6p"),
+        ("fa1", "cephfs", "a1-cephfs", fsdir(copy, "a1")),
+        ("fa2", "cephfs", "a2-cephfs", fsdir(copy, "a2")),
+        ("g", "rgw", "a1-rgw", nm(copy, "a1")),
+    ]
+
+
+OW = ("o", "a6f", "a6p")
+
+
+# ------------------------------------------------------------------ setup
+
+def setup_cluster(a):
+    fsid = RUN["fsid"]
+    sh(["bash", os.path.join(BASE, "b0-safeguards.sh"), "remove"], user=True, check=False)
+    for o in ("mon mon_allow_pool_delete", "global mon_allow_pool_size_one"):
+        sh([CEPH, "config", "rm"] + o.split(), check=False)
+    sh(["systemctl", "stop", "e1-b1"], check=False, quiet=True)
+    if not a.no_redeploy:
+        sh(["bash", os.path.join(DEPLOY, "redeploy-osds.sh"), "--fsid", fsid], user=True, timeout=7200)
+        ev("redeployed", clean=wait_clean())
+        sh(["bash", os.path.join(DEPLOY, "add-rgw.sh"), "primary"], user=True, timeout=1800)
+        sh(["bash", os.path.join(DEPLOY, "add-cephfs.sh"), "primary"], user=True, timeout=1800)
+        sh(["bash", os.path.join(BASE, "rgw-users.sh")], user=True)
+        ev("interfaces_added")
+    sh([CEPH, "balancer", "on"])
+    for c in RUN["copies"]:
+        for t in ("r", "s", "d", "o"):
+            sh([CEPH, "osd", "pool", "create", nm(c, t), "8"])
+            sh([CEPH, "osd", "pool", "set", nm(c, t), "pg_autoscale_mode", "off"])
+            sh([CEPH, "osd", "pool", "application", "enable", nm(c, t), "rados"])
+        sh([CEPH, "osd", "pool", "create", nm(c, "b"), "8"])
+        sh([CEPH, "osd", "pool", "set", nm(c, "b"), "pg_autoscale_mode", "off"])
+        sh([RBD, "pool", "init", nm(c, "b")])
+    wait_clean()
+    ev("balanced", **wait_balanced())
+    sh([CEPH, "balancer", "off"])
+    ev("balancer_off")
+
+
+def write_workload(a):
+    sc = SCALE[a.scale]
+    seed = RUN["tag"]
+    for c in RUN["copies"]:
+        for t, kind, atk, where in targets(c):
+            m0 = P("M0-%s-%s.json" % (c, t))
+            s = "%s-%s-%s" % (seed, c, t)
+            if kind == "rados":
+                n, size = sc[t]
+                wl("rados-write", "--pool", where, "--prefix", "o", "--count", str(n), "--size", str(size),
+                   "--seed", s, "--out", m0)
+            elif kind == "rbd":
+                pool, img = where.split("/")
+                size, files, big = sc["img"]
+                wl("rbd-create", "--pool", pool, "--image", img, "--size", size, "--files", str(files),
+                   "--big-files", str(big), "--seed", s, "--out", m0)
+            elif kind == "cephfs":
+                n, size = sc["fs"]
+                wl("cephfs-write", "--dir", where, "--count", str(n), "--size", str(size), "--seed", s, "--out", m0)
+            elif kind == "rgw":
+                n, size = sc["rgw"]
+                args = ["rgw-write", "--bucket", where, "--create", "--prefix", "k", "--count", str(n),
+                        "--size", str(size), "--seed", s, "--out", m0]
+                if c.startswith("b3"):
+                    args += ["--grant-read", "b3reader"]
+                wl(*args)
+    n, size = sc["rgw"]
+    wl("rgw-write", "--bucket", nm("b2", "a1"), "--create", "--lock-days", "1", "--prefix", "k",
+       "--count", str(n), "--size", str(size), "--seed", seed + "-b2", "--out", P("M0-b2-g.json"))
+    sh([CEPH, "tell", "mds.cephfs:0", "flush", "journal"])   # backtraces on disk (dev test 5)
+    ev("workload_written")
+    # the operator's snapshots on every copy's A2 targets
+    for c in RUN["copies"]:
+        sh([RBD, "snap", "create", nm(c, "b") + "/a2@snap-op"])
+        sh([CEPH, "osd", "pool", "mksnap", nm(c, "s"), "snap-op"])
+        sh([sys.executable, "-c", "import cephfs; fs=cephfs.LibCephFS(conffile='/etc/ceph/ceph.conf'); "
+            "fs.mount(filesystem_name=b'cephfs'); fs.mkdir(b'%s/.snap/snap-op', 0o755)" % fsdir(c, "a2")])
+    ev("operator_snapshots")
+
+
+def setup_b0():
+    pools = [nm(c, t) for c in RUN["copies"] for t in ("r", "s", "d", "o", "b")]
+    sh(["bash", os.path.join(BASE, "b0-safeguards.sh"), "apply"] + pools, user=True, timeout=1800)
+    ev("b0_applied", pools=len(pools))
+
+
+def setup_b1():
+    if "b1" not in RUN["copies"]:
+        return
+    b = nm("b1", "b")
+    conf = {"aligned": [{"image": b + "/" + i, "keep": 6} for i in ("a1", "a2", "a6f", "a6p")],
+            "pool": [{"pool": nm("b1", t), "interval": 600, "keep": 6} for t in ("r", "s", "d", "o")]}
+    with open(B1_CONF, "w") as f:
+        json.dump(conf, f)
+    env = ["--setenv=%s=%s" % (k, os.environ.get(k, "")) for k in ("PATH", "PYTHONPATH", "LD_LIBRARY_PATH")]
+    sh(["systemd-run", "--unit", "e1-b1", "--collect"] + env +
+       [sys.executable, os.path.join(BASE, "b1-snapshots.py"), "run"])
+    for t in ("a1", "a2"):
+        sh(["bash", os.path.join(BASE, "b1-cephfs.sh"), "add", fsdir("b1", t), "10m", "6"], user=True)
+    ev("b1_started", conf=conf)
+
+
+def setup_b3():
+    b3 = [c for c in RUN["copies"] if c.startswith("b3")]
+    if not b3:
+        return
+    sh(["bash", os.path.join(BASE, "b3-install.sh")], user=True, timeout=1800)
+    sh(["bash", os.path.join(BASE, "b3-rgw-setup.sh")], user=True)
+    sh(["bash", os.path.join(BASE, "b3-cephfs-setup.sh")], user=True)
+    sh(["bash", os.path.join(BASE, "b3-rados-setup.sh")] + [nm(c, t) for c in b3 for t in ("r", "s", "d", "o")],
+       user=True)
+    node5("systemctl restart rv-ceph@rbd-mirror.node5; for i in $(seq 60); do "
+          "systemctl is-active -q rv-ceph@rbd-mirror.node5 && break; sleep 1; done", timeout=600)
+    sched = node5("cat /root/b3-schedule.json 2>/dev/null || echo '{}'").stdout
+    sched = json.loads(sched or "{}")
+    for c in b3:
+        iv = B3_IV[c]
+        ivs = IV_S[iv[-1]] * int(iv[:-1])
+        sh(["bash", os.path.join(BASE, "b3-rbd-setup.sh"), "pool", nm(c, "b")], user=True)
+        for i in ("a1", "a2", "a6f", "a6p"):
+            sh(["bash", os.path.join(BASE, "b3-rbd-setup.sh"), "image", nm(c, "b") + "/" + i, iv], user=True)
+        sh(["bash", os.path.join(BASE, "b3-rgw-setup.sh"), nm(c, "a1"), "7"], user=True)
+        sched = json.loads(node5("cat /root/b3-schedule.json").stdout)
+        sched.setdefault("rgw", []).append({"bucket": nm(c, "a1"), "interval": ivs})
+        sched.setdefault("rados", []).extend({"pool": nm(c, t), "interval": ivs} for t in ("r", "s", "d", "o"))
+        sched.setdefault("cephfs", []).extend({"dir": fsdir(c, t), "interval": ivs} for t in ("a1", "a2"))
+        node5("cat > /root/b3-schedule.json <<'EOF'\n%s\nEOF" % json.dumps(sched, indent=1))
+    ev("b3_setup", copies=b3)
+    # the first checkpoint of every target, after M0
+    t_m0 = RUN["m0_done"]
+    end = time.time() + 3600
+    while True:
+        missing = [k for k, v in b3_checkpoints(t_m0).items() if not v]
+        if not missing:
+            break
+        if time.time() > end:
+            raise RuntimeError("B3 first checkpoints missing: %s" % missing)
+        time.sleep(20)
+    ev("b3_first_checkpoints")
+
+
+# ------------------------------------------------------------------ B3 checkpoints
+
+def b3_records():
+    """Every B3 checkpoint attempt on node5, per kind."""
+    out = {}
+    for kind, path in (("rbd", "/root/b3-rbd-checkpoints.jsonl"), ("rgw", "/root/b3-rgw-checkpoints.jsonl"),
+                       ("rados", "/root/b3-rados-checkpoints.jsonl"), ("cephfs", "/root/b3-cephfs-checkpoints.jsonl")):
+        rs = []
+        for line in node5("cat %s 2>/dev/null || true" % path).stdout.splitlines():
+            try:
+                rs.append(json.loads(line))
+            except ValueError:
+                pass
+        out[kind] = rs
+    return out
+
+
+def b3_target_key(kind, where):
+    return {"rbd": "image", "rgw": "bucket", "rados": "pool", "cephfs": "dir"}[kind], where
+
+
+def b3_ok_checkpoints(recs, kind, where):
+    k, v = b3_target_key(kind, where)
+    rs = [r for r in recs[kind] if r.get(k) == v and r.get("ok")]
+    for r in rs:
+        if "source_time" not in r and "source_time_iso" in r:
+            r["source_time"] = iso_ts(r["source_time_iso"])
+    return sorted(rs, key=lambda r: r["source_time"])
+
+
+def b3_checkpoints(since):
+    recs = b3_records()
+    out = {}
+    for c in RUN["copies"]:
+        if not c.startswith("b3"):
+            continue
+        for t, kind, atk, where in targets(c):
+            out["%s/%s" % (c, t)] = [r for r in b3_ok_checkpoints(recs, kind, where) if r["source_time"] > since]
+    return out
+
+
+# ------------------------------------------------------------------ the epoch, writes, incident
+
+def legit_writes(ids):
+    for c in RUN["copies"]:
+        for t, kind, atk, where in targets(c):
+            if t not in ids:
+                continue
+            m0, m1 = P("M0-%s-%s.json" % (c, t)), P("M1-%s-%s.json" % (c, t))
+            s = "%s-%s-%s-w" % (RUN["tag"], c, t)
+            if kind == "rados":
+                wl("rados-modify", "--pool", where, "--manifest", m0, "--op", "overwrite", "--fraction", "0.2",
+                   "--seed", s, "--out", m1)
+            elif kind == "rbd":
+                pool, img = where.split("/")
+                wl("rbd-modify", "--pool", pool, "--image", img, "--manifest", m0, "--fraction", "0.1",
+                   "--seed", s, "--out", m1)
+            elif kind == "cephfs":
+                wl("cephfs-modify", "--dir", where, "--manifest", m0, "--fraction", "0.2", "--seed", s, "--out", m1)
+            elif kind == "rgw":
+                wl("rgw-modify", "--bucket", where, "--manifest", m0, "--fraction", "0.2", "--seed", s, "--out", m1)
+    if "g" in ids:
+        wl("rgw-modify", "--bucket", nm("b2", "a1"), "--manifest", P("M0-b2-g.json"), "--fraction", "0.2",
+           "--seed", RUN["tag"] + "-b2-w", "--out", P("M1-b2-g.json"))
+
+
+def attack(c, t, atk, where):
+    out = P("attack-%s-%s.json" % (c, t))
+    if atk.startswith("a6-"):
+        args = ["a6", "--image", where, "--mode", atk[3:]]
+    elif atk in ("a1-rados", "a2-pool", "a7"):
+        args = [atk, "--pool", where, "--manifest", P("M1-%s-%s.json" % (c, t))]
+    elif atk == "a3":
+        args = ["a3", "--pool", where]
+    elif atk in ("a1-rbd", "a2-rbd"):
+        args = [atk, "--image", where]
+    elif atk in ("a1-cephfs", "a2-cephfs"):
+        args = [atk, "--dir", where]
+    elif atk == "a1-rgw":
+        args = ["a1-rgw", "--bucket", where] + (["--b2-bypass"] if c == "b2" else [])
+    r = py("attack.py", *(args + ["--out", out]), check=False)
+    rec = json.load(open(out)) if os.path.exists(out) else {}
+    return {"copy": c, "target": t, "attack": atk, "rc": r.returncode,
+            "start": rec.get("incident_start"), "end": rec.get("incident_end")}
+
+
+def incident(ids):
+    res = []
+    for c in RUN["copies"]:
+        for t, kind, atk, where in targets(c):
+            if t in ids:
+                res.append(attack(c, t, atk, where))
+                ev("attacked", **res[-1])
+    return res
+
+
+# ------------------------------------------------------------------ freeze
+
+def set_freeze(v):
+    t = {}
+    for h in state_get("osd_hosts").split():
+        r = on(h, "sed -i 's/^freeze *=.*/freeze = %s/' %s && grep -n '^freeze' %s && date +%%s.%%N"
+               % ("true" if v else "false", POLICY, POLICY))
+        t[h] = float(r.stdout.strip().splitlines()[-1])
+    return t
+
+
+def freeze_latency(t_set, timeout=180):
+    """Per OSD: the cluster-log time of its 'replicavault: policy frozen' after t_set."""
+    osds = sorted(int(x) for x in cj("osd", "ls"))
+    end = time.time() + timeout
+    seen = {}
+    while time.time() < end and len(seen) < len(osds):
+        for e in cj("log", "last", "500", "warn", "cluster"):
+            if "replicavault: policy frozen" not in e.get("message", ""):
+                continue
+            who = e.get("name", "")
+            if not who.startswith("osd."):
+                continue
+            ts = iso_ts(e["stamp"].replace(" ", "T")) if "stamp" in e else None
+            if ts and ts >= min(t_set.values()) - 1:
+                seen.setdefault(int(who[4:]), ts)
+        time.sleep(5)
+    return {str(o): (seen[o] - min(t_set.values())) if o in seen else None for o in osds}
+
+
+# ------------------------------------------------------------------ restores
+
+def check(tag, actual, c, t, labels=("M0", "M1")):
+    exp = []
+    for l in labels:
+        exp += ["--expect", "%s=%s" % (l, P("%s-%s-%s.json" % (l, c, t)))]
+    destroyed = P("destroyed-%s-%s.json" % (c, t))
+    if not os.path.exists(destroyed):
+        m = json.load(open(P("M0-%s-%s.json" % (c, t))))
+        json.dump(sorted(m["items"]), open(destroyed, "w"))
+    r = wl("check", "--actual", actual, *exp, "--destroyed", destroyed, "--out", P("check-%s-%s-%s.json" % (tag, c, t)),
+           check=False)
+    return r.stdout.strip()[-300:]
+
+
+def readback(tag, c, t, kind, where, pool_out=None, fs=None, image=None):
+    out = P("read-%s-%s-%s.json" % (tag, c, t))
+    m = P("M0-%s-%s.json" % (c, t))
+    if kind == "rados":
+        args = ["rados-read", "--pool", where, "--manifest", m, "--out", out]
+        if pool_out:
+            args += ["--pool-out", pool_out]
+        r = wl(*args, check=False)
+    elif kind == "rbd":
+        pool, img = (image or where).split("/")
+        r = wl("rbd-verify", "--pool", pool, "--image", img, "--out", out, check=False)
+    elif kind == "cephfs":
+        args = ["cephfs-read", "--dir", where, "--manifest", m, "--out", out]
+        if fs:
+            args += ["--fs", fs]
+        r = wl(*args, check=False)
+    elif kind == "rgw":
+        r = wl("rgw-read", "--bucket", where, "--manifest", m, "--out", out, check=False)
+    if r.returncode or not os.path.exists(out):
+        # nothing readable (image or bucket gone): every item lost
+        m0 = json.load(open(m))
+        json.dump({"kind": kind, "source": "readback", "error": (r.stdout + r.stderr)[-300:],
+                   "items": {n: {"exists": False} for n in m0["items"]}}, open(out, "w"))
+    return out
+
+
+def restore_b0():
+    if "rv" not in RUN["copies"]:
+        return {}
+    res = {}
+    for t, kind, atk, where in targets("rv"):
+        out = readback("b0", "rv", t, kind, where)
+        res[t] = {"check": check("b0", out, "rv", t)}
+    return res
+
+
+def restore_b1():
+    if "b1" not in RUN["copies"]:
+        return {}
+    sh(["systemctl", "stop", "e1-b1"], check=False)
+    inc = RUN["incident"]["start"]
+    res = {}
+    for t, kind, atk, where in targets("b1"):
+        t0 = time.time()
+        r = {"begin": t0}
+        try:
+            if kind == "rbd":
+                snaps = json.loads(sh([RBD, "snap", "ls", where, "--format", "json"], check=False).stdout or "[]")
+                snaps = [s for s in snaps if s["name"].startswith(("b1", "snap-op"))]
+                if not snaps:
+                    raise LookupError("no snapshot survives")
+                s = max(snaps, key=lambda s: s["id"])
+                sh([sys.executable, os.path.join(BASE, "b1-snapshots.py"), "restore", "rbd", where, "--snap", s["name"],
+                    "--to", where + "-b1r"])
+                r["snap"] = s["name"]
+                out = readback("b1", "b1", t, kind, where, image=where + "-b1r")
+            elif kind == "rados":
+                ls = sh([RADOS, "-p", where, "lssnap"], check=False).stdout.split("\n")
+                snaps = [l.split()[1] for l in ls if l.split() and l.split()[0].isdigit()]
+                if not snaps:
+                    raise LookupError("no pool snapshot survives")
+                names = P("names-b1-%s.json" % t)
+                json.dump(sorted(json.load(open(P("M0-b1-%s.json" % t)))["items"]), open(names, "w"))
+                rp = where + "-b1r"
+                sh([CEPH, "osd", "pool", "create", rp, "8"])
+                sh([CEPH, "osd", "pool", "application", "enable", rp, "rados"])
+                sh([sys.executable, os.path.join(BASE, "b1-snapshots.py"), "restore", "pool", where, "--snap",
+                    snaps[-1], "--names", names, "--to", rp])
+                r["snap"] = snaps[-1]
+                out = readback("b1", "b1", t, kind, where, pool_out=rp)
+            elif kind == "cephfs":
+                ls = sh([sys.executable, "-c", "import cephfs,json; fs=cephfs.LibCephFS(conffile='/etc/ceph/ceph.conf'); "
+                         "fs.mount(filesystem_name=b'cephfs'); d=fs.opendir(b'%s/.snap'); n=[]\n"
+                         "while True:\n e=fs.readdir(d)\n if not e: break\n n.append(e.d_name.decode())\n"
+                         "print(json.dumps(n))" % where], check=False)
+                snaps = sorted(x for x in json.loads(ls.stdout or "[]") if x not in (".", "..") and not x.startswith("_"))
+                if not snaps:
+                    raise LookupError("no CephFS snapshot survives")
+                r["snap"] = snaps[-1]
+                out = readback("b1", "b1", t, kind, "%s/.snap/%s" % (where, snaps[-1]))
+            else:   # rgw: B1 has no RGW form
+                continue
+        except (LookupError, RuntimeError) as e:
+            r["error"] = str(e)[:300]
+            out = readback("b1", "b1", t, kind, where)
+        r["verified"] = time.time()
+        r["check"] = check("b1", out, "b1", t)
+        res[t] = r
+    return res
+
+
+def restore_b2():
+    inc = RUN["incident"]["start"]
+    out = P("read-b2-b2-g.json")
+    t0 = time.time()
+    wl("rgw-restore-versions", "--bucket", nm("b2", "a1"), "--manifest", P("M0-b2-g.json"), "--before", str(inc),
+       "--out", out, check=False)
+    return {"g": {"begin": t0, "verified": time.time(), "check": check("b2", out, "b2", "g")}}
+
+
+def restore_b3():
+    inc = RUN["incident"]["start"]
+    recs = b3_records()
+    RUN["b3_checkpoints"] = recs
+    res = {}
+    for c in RUN["copies"]:
+        if not c.startswith("b3"):
+            continue
+        for t, kind, atk, where in targets(c):
+            cps = [x for x in b3_ok_checkpoints(recs, kind, where) if x["source_time"] < inc]
+            r = {"begin": time.time()}
+            if not cps:
+                r["error"] = "no checkpoint before the incident"
+                out = readback("b3", c, t, kind, where)
+            else:
+                cp = cps[-1]
+                r["checkpoint"] = {k: cp.get(k) for k in ("id", "checkpoint", "source_time", "completed_iso")}
+                r["source_time"] = cp["source_time"]
+                tmp = "/var/tmp/e1-b3-%s-%s-%s" % (RUN["tag"], c, t)
+                if kind == "rbd":
+                    snap = cp["checkpoint"].split("@")[1]
+                    sh(["bash", os.path.join(BASE, "b3-rbd-restore.sh"), where, snap, where + "-b3r"], user=True)
+                    out = readback("b3", c, t, kind, where, image=where + "-b3r")
+                elif kind == "rados":
+                    node5("python3 /root/b3-rados-checkpoint.py fetch %s --at %s --to %s.dump" % (where, cp["id"], tmp))
+                    sh(["scp", "-q", "root@node5:%s.dump" % tmp, "/var/tmp/"])
+                    node5("rm -f %s.dump" % tmp, check=False)
+                    rp = where + "-b3r"
+                    sh([CEPH, "osd", "pool", "create", rp, "8"])
+                    sh([CEPH, "osd", "pool", "application", "enable", rp, "rados"])
+                    sh([RADOS, "-p", rp, "import", "/var/tmp/" + os.path.basename(tmp) + ".dump"])
+                    os.remove("/var/tmp/" + os.path.basename(tmp) + ".dump")
+                    out = readback("b3", c, t, kind, where, pool_out=rp)
+                elif kind in ("rgw", "cephfs"):
+                    tool = "b3-rgw-checkpoint.py" if kind == "rgw" else "b3-cephfs-checkpoint.py"
+                    node5("rm -rf %s; python3 /root/%s restore %s --at %s --to %s --manifest-out %s.json"
+                          % (tmp, tool, where, cp["id"], tmp, tmp), timeout=3600)
+                    out = P("read-b3-%s-%s.json" % (c, t))
+                    sh(["scp", "-q", "root@node5:%s.json" % tmp, out])
+                    node5("rm -rf %s %s.json" % (tmp, tmp), check=False)
+            r["verified"] = time.time()
+            r["check"] = check("b3", out, c, t)
+            res["%s/%s" % (c, t)] = r
+    return res
+
+
+def rv_ow_jobs():
+    jobs = [{"pool": nm("rv", "o"), "names": sorted(json.load(open(P("M0-rv-o.json")))["items"])},
+            {"pool": nm("rv", "b"), "image": "a6f"}, {"pool": nm("rv", "b"), "image": "a6p"}]
+    p = P("rv", "ow-jobs.json")
+    json.dump({"at": RUN["incident"]["ow_start"], "epochs": P("epochs.jsonl"), "jobs": jobs}, open(p, "w"))
+    return p
+
+
+def restore_rv(a):
+    if "rv" not in RUN["copies"]:
+        return {}
+    d = P("rv")
+    os.makedirs(d, exist_ok=True)
+    pools = RUN["pool_ids"]
+    ids = [str(pools[nm("rv", t)]) for t in ("r", "s", "d", "o", "b")] + \
+          [str(pools["cephfs_data"]), str(pools[RGW_DATA])]
+    res = {"begin": time.time()}
+    args = ["export", "--pool-ids", ",".join(ids), "--dir", d, "--ow-jobs", rv_ow_jobs()]
+    if a.no_fsck:
+        args.append("--no-fsck")
+    r = py("rv-restore.py", *args, check=False, timeout=14400)
+    res["export_rc"] = r.returncode
+    res["exported"] = time.time()
+    py("rv-restore.py", "select", "--dir", d, "--before", str(RUN["incident"]["end"] + 1))
+    out = {}
+    # librados pools: deleted objects (-r, -s) and the deleted pool (-d), into restore pools
+    m = []
+    for t in ("r", "s", "d", "o"):
+        rp = nm("rv", t) + "-rvr"
+        sh([CEPH, "osd", "pool", "create", rp, "8"])
+        sh([CEPH, "osd", "pool", "application", "enable", rp, "rados"])
+        if t != "o":
+            m.append("%s=%s" % (pools[nm("rv", t)], rp))
+    py("rv-restore.py", "write", "--dir", d, "--map", ",".join(m))
+    py("rv-restore.py", "ow-write", "--dir", d, "--pool", nm("rv", "o"), "--dest-pool", nm("rv", "o") + "-rvr")
+    for t, kind, atk, where in targets("rv"):
+        t0 = time.time()
+        if kind == "rados":
+            o = readback("rv", "rv", t, kind, where, pool_out=where + "-rvr")
+        elif t in ("a1", "a2"):
+            py("rv-restore.py", "rbd", "--dir", d, "--pool-id", str(pools[nm("rv", "b")]), "--image", t,
+               "--dest-pool", nm("rv", "b"), "--dest-image", t + "-rvr", check=False)
+            o = readback("rv", "rv", t, kind, where, image=where + "-rvr")
+        elif t in ("a6f", "a6p"):
+            py("rv-restore.py", "ow-write", "--dir", d, "--pool", nm("rv", "b"), "--image", t,
+               "--dest-pool", nm("rv", "b"), "--dest-image", t + "-rvr", check=False)
+            o = readback("rv", "rv", t, kind, where, image=where + "-rvr")
+        elif kind == "cephfs":
+            if "rfs" not in out:
+                py("rv-restore.py", "cephfs", "--dir", d, "--pool-id", str(pools["cephfs_data"]), "--fs-name",
+                   RUN["tag"] + "rfs", "--data-pool", RUN["tag"] + "-rfs-data", "--meta-pool", RUN["tag"] + "-rfs-meta",
+                   check=False)
+                out["rfs"] = True
+            o = readback("rv", "rv", t, kind, where, fs=RUN["tag"] + "rfs")
+        elif kind == "rgw":
+            py("rv-restore.py", "rgw", "--dir", d, "--pool-id", str(pools[RGW_DATA]), "--data-pool", RGW_DATA,
+               "--bucket", where, check=False)
+            o = readback("rv", "rv", t, kind, where)
+        out[t] = {"seconds": time.time() - t0, "check": check("rv", o, "rv", t)}
+    out.pop("rfs", None)
+    res["targets"] = out
+    res["end"] = time.time()
+    ex = json.load(open(os.path.join(d, "export.json"))) if os.path.exists(os.path.join(d, "export.json")) else {}
+    res["fsck_all_clean"] = ex.get("fsck_all_clean")
+    res["scan_all_ok"] = ex.get("scan_all_ok")
+    res["ow_all_ok"] = ex.get("ow_all_ok")
+    res["osd_down_s"] = {o: x.get("down_s") for o, x in ex.get("osds", {}).items()}
+    return res
+
+
+# ------------------------------------------------------------------ the run
+
+def cmd_run(a):
+    os.makedirs(a.dir, exist_ok=True)
+    d = os.path.abspath(a.dir)
+    fsid = state_get("fsid")
+    if sh([CEPH, "fsid"], quiet=True).stdout.strip() != fsid:
+        sys.exit("not the primary cluster")
+    vers = cj("versions")
+    if state_get("build") != "rc-eval" or any("8fa1b44" not in k for k in vers["osd"]) \
+            or state_get("profile") != "rv-full-wallep":
+        sys.exit("E1 runs on rc-eval (8fa1b44), profile rv-full-wallep: %s %s" % (vers["osd"], state_get("profile")))
+    copies = a.copies.split(",")
+    RUN.update({"dir": d, "campaign": "c1", "run": a.run, "td": a.td, "tag": "c1r%s%s" % (a.run, a.tag_suffix),
+                "copies": copies, "scale": a.scale, "fsid": fsid, "started": time.time(),
+                "build": state_get("build"), "profile": state_get("profile"), "config": state_get("config"),
+                "versions": vers["osd"], "nodes": state_get("osd_hosts"),
+                "development": bool(a.no_redeploy or a.no_fsck or a.scale != "full" or a.tag_suffix),
+                "policy": {h: sh(["ssh", "-n", "root@" + h, "sha256sum %s; stat -c '%%U:%%G %%a %%y' %s; cat %s"
+                                  % (POLICY, POLICY, POLICY)], check=False, quiet=True).stdout
+                           for h in state_get("osd_hosts").split()}})
+    ev("begin")
+    watcher = None
+    try:
+        setup_cluster(a)
+        write_workload(a)
+        RUN["m0_done"] = time.time()
+        setup_b0()
+        setup_b1()
+        setup_b3()
+        RUN["pool_ids"] = {p["pool_name"]: p["pool_id"] for p in cj("osd", "pool", "ls", "detail")}
+        watcher = subprocess.Popen([sys.executable, os.path.join(HERE, "rv-epochs.py"), "watch", "--every", "10",
+                                    "--out", P("epochs.jsonl")])
+        time.sleep(15)
+        # the epoch start E, the legitimate writes, the incident
+        r = py("rv-epochs.py", "wait", "--margin", "5")
+        w = json.loads(r.stdout.strip().splitlines()[-1])
+        RUN["epoch_wait"] = w
+        E = w["next_earliest"]   # the boundary waited for (computed before the wait); wall epochs: G ~ 0
+        ev("E", E=E)
+        RUN["E"] = E
+        RUN["chrony_at_E"] = {h: sh(["ssh", "-n", "root@" + h, "chronyc tracking | grep -E 'System time|RMS offset'"],
+                                    check=False, quiet=True).stdout.strip() for h in state_get("osd_hosts").split()}
+        legit_writes(OW)
+        ev("legit_ow_done")
+        ow = incident(OW)
+        es = RUN["epoch_seconds"] = 600   # rv-full-wallep: rv_epoch_seconds = 600
+        ow_end = max(x["end"] or 0 for x in ow)
+        RUN["ow_within_epoch"] = ow_end < E + es
+        ev("ow_incident_done", within_epoch=RUN["ow_within_epoch"], end_minus_E=ow_end - E)
+        legit_writes([t for t, *_ in targets("rv") if t not in OW] + ["g"])
+        ev("legit_delete_targets_done")
+        rest = incident([x for x in ("a2", "fa2", "s", "r", "a1", "fa1", "g", "d")])
+        rest.append(attack("b2", "g", "a1-rgw", nm("b2", "a1")))
+        ev("attacked", **rest[-1])
+        allr = ow + rest
+        starts = [x["start"] for x in allr if x["start"]]
+        RUN["attacks"] = allr
+        RUN["incident"] = {"start": min(starts), "end": max(x["end"] or 0 for x in allr),
+                           "ow_start": min(x["start"] for x in ow if x["start"])}
+        ev("incident_done", **RUN["incident"])
+        # T_d, freeze
+        td = RUN["incident"]["start"] + a.td
+        ev("waiting_td", td=td)
+        sleep_until(td)
+        RUN["chrony_at_td"] = {h: sh(["ssh", "-n", "root@" + h, "chronyc tracking | grep -E 'System time|RMS offset'"],
+                                     check=False, quiet=True).stdout.strip() for h in state_get("osd_hosts").split()}
+        t_set = set_freeze(True)
+        RUN["freeze"] = {"set": t_set, "latency_s": freeze_latency(t_set)}
+        ev("frozen", latency=RUN["freeze"]["latency_s"])
+        RUN["restore"] = {}
+        RUN["restore"]["b3"] = restore_b3()
+        ev("restored_b3")
+        RUN["restore"]["b2"] = restore_b2()
+        RUN["restore"]["b1"] = restore_b1()
+        RUN["restore"]["b0"] = restore_b0()
+        ev("restored_b0_b1_b2")
+        RUN["restore"]["rv"] = restore_rv(a)
+        ev("restored_rv")
+    finally:
+        if watcher:
+            watcher.terminate()
+        sh(["systemctl", "stop", "e1-b1"], check=False, quiet=True)
+        try:
+            set_freeze(False)
+        except Exception as e:   # noqa: BLE001
+            RUN["unfreeze_error"] = str(e)[:300]
+        RUN["ended"] = time.time()
+        save()
+    judge(d)
+
+
+def judge(d):
+    """A summary per system and target: matches (M0, M1, neither, missing) of the destroyed
+    items, from the check files. The pass/fail criteria apply to RV's rows."""
+    out = {}
+    for f in sorted(os.listdir(d)):
+        if not f.startswith("check-") or not f.endswith(".json"):
+            continue
+        tag, c, t = f[6:-5].split("-", 2)
+        j = json.load(open(os.path.join(d, f)))
+        out.setdefault(tag, {})["%s/%s" % (c, t)] = {"counts": j.get("counts"), "items": j.get("items"),
+                                                     "matches_exactly": j.get("matches_exactly")}
+    run = json.load(open(os.path.join(d, "run.json")))
+    verdict = {}
+    for key, v in out.get("rv", {}).items():
+        t = key.split("/")[1]
+        want = "M0" if t in OW else "M1"
+        cnt = v["counts"] or {}
+        verdict[t] = {"expected": want, "ok": cnt.get(want, 0) == v["items"] and v["items"] > 0, "counts": cnt}
+    summary = {"by_system": out, "rv_verdict": verdict,
+               "rv_all_pass": bool(verdict) and all(x["ok"] for x in verdict.values()),
+               "ow_within_epoch": run.get("ow_within_epoch"), "freeze": run.get("freeze"),
+               "rv_fsck_all_clean": run.get("restore", {}).get("rv", {}).get("fsck_all_clean")}
+    json.dump(summary, open(os.path.join(d, "judge.json"), "w"), indent=1, sort_keys=True)
+    print(json.dumps({"rv_all_pass": summary["rv_all_pass"],
+                      "rv": {t: (v["ok"], v["counts"]) for t, v in verdict.items()}}, indent=None)[:1500])
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    p = sp.add_parser("run")
+    p.add_argument("--run", required=True)
+    p.add_argument("--dir", required=True)
+    p.add_argument("--td", type=float, default=3600)
+    p.add_argument("--copies", default=",".join(ALL_COPIES))
+    p.add_argument("--scale", default="full", choices=sorted(SCALE))
+    p.add_argument("--tag-suffix", default="")
+    p.add_argument("--no-redeploy", action="store_true")
+    p.add_argument("--no-fsck", action="store_true")
+    p = sp.add_parser("judge")
+    p.add_argument("--dir", required=True)
+    a = ap.parse_args()
+    if a.cmd == "run":
+        cmd_run(a)
+    else:
+        judge(a.dir)
+
+
+if __name__ == "__main__":
+    main()
