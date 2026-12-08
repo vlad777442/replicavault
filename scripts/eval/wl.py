@@ -51,7 +51,7 @@ CephFS files (libcephfs, as client.admin; filesystem "cephfs")
   cephfs-write  --dir /D --count N --size S [--seed K] --out M.json
   cephfs-modify --dir /D --manifest M.json --fraction F [--seed K] --out M1.json
       Overwrite part of some files in place (fsync): a legitimate write.
-  cephfs-read   --dir /D --manifest M.json --out R.json
+  cephfs-read   --dir /D --manifest M.json [--fs NAME] --out R.json
 Manifest item names are paths relative to the directory.
 
 Checker
@@ -610,10 +610,10 @@ def cmd_rgw_read(a):
 
 # ---------------------------------------------------------------- CephFS
 
-def cephfs_mount():
+def cephfs_mount(name="cephfs"):
     import cephfs
     fs = cephfs.LibCephFS(conffile=CONF)
-    fs.mount(filesystem_name=b"cephfs")
+    fs.mount(filesystem_name=name.encode())
     return fs
 
 
@@ -684,7 +684,7 @@ def cmd_cephfs_modify(a):
 
 def cmd_cephfs_read(a):
     import cephfs
-    fs = cephfs_mount()
+    fs = cephfs_mount(a.fs)
     exp = load(a.manifest)
     items = {}
     for rel in sorted(exp["items"]):
@@ -694,7 +694,7 @@ def cmd_cephfs_read(a):
         except cephfs.ObjectNotFound:
             items[rel] = {"exists": False}
     fs.unmount()
-    save(manifest("cephfs", {"dir": a.dir}, "readback", items, None), a.out)
+    save(manifest("cephfs", {"dir": a.dir, "fs": a.fs}, "readback", items, None), a.out)
     print("%d of %d files present" % (sum(1 for it in items.values() if it["exists"]), len(items)))
 
 
@@ -885,6 +885,7 @@ def main():
 
     p = sp.add_parser("cephfs-read")
     p.add_argument("--dir", required=True)
+    p.add_argument("--fs", default="cephfs", help="filesystem name (a recovered one for RV's restore)")
     p.add_argument("--manifest", required=True)
     p.add_argument("--out", required=True)
     p.set_defaults(fn=cmd_cephfs_read)

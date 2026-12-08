@@ -1,0 +1,107 @@
+{
+ "fs": "rfs5b",
+ "data_pool": "rfs5b_data",
+ "meta_pool": "rfs5b_meta",
+ "write_seconds": 4.412654161453247,
+ "seconds": 13.35902738571167,
+ "steps": [
+  {
+   "step": "pool rfs5b_meta",
+   "cmd": "/usr/local/bin/ceph osd pool create rfs5b_meta 16",
+   "rc": 0,
+   "seconds": 0.49056434631347656,
+   "out": "pool 'rfs5b_meta' created\n"
+  },
+  {
+   "step": "pool rfs5b_data",
+   "cmd": "/usr/local/bin/ceph osd pool create rfs5b_data 32",
+   "rc": 0,
+   "seconds": 1.0269908905029297,
+   "out": "pool 'rfs5b_data' created\n"
+  },
+  {
+   "step": "fs new",
+   "cmd": "/usr/local/bin/ceph fs new rfs5b rfs5b_meta rfs5b_data --force --recover",
+   "rc": 0,
+   "seconds": 1.1641771793365479,
+   "out": "new fs with metadata pool 126 and data pool 127\n"
+  },
+  {
+   "step": "fs fail",
+   "cmd": "/usr/local/bin/ceph fs fail rfs5b",
+   "rc": 0,
+   "seconds": 1.0085318088531494,
+   "out": "rfs5b marked not joinable; MDS cannot join the cluster. All MDS ranks marked failed.\n"
+  },
+  {
+   "step": "table session",
+   "cmd": "cephfs-table-tool rfs5b:all reset session",
+   "rc": 0,
+   "seconds": 0.0679931640625,
+   "out": "{\n    \"0\": {\n        \"data\": {},\n        \"result\": 0\n    }\n}\n\n"
+  },
+  {
+   "step": "table snap",
+   "cmd": "cephfs-table-tool rfs5b:all reset snap",
+   "rc": 0,
+   "seconds": 0.06107902526855469,
+   "out": "{\n    \"result\": 0\n}\n\n"
+  },
+  {
+   "step": "table inode",
+   "cmd": "cephfs-table-tool rfs5b:all reset inode",
+   "rc": 0,
+   "seconds": 0.05935811996459961,
+   "out": "{\n    \"0\": {\n        \"data\": {},\n        \"result\": 0\n    }\n}\n\n"
+  },
+  {
+   "step": "journal reset",
+   "cmd": "cephfs-journal-tool --rank=rfs5b:0 journal reset --force --yes-i-really-really-mean-it",
+   "rc": 0,
+   "seconds": 0.07775378227233887,
+   "out": "writing EResetJournal entry\n"
+  },
+  {
+   "step": "init",
+   "cmd": "cephfs-data-scan init --force-init --filesystem rfs5b",
+   "rc": 0,
+   "seconds": 0.07205343246459961,
+   "out": ""
+  },
+  {
+   "step": "scan_extents",
+   "cmd": "cephfs-data-scan scan_extents --filesystem rfs5b",
+   "rc": 0,
+   "seconds": 0.26491880416870117,
+   "out": ""
+  },
+  {
+   "step": "scan_inodes",
+   "cmd": "cephfs-data-scan scan_inodes --filesystem rfs5b",
+   "rc": 0,
+   "seconds": 0.43515610694885254,
+   "out": ""
+  },
+  {
+   "step": "scan_links",
+   "cmd": "cephfs-data-scan scan_links --filesystem rfs5b",
+   "rc": 0,
+   "seconds": 0.31308913230895996,
+   "out": ""
+  },
+  {
+   "step": "cleanup",
+   "cmd": "cephfs-data-scan cleanup --filesystem rfs5b",
+   "rc": 0,
+   "seconds": 0.24146032333374023,
+   "out": ""
+  },
+  {
+   "step": "joinable",
+   "cmd": "/usr/local/bin/ceph fs set rfs5b joinable true",
+   "rc": 0,
+   "seconds": 1.3202385902404785,
+   "out": "rfs5b marked joinable; MDS may join as newly active.\n"
+  }
+ ]
+}

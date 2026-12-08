@@ -87,7 +87,21 @@ def read_file(p):
         return f.read()
 
 
-def scan_vault(base, osd, digests=False):
+def export_entry(e, rec, root):
+    """--export-vault: the entry's bytes, user xattrs and omap (the deleted object's own,
+    kept on the renamed onode), hex-encoded as --export does, for an offline restore."""
+    data, xattrs, header, omap = read_object(e)
+    od = os.path.join(root, rec["vname"].replace("/", "%2f"))
+    os.makedirs(od, exist_ok=True)
+    with open(os.path.join(od, "data"), "wb") as f:
+        f.write(data)
+    json.dump({k: v.hex() for k, v in xattrs.items()}, open(os.path.join(od, "xattrs.json"), "w"))
+    json.dump({"header": header.hex(), "kv": {k: v.hex() for k, v in omap.items()}},
+              open(os.path.join(od, "omap.json"), "w"))
+    json.dump(rec, open(os.path.join(od, "meta.json"), "w"))
+
+
+def scan_vault(base, osd, digests=False, export=None):
     for d in os.listdir(base):
         if ":replicavault::" not in d:
             continue
@@ -132,6 +146,8 @@ def scan_vault(base, osd, digests=False):
                            user_xattrs=len(xattrs), omap_keys=len(omap))
             except OSError as ex:
                 rec.update(read_ok=False, intact=False, error=str(ex))
+        if export and rec["intact"]:
+            export_entry(e, rec, export)
         print(json.dumps(rec))
 
 
@@ -263,6 +279,8 @@ def main():
     ap.add_argument("--retired", action="store_true")
     ap.add_argument("--retired-only", action="store_true")
     ap.add_argument("--export")
+    ap.add_argument("--export-vault", help="write every intact vault entry (of --pools) to "
+                    "DIR/<vname>/{data,xattrs.json,omap.json,meta.json} for an offline restore")
     ap.add_argument("--pgids", default="")
     ap.add_argument("--sample", type=int)
     ap.add_argument("--pg-objects", action="store_true")
@@ -301,7 +319,7 @@ def main():
         if a.rv_clock:
             scan_clock(os.path.join(a.mnt, "meta", "all"), a.osd)
         if not a.retired_only:
-            scan_vault(os.path.join(a.mnt, "meta", "all"), a.osd, a.vault_digests)
+            scan_vault(os.path.join(a.mnt, "meta", "all"), a.osd, a.vault_digests, a.export_vault)
         if a.retired or a.retired_only:
             pgids = set(filter(None, a.pgids.split(",")))
             scan_retired(a.mnt, a.osd, pgids, a.export, a.sample, a.pg_objects)
