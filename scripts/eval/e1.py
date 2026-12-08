@@ -170,7 +170,13 @@ def P(*parts):
 
 
 def iso_ts(s):
-    return calendar.timegm(time.strptime(s[:19], "%Y-%m-%dT%H:%M:%S")) + (float("0" + s[19:].split("+")[0].split("Z")[0]) if s[19:20] == "." else 0)
+    """ISO 8601 to epoch seconds; an explicit offset (Z, +00:00, -0600: ceph log stamps are local)
+    is honored, a string without one is taken as UTC."""
+    import datetime
+    d = datetime.datetime.fromisoformat(s.strip().replace(" ", "T"))
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=datetime.timezone.utc)
+    return d.timestamp()
 
 
 # ------------------------------------------------------------------ names
@@ -802,7 +808,11 @@ def cmd_run(a):
         RUN["chrony_at_td"] = {h: sh(["ssh", "-n", "root@" + h, "chronyc tracking | grep -E 'System time|RMS offset'"],
                                      check=False, quiet=True).stdout.strip() for h in state_get("osd_hosts").split()}
         t_set = set_freeze(True)
-        RUN["freeze"] = {"set": t_set, "latency_s": freeze_latency(t_set)}
+        try:
+            lat = freeze_latency(t_set)
+        except Exception as e:  # a measurement bug must not cost the run its restores
+            lat = {"error": repr(e)[:300]}
+        RUN["freeze"] = {"set": t_set, "latency_s": lat}
         ev("frozen", latency=RUN["freeze"]["latency_s"])
         RUN["restore"] = {}
         RUN["restore"]["b3"] = restore_b3()
