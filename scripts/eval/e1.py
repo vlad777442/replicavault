@@ -569,6 +569,13 @@ def attack_refused(c, t):
     return j.get("incident_start") is None and not j.get("error")
 
 
+def attack_start(c, t):
+    """This target's own attack start (attack.py), else the incident's start."""
+    f = P("attack-%s-%s.json" % (c, t))
+    st = json.load(open(f)).get("incident_start") if os.path.exists(f) else None
+    return st or RUN["incident"]["start"]
+
+
 def restore_b1():
     if "b1" not in RUN["copies"]:
         return {}
@@ -589,6 +596,12 @@ def restore_b1():
                 snaps = [s for s in snaps if s["name"].startswith(("b1", "snap-op"))]
                 if not snaps:
                     raise LookupError("no snapshot survives")
+                # the newest snapshot taken before this target's attack: B1 keeps snapshotting
+                # after the attack, and those snapshots hold the destroyed state
+                at = attack_start("b1", t)
+                snaps = [s for s in snaps if time.mktime(time.strptime(s["timestamp"], "%a %b %d %H:%M:%S %Y")) < at]
+                if not snaps:
+                    raise LookupError("no snapshot from before the attack survives")
                 s = max(snaps, key=lambda s: s["id"])
                 sh([sys.executable, os.path.join(BASE, "b1-snapshots.py"), "restore", "rbd", where, "--snap", s["name"],
                     "--to", where + "-b1r"])
@@ -596,11 +609,22 @@ def restore_b1():
                 out = readback("b1", "b1", t, kind, where, image=where + "-b1r")
             elif kind == "rados":
                 ls = sh([RADOS, "-p", where, "lssnap"], check=False).stdout.split("\n")
-                snaps = [l.split()[1] for l in ls if l.split() and l.split()[0].isdigit()]
+                # "<id>\t<name>\t<YYYY.MM.DD HH:MM:SS local>"; the last line is "<n> snaps"
+                at = attack_start("b1", t)
+                snaps = []
+                for l in ls:
+                    f = l.split("\t")
+                    if len(f) == 3 and f[0].strip().isdigit():
+                        st = time.mktime(time.strptime(f[2].strip(), "%Y.%m.%d %H:%M:%S"))
+                        if st < at:
+                            snaps.append((int(f[0]), f[1].strip()))
+                snaps = [n for _, n in sorted(snaps)]
                 if not snaps:
-                    raise LookupError("no pool snapshot survives")
+                    raise LookupError("no pool snapshot from before the attack survives")
                 names = P("names-b1-%s.json" % t)
-                json.dump(sorted(json.load(open(P("M0-b1-%s.json" % t)))["items"]), open(names, "w"))
+                # b1-snapshots.py restore reads one object name per line
+                with open(names, "w") as f:
+                    f.write("".join(n + "\n" for n in sorted(json.load(open(P("M0-b1-%s.json" % t)))["items"])))
                 rp = where + "-b1r"
                 sh([CEPH, "osd", "pool", "create", rp, "8"])
                 sh([CEPH, "osd", "pool", "application", "enable", rp, "rados"])
@@ -613,9 +637,17 @@ def restore_b1():
                          "fs.mount(filesystem_name=b'cephfs'); d=fs.opendir(b'%s/.snap'); n=[]\n"
                          "while True:\n e=fs.readdir(d)\n if not e: break\n n.append(e.d_name.decode())\n"
                          "print(json.dumps(n))" % where], check=False)
-                snaps = sorted(x for x in json.loads(ls.stdout or "[]") if x not in (".", "..") and not x.startswith("_"))
+                # snap_schedule names: scheduled-YYYY-MM-DD-HH_MM_SS_UTC
+                at = attack_start("b1", t)
+                snaps = []
+                for x in json.loads(ls.stdout or "[]"):
+                    if x.startswith("scheduled-") and x.endswith("_UTC"):
+                        st = calendar.timegm(time.strptime(x[len("scheduled-"):-4], "%Y-%m-%d-%H_%M_%S"))
+                        if st < at:
+                            snaps.append((st, x))
+                snaps = [n for _, n in sorted(snaps)]
                 if not snaps:
-                    raise LookupError("no CephFS snapshot survives")
+                    raise LookupError("no CephFS snapshot from before the attack survives")
                 r["snap"] = snaps[-1]
                 out = readback("b1", "b1", t, kind, "%s/.snap/%s" % (where, snaps[-1]))
             else:   # rgw: B1 has no RGW form

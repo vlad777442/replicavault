@@ -1,0 +1,107 @@
+{
+ "fs": "c1r0d6rfs",
+ "data_pool": "c1r0d6-rfs-data",
+ "meta_pool": "c1r0d6-rfs-meta",
+ "write_seconds": 8.31310224533081,
+ "seconds": 20.370575189590454,
+ "steps": [
+  {
+   "step": "pool c1r0d6-rfs-meta",
+   "cmd": "/usr/local/bin/ceph osd pool create c1r0d6-rfs-meta 16",
+   "rc": 0,
+   "seconds": 1.37308931350708,
+   "out": "pool 'c1r0d6-rfs-meta' created\n"
+  },
+  {
+   "step": "pool c1r0d6-rfs-data",
+   "cmd": "/usr/local/bin/ceph osd pool create c1r0d6-rfs-data 32",
+   "rc": 0,
+   "seconds": 1.009129524230957,
+   "out": "pool 'c1r0d6-rfs-data' created\n"
+  },
+  {
+   "step": "fs new",
+   "cmd": "/usr/local/bin/ceph fs new c1r0d6rfs c1r0d6-rfs-meta c1r0d6-rfs-data --force --recover",
+   "rc": 0,
+   "seconds": 1.1297979354858398,
+   "out": "new fs with metadata pool 324 and data pool 325\n"
+  },
+  {
+   "step": "fs fail",
+   "cmd": "/usr/local/bin/ceph fs fail c1r0d6rfs",
+   "rc": 0,
+   "seconds": 1.0334012508392334,
+   "out": "c1r0d6rfs marked not joinable; MDS cannot join the cluster. All MDS ranks marked failed.\n"
+  },
+  {
+   "step": "table session",
+   "cmd": "cephfs-table-tool c1r0d6rfs:all reset session",
+   "rc": 0,
+   "seconds": 0.06057333946228027,
+   "out": "{\n    \"0\": {\n        \"data\": {},\n        \"result\": 0\n    }\n}\n\n"
+  },
+  {
+   "step": "table snap",
+   "cmd": "cephfs-table-tool c1r0d6rfs:all reset snap",
+   "rc": 0,
+   "seconds": 0.05422163009643555,
+   "out": "{\n    \"result\": 0\n}\n\n"
+  },
+  {
+   "step": "table inode",
+   "cmd": "cephfs-table-tool c1r0d6rfs:all reset inode",
+   "rc": 0,
+   "seconds": 0.06270956993103027,
+   "out": "{\n    \"0\": {\n        \"data\": {},\n        \"result\": 0\n    }\n}\n\n"
+  },
+  {
+   "step": "journal reset",
+   "cmd": "cephfs-journal-tool --rank=c1r0d6rfs:0 journal reset --force --yes-i-really-really-mean-it",
+   "rc": 0,
+   "seconds": 0.07202935218811035,
+   "out": "writing EResetJournal entry\n"
+  },
+  {
+   "step": "init",
+   "cmd": "cephfs-data-scan init --force-init --filesystem c1r0d6rfs",
+   "rc": 0,
+   "seconds": 0.08004975318908691,
+   "out": ""
+  },
+  {
+   "step": "scan_extents",
+   "cmd": "cephfs-data-scan scan_extents --filesystem c1r0d6rfs",
+   "rc": 0,
+   "seconds": 0.9026634693145752,
+   "out": ""
+  },
+  {
+   "step": "scan_inodes",
+   "cmd": "cephfs-data-scan scan_inodes --filesystem c1r0d6rfs",
+   "rc": 0,
+   "seconds": 1.9863297939300537,
+   "out": ""
+  },
+  {
+   "step": "scan_links",
+   "cmd": "cephfs-data-scan scan_links --filesystem c1r0d6rfs",
+   "rc": 0,
+   "seconds": 1.250234842300415,
+   "out": ""
+  },
+  {
+   "step": "cleanup",
+   "cmd": "cephfs-data-scan cleanup --filesystem c1r0d6rfs",
+   "rc": 0,
+   "seconds": 0.7755141258239746,
+   "out": ""
+  },
+  {
+   "step": "joinable",
+   "cmd": "/usr/local/bin/ceph fs set c1r0d6rfs joinable true",
+   "rc": 0,
+   "seconds": 0.7724993228912354,
+   "out": "c1r0d6rfs marked joinable; MDS may join as newly active.\n"
+  }
+ ]
+}

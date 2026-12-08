@@ -1,0 +1,51 @@
+{
+ "attack": "a1-rbd",
+ "args": {
+  "attack": "a1-rbd",
+  "image": "c1r0d6-b1-b/a1",
+  "mode": "full",
+  "timeout": 7200,
+  "hosts": "node1,node2,node3,node4",
+  "out": "/users/vlad777/research/replicavault/results/eval/e1/dev/shake-5/attack-b1-a1.json"
+ },
+ "fsid": "93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+ "build": "/opt/ceph-rc-eval",
+ "node": "node0",
+ "started": 1796764895.114284,
+ "finished": 1796764895.3505797,
+ "incident_start": null,
+ "incident_end": null,
+ "error": null,
+ "steps": [
+  {
+   "t0": 1796764895.1142902,
+   "t1": 1796764895.1868322,
+   "cmd": "rbd config pool set c1r0d6-b1-b rbd_move_to_trash_on_remove false",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1796764895.186843,
+   "t1": 1796764895.2947056,
+   "cmd": "rbd rm --no-progress c1r0d6-b1-b/a1",
+   "rc": 39,
+   "destructive": true,
+   "out": "rbd: image has snapshots - these must be deleted with 'rbd snap purge' before the image can be removed."
+  },
+  {
+   "t0": 1796764895.2947187,
+   "t1": 1796764895.3503642,
+   "cmd": "rbd trash ls c1r0d6-b1-b --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": "[]"
+  },
+  {
+   "t0": 1796764895.3504136,
+   "note": {
+    "refused": "image has snapshots: A2 removes them first"
+   }
+  }
+ ]
+}
