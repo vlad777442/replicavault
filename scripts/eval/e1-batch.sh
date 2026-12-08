@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# E1 campaign-1 counted runs, one after the other; stops at the first run that needs Vlad.
+#   e1-batch.sh <td-seconds> <run>...      e.g. e1-batch.sh 3600 1 2 3 4 5
+# Stops (exit 1) when: the driver fails; RV fails a target where the criterion applies
+# (T_d <= 1 h); the export was incomplete; a fsck was not clean; an entry was released early.
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/deploy/env.sh"
+. /usr/local/lib/rv-env
+TD=${1:?td}; shift
+E="sudo -E env PATH=$PATH PYTHONPATH=$PYTHONPATH LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
+for N in "$@"; do
+  D=$RV_REPO/results/eval/e1/c1/r$N
+  [[ -e $D ]] && { echo "r$N exists: not overwriting"; exit 1; }
+  mkdir -p "$D"
+  echo "=== r$N td=$TD $(date -u +%FT%TZ)"
+  $E python3 $RV_REPO/scripts/eval/e1.py run --run "$N" --td "$TD" --dir "$D" > "$D/driver.log" 2>&1
+  rc=$?
+  tail -2 "$D/driver.log" | cut -c1-600
+  [[ $rc == 0 && -f $D/judge.json ]] || { echo "STOP r$N: driver rc=$rc"; exit 1; }
+  python3 - "$D/judge.json" <<'EOP' || exit 1
+import json, sys
+j = json.load(open(sys.argv[1]))
+why = []
+if j.get("rv_criterion_applies") and not j.get("rv_all_pass"):
+    why.append("RV target failed: %s" % [t for t, v in j["rv_verdict"].items() if not v["ok"]])
+if not j.get("rv_scan_all_ok") or not j.get("rv_ow_all_ok"):
+    why.append("RV export incomplete (tool)")
+if not j.get("rv_fsck_all_clean") or j.get("final_fsck_all_clean") is False:
+    why.append("fsck not clean")
+er = j.get("early_release")
+if er is not None and not er.get("no_early"):
+    why.append("early-release check: %s" % er.get("targets"))
+print("judge:", "OK" if not why else "STOP " + "; ".join(why), "| rv_all_pass=%s" % j.get("rv_all_pass"))
+sys.exit(1 if why else 0)
+EOP
+done
+echo "=== batch done $(date -u +%FT%TZ)"

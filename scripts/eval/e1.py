@@ -831,6 +831,11 @@ def cmd_run(a):
                                     check=False, quiet=True).stdout.strip() for h in state_get("osd_hosts").split()}
         legit_writes(OW)
         ev("legit_ow_done")
+        early = a.td > 7200   # T_d past the 2 h windows: deadlines fall inside the run
+        RUN["early_release_check"] = early
+        if early:
+            os.makedirs(P("rv-early"), exist_ok=True)
+            py("rv-early.py", "stamp", "--out", P("rv-early", "s0.json"))
         ow = incident(OW)
         es = RUN["epoch_seconds"] = 600   # rv-full-wallep: rv_epoch_seconds = 600
         ow_end = max(x["end"] or 0 for x in ow)
@@ -847,9 +852,26 @@ def cmd_run(a):
         RUN["incident"] = {"start": min(starts), "end": max(x["end"] or 0 for x in allr),
                            "ow_start": min(x["start"] for x in ow if x["start"])}
         ev("incident_done", **RUN["incident"])
-        # T_d, freeze
         td = RUN["incident"]["start"] + a.td
+        early_proc = None
+        if early:
+            py("rv-early.py", "stamp", "--out", P("rv-early", "s1.json"))
+            exps = early_expect()
+            early_log = open(P("rv-early", "run.log"), "w")
+            early_proc = subprocess.Popen([sys.executable, os.path.join(HERE, "rv-early.py"), "run", "--expect"] + exps +
+                                          ["--dir", P("rv-early", "probes"), "--margin", "300"],
+                                          stdout=early_log, stderr=subprocess.STDOUT)
+            ev("early_release_probes_started", expects=len(exps))
+        # T_d, freeze
         ev("waiting_td", td=td)
+        if early_proc:
+            try:
+                early_proc.wait(timeout=max(0, td - time.time()))
+            except subprocess.TimeoutExpired:
+                early_proc.terminate()
+                RUN["early_release_timeout"] = True
+            RUN["early_release"] = early_judge(exps)
+            ev("early_release_judged", **{k: v for k, v in RUN["early_release"].items() if k == "no_early"})
         sleep_until(td)
         RUN["chrony_at_td"] = {h: sh(["ssh", "-n", "root@" + h, "chronyc tracking | grep -E 'System time|RMS offset'"],
                                      check=False, quiet=True).stdout.strip() for h in state_get("osd_hosts").split()}
@@ -869,6 +891,9 @@ def cmd_run(a):
         ev("restored_b0_b1_b2")
         RUN["restore"]["rv"] = restore_rv(a)
         ev("restored_rv")
+        if not a.no_fsck:
+            RUN["final_fsck"] = final_fsck()
+            ev("final_fsck", all_clean=RUN["final_fsck"]["all_clean"])
     finally:
         if watcher:
             watcher.terminate()
@@ -908,10 +933,65 @@ def judge(d):
                "rv_fsck_all_clean": run.get("restore", {}).get("rv", {}).get("fsck_all_clean"),
                # an incomplete export is a tool failure, not an RV result: the run is redone
                "rv_scan_all_ok": run.get("restore", {}).get("rv", {}).get("scan_all_ok"),
-               "rv_ow_all_ok": run.get("restore", {}).get("rv", {}).get("ow_all_ok")}
+               "rv_ow_all_ok": run.get("restore", {}).get("rv", {}).get("ow_all_ok"),
+               # the pass/fail criterion is at T_d = 1 h; at 3 h RV's result is report-only
+               "td": run.get("td"), "rv_criterion_applies": (run.get("td") or 0) <= 3600,
+               "early_release": run.get("early_release"),
+               "final_fsck_all_clean": (run.get("final_fsck") or {}).get("all_clean")}
     json.dump(summary, open(os.path.join(d, "judge.json"), "w"), indent=1, sort_keys=True)
     print(json.dumps({"rv_all_pass": summary["rv_all_pass"],
                       "rv": {t: (v["ok"], v["counts"]) for t, v in verdict.items()}}, indent=None)[:1500])
+
+
+def final_fsck():
+    """EVAL_CRITERIA: a deep BlueStore fsck of every OSD before it is redeployed. One OSD at a
+    time under noout, after every restore has written to the cluster."""
+    res = []
+    for o in sorted(int(x) for x in cj("osd", "ls")):
+        h = cj("osd", "find", str(o))["host"]
+        sh([CEPH, "osd", "set", "noout"])
+        t0 = time.time()
+        try:
+            on(h, "systemctl stop rv-ceph@osd.%d" % o, timeout=600)
+            r = on(h, "set -o pipefail; ceph-bluestore-tool fsck --deep true --path /var/lib/ceph/osd/ceph-%d "
+                      "2>&1 | tail -3" % o, check=False, timeout=7200)
+        finally:
+            on(h, "systemctl reset-failed rv-ceph@osd.%d 2>/dev/null; systemctl start rv-ceph@osd.%d" % (o, o),
+               check=False, timeout=600)
+            sh([CEPH, "osd", "unset", "noout"], check=False)
+        clean = wait_clean()
+        res.append({"osd": o, "host": h, "rc": r.returncode, "out": r.stdout[-300:], "seconds": time.time() - t0,
+                    "clean_after": clean})
+    return {"osds": res, "all_clean": all(x["rc"] == 0 for x in res)}
+
+
+EARLY_TARGETS = (("r", "delete"), ("s", "delete"), ("o", "record"), ("d", "retired"))
+
+
+def early_expect():
+    """The independent manifest of RV's expected entries (rv-early.py), from the client side:
+    the librados targets' destroyed objects (deletes, records) and the deleted pool's PGs."""
+    d = P("rv-early")
+    exps = []
+    for t, kind in EARLY_TARGETS:
+        out = os.path.join(d, "expect-%s.json" % t)
+        args = ["expect", "--pool", nm("rv", t), "--kind", kind, "--s0", os.path.join(d, "s0.json"),
+                "--s1", os.path.join(d, "s1.json"), "--out", out]
+        if kind != "retired":
+            args += ["--names", P("destroyed-rv-%s.json" % t)]
+        py("rv-early.py", *args)
+        exps.append(out)
+    return exps
+
+
+def early_judge(exps):
+    out = {}
+    for e in exps:
+        t = os.path.basename(e)[len("expect-"):-len(".json")]
+        r = os.path.join(os.path.dirname(e), "judge-%s.json" % t)
+        p = py("rv-early.py", "judge", "--expect", e, "--dir", P("rv-early", "probes"), "--out", r, check=False)
+        out[t] = {"rc": p.returncode, "summary": p.stdout.strip().splitlines()[-1:] if p.stdout else None}
+    return {"targets": out, "no_early": all(x["rc"] == 0 for x in out.values())}
 
 
 def cmd_restore_rv(a):

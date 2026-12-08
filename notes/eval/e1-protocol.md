@@ -1,4 +1,4 @@
-# E1 protocol (DRAFT, 2026-12-08; committed before the first counted run)
+# E1 protocol (2026-12-08; committed before the first counted run)
 
 Governing criteria: `EVAL_CRITERIA.md` (frozen). Plan: `notes/eval/plan.md` §3 and its
 amendments, including 2026-12-08 (E1 run sharing). This note fixes how a run is executed and
@@ -111,3 +111,24 @@ is the time since setup, reported but not counted as the 24 h point (D5).
   counted as an RV result either way.
 - **`e1.py restore-rv`** (development only): redoes RV's restore on a finished run's cluster
   state, inside the window, moving the earlier attempt's files to `rv-attemptN/`.
+
+## Added before the first counted run (2026-12-08)
+
+- **Early-release check (T_d = 3 h runs).** `rv-early.py stamp` just before the first
+  destructive step (S0) and just after the incident (S1); `expect` from the client side for
+  RV's librados targets: `r` and `s` (deletes, the destroyed objects), `o` (records, the 30
+  overwritten objects), `d` (the deleted pool: one retired collection per PG on every acting
+  member). The probes (`rv-early.py run --margin 300`) run in the background from the incident
+  and finish before T_d (the latest post-probe is about 2 h 35 min after E); `judge` before the
+  freeze. RBD, CephFS and RGW targets create the same kinds of entries (deletes, records) and
+  are not in the manifest; their coverage is RV's restore result. In T_d = 1 h runs no entry
+  reaches its deadline before the freeze, so there is nothing to check early.
+- **Final fsck.** After every restore, a deep BlueStore fsck of every OSD, one at a time under
+  noout (`final_fsck` in `run.json`), before the next run redeploys. RV's export also runs one
+  per OSD at restore time.
+- **Layout.** Counted runs: `results/eval/e1/c1/r<N>/`, tag `c1r<N>`, full scale. Runs 1-5:
+  T_d = 1 h; runs 6-10: T_d = 3 h. Run by `scripts/eval/e1-batch.sh`, which stops at the first
+  run where (T_d = 1 h) any RV target fails, or (any run) the export was incomplete, a fsck was
+  not clean, or an entry was released early: those are reported to Vlad before anything else.
+- **Not yet in the driver:** B3's designated 24 h run (the attack at a drawn phase after the
+  daily checkpoint), the vanilla B0 confirmation run, and the later campaigns.
