@@ -4,7 +4,7 @@ Surveyed 2026-12-04 from node0. CloudLab Wisconsin experiment **`vlad777-330408`
 
 **These six nodes are the only ones this phase may use (ground rule 1).** "node5" in earlier phases' notes is a different machine (the old vstart host). This experiment's node5 is a fresh node.
 
-**Experiment expiration: about 2026-12-11** (Vlad, 2026-12-04: "in one week"; exact time not given). Warn Vlad on 2026-12-09 (rule 12). Update this line when it is extended.
+**Experiment expiration: about 2026-12-18** (Vlad, 2026-12-08: extending from about 2026-12-11; exact time not given). Warn Vlad on 2026-12-16 (rule 12). Update this line when it changes.
 
 ## Roles
 
