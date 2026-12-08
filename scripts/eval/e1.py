@@ -226,6 +226,10 @@ def setup_cluster(a):
         for f in cj("fs", "ls"):
             sh([CEPH, "fs", "fail", f["name"]])
             sh([CEPH, "fs", "rm", f["name"], "--yes-i-really-mean-it"])
+        # a running RGW recreates its pools while redeploy has no OSDs; their PGs then stay
+        # unknown (c1 r1, first attempt). add-rgw.sh starts it again after the redeploy.
+        for h in state_get("osd_hosts").split():
+            on(h, "systemctl stop 'rv-ceph@rgw.*' || true", check=False)
         sh(["bash", os.path.join(DEPLOY, "redeploy-osds.sh"), "--fsid", fsid], user=True, timeout=7200)
         ev("redeployed", clean=wait_clean())
         sh(["bash", os.path.join(DEPLOY, "add-rgw.sh"), "primary"], user=True, timeout=1800)
