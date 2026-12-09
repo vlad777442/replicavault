@@ -1,0 +1,112 @@
+{
+ "build": "rc-eval",
+ "campaign": "c1",
+ "commands": [
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/baselines/b0-safeguards.sh remove default.rgw.log default.rgw.meta .mgr",
+   "rc": 0,
+   "t": 1796774643.449734,
+   "tail": "set pool 330 nodelete to false\nset pool 330 nosizechange to false\nset pool 330 nopgchange to false\nset pool 331 nodelete to false\nset pool 331 nosizechange to false\nset pool 331 nopgchange to false\nset pool 332 nodelete to false\nset pool 332 nosizechange to false\nset pool 332 nopgchange to false\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph config rm mon mon_allow_pool_delete",
+   "rc": 0,
+   "t": 1796774643.8764296,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/local/bin/ceph config rm global mon_allow_pool_size_one",
+   "rc": 0,
+   "t": 1796774644.2268686,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; systemctl stop 'rv-ceph@rgw.*' || true",
+   "rc": 0,
+   "t": 1796774645.1219234,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; systemctl stop 'rv-ceph@rgw.*' || true",
+   "rc": 0,
+   "t": 1796774645.5316992,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; systemctl stop 'rv-ceph@rgw.*' || true",
+   "rc": 0,
+   "t": 1796774645.9460511,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; systemctl stop 'rv-ceph@rgw.*' || true",
+   "rc": 0,
+   "t": 1796774766.7087274,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/deploy/redeploy-osds.sh --fsid 93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+   "rc": 1,
+   "t": 1796775192.711767,
+   "tail": "efs: Use the --force option to force erase.\npurged osd.4\nwipefs: /dev/sda4: ignoring nested \"atari\" partition table on non-whole disk device\nwipefs: Use the --force option to force erase.\npurged osd.0\npurged osd.6\n[2026-12-09T00:07:11Z] node3 osd.3\n[2026-12-09T00:07:12Z] node4 osd.0\n[2026-12-09T00:07:12Z] node2 osd.2\n[2026-12-09T00:07:12Z] node1 osd.1\n[2026-12-09T00:07:21Z] node4 osd.5\n[2026-12-09T00:07:21Z] node3 osd.4\n[2026-12-09T00:07:21Z] node1 osd.7\n[2026-12-09T00:07:22Z] node2 osd.6\n1 pgs: 1 unknown; 0 B data, 480 GiB used, 7.8 TiB / 8.3 TiB avail\n[2026-12-09T00:13:12Z] FATAL: not clean\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; sed -i 's/^freeze *=.*/freeze = false/' /etc/ceph/replicavault-policy.conf && grep -n '^freeze' /etc/ceph/replicavault-policy.conf && date +%s.%N",
+   "rc": 0,
+   "t": 1796775193.8004317,
+   "tail": "5:freeze = false\n1796775193.796203301\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; sed -i 's/^freeze *=.*/freeze = false/' /etc/ceph/replicavault-policy.conf && grep -n '^freeze' /etc/ceph/replicavault-policy.conf && date +%s.%N",
+   "rc": 0,
+   "t": 1796775194.8750587,
+   "tail": "5:freeze = false\n1796775194.870744667\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; sed -i 's/^freeze *=.*/freeze = false/' /etc/ceph/replicavault-policy.conf && grep -n '^freeze' /etc/ceph/replicavault-policy.conf && date +%s.%N",
+   "rc": 0,
+   "t": 1796775195.962065,
+   "tail": "5:freeze = false\n1796775195.957712273\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; sed -i 's/^freeze *=.*/freeze = false/' /etc/ceph/replicavault-policy.conf && grep -n '^freeze' /etc/ceph/replicavault-policy.conf && date +%s.%N",
+   "rc": 0,
+   "t": 1796775197.0694208,
+   "tail": "5:freeze = false\n1796775197.064641753\n"
+  }
+ ],
+ "config": "A",
+ "copies": [
+  "rv",
+  "b1",
+  "b3q",
+  "b3h",
+  "b3d"
+ ],
+ "development": false,
+ "dir": "/users/vlad777/research/replicavault/results/eval/e1/c1/r1",
+ "ended": 1796775197.0694516,
+ "fsid": "93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+ "nodes": "node1 node2 node3 node4",
+ "policy": {
+  "node1": "ab7b2b1a8e48ddc0f2280877cdb180a5a96ef8f7cfb99b4360c8e3c2cb11923f  /etc/ceph/replicavault-policy.conf\nroot:root 644 2026-12-08 18:02:30.083389014 -0600\n# /etc/ceph/replicavault-policy.conf  (root:root 0644; deploy default for the eval)\n# Scaled windows (CLAUDE.md \u00a71.3): T1 = T2 = 2 h. Experiments install their own policy.\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.30\n\n[default]\nwindows = 2h 2h 0\n",
+  "node2": "ab7b2b1a8e48ddc0f2280877cdb180a5a96ef8f7cfb99b4360c8e3c2cb11923f  /etc/ceph/replicavault-policy.conf\nroot:root 644 2026-12-08 18:02:31.177331594 -0600\n# /etc/ceph/replicavault-policy.conf  (root:root 0644; deploy default for the eval)\n# Scaled windows (CLAUDE.md \u00a71.3): T1 = T2 = 2 h. Experiments install their own policy.\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.30\n\n[default]\nwindows = 2h 2h 0\n",
+  "node3": "ab7b2b1a8e48ddc0f2280877cdb180a5a96ef8f7cfb99b4360c8e3c2cb11923f  /etc/ceph/replicavault-policy.conf\nroot:root 644 2026-12-08 18:02:32.287275268 -0600\n# /etc/ceph/replicavault-policy.conf  (root:root 0644; deploy default for the eval)\n# Scaled windows (CLAUDE.md \u00a71.3): T1 = T2 = 2 h. Experiments install their own policy.\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.30\n\n[default]\nwindows = 2h 2h 0\n",
+  "node4": "ab7b2b1a8e48ddc0f2280877cdb180a5a96ef8f7cfb99b4360c8e3c2cb11923f  /etc/ceph/replicavault-policy.conf\nroot:root 644 2026-12-08 18:02:33.397545937 -0600\n# /etc/ceph/replicavault-policy.conf  (root:root 0644; deploy default for the eval)\n# Scaled windows (CLAUDE.md \u00a71.3): T1 = T2 = 2 h. Experiments install their own policy.\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.30\n\n[default]\nwindows = 2h 2h 0\n"
+ },
+ "profile": "rv-full-wallep",
+ "run": "1",
+ "scale": "full",
+ "started": 1796774623.4689262,
+ "tag": "c1r1",
+ "td": 3600.0,
+ "timeline": [
+  {
+   "event": "begin",
+   "t": 1796774627.7640033
+  }
+ ],
+ "versions": {
+  "ceph version 19.2.3-24-g8fa1b44 (8fa1b4498c1d37530408bbc7c6e2891db2189c9b) squid (stable)": 8
+ }
+}

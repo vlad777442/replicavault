@@ -12,9 +12,11 @@ while [[ $# -gt 0 ]]; do case $1 in --fsid) FSID=$2; shift 2;; --profile) PROFIL
 check_fsid "$FSID"
 CONFIG=$(state_get config)
 if [[ -n $PROFILE ]]; then "$EVAL_DEPLOY/set-profile.sh" --fsid "$FSID" --no-restart "$PROFILE"; fi
-ceph config set mon mon_allow_pool_delete true
-for p in $(ceph osd pool ls); do ceph osd pool rm "$p" "$p" --yes-i-really-really-mean-it; done
-ceph config rm mon mon_allow_pool_delete
+del_pools() {
+  ceph config set mon mon_allow_pool_delete true
+  for p in $(ceph osd pool ls); do ceph osd pool rm "$p" "$p" --yes-i-really-really-mean-it; done
+  ceph config rm mon mon_allow_pool_delete
+}
 for h in "${OSD_HOSTS[@]}"; do
   for id in $(osd_ids_on "$h"); do
     on "$h" "systemctl stop rv-ceph@osd.$id"
@@ -24,13 +26,22 @@ for h in "${OSD_HOSTS[@]}"; do
     on "$h" "rm -rf /var/lib/ceph/osd/ceph-$id"
   done
 done
+# A pool created while no OSD exists never gets its PGs created: they stay unknown, and
+# osd.N holds no PG (c1 r1, attempts 1 and 3: the RGW pools, then .mgr recreated by the
+# running MGR). So nothing that recreates pools runs between the deletion and the new OSDs:
+# the pools are deleted only after the purge (`osd purge` needs a MGR), with the MGRs stopped,
+# and the MGRs start after the new OSDs are up (RGW: the caller stops it).
+for h in "${MGR_HOSTS[@]}"; do on "$h" "systemctl stop rv-ceph@mgr.$h"; done
+del_pools
 pids=()
 for h in "${OSD_HOSTS[@]}"; do
   ( config_devsets "$CONFIG" "$h" | while read -r blk db; do id=$(create_osd "$h" "$blk" "$db" </dev/null); log "$h osd.$id"; done ) & pids+=($!)
 done
 for p in "${pids[@]}"; do wait "$p" || die "OSD creation failed"; done
 wait_osds_up $(( ${#OSD_HOSTS[@]} * $([[ $CONFIG == B ]] && echo 1 || echo 2) )) || die "OSDs not up"
-# the .mgr pool was deleted: restart the MGRs so that they recreate it and reopen their database
+# anything created in the gap anyway (a client the caller did not stop) is deleted again
+[[ -z $(ceph osd pool ls) ]] || { log "pools created while there were no OSDs: $(ceph osd pool ls | xargs); deleting"; del_pools; }
+# the .mgr pool was deleted: start the MGRs so that they recreate it and reopen their database
 for h in "${MGR_HOSTS[@]}"; do on "$h" "systemctl restart rv-ceph@mgr.$h"; done
 for i in $(seq 1 60); do [[ $(ceph osd pool ls) == *.mgr* ]] && break; sleep 3; done
 wait_clean 300 || die "not clean"

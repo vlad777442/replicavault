@@ -1,0 +1,8 @@
+c1 r1, third attempt (2026-12-09 00:03Z): failed in setup (redeploy "FATAL: not clean"); no data.
+After the redeploy the .mgr pool's only PG stayed unknown: every new OSD had num_pgs 0 and
+up_thru 0, and osd.2 held a write to 333.0 "queued for pg". The running MGR had recreated
+.mgr (pool 333, last_change e16483) right after the redeploy deleted it, before any new OSD
+existed (up_from e16509); a PG created then was never handed to an OSD. The first attempt's
+unknown RGW PGs were the same failure (RGW recreated its pools in that gap).
+Fix (redeploy-osds.sh): the MGRs are stopped before the pools are deleted and started only
+after the new OSDs are up; any pool created in the gap anyway is deleted again first.
