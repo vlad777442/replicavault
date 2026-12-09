@@ -1,0 +1,10 @@
+c1 r1, fourth attempt (tag c1r1, 2026-12-09 00:36Z): failed in B3 setup, before the attack.
+Setup, workload, M0, B0, B1 and the RBD/RGW/librados B3 copies were fine; the B3 CephFS copies
+(b3q/b3h/b3d fa1, fa2) got no first checkpoint within 3600 s. node5's read-only ceph-fuse mount
+of the primary's filesystem (/mnt/b3-primary-fs) had gone stale when E1 setup removed and
+recreated that filesystem ("Transport endpoint is not connected"); b3-cephfs-checkpoint.py
+checked only `mountpoint`, so its mount attempt failed on every sync (last good CephFS
+checkpoint 2026-12-08 21:39Z, during shakedown 6).
+Fix: ensure_mounts() lazily unmounts a mount that cannot be listed, then remounts (tested on
+node5). node5 keeps this attempt's B3 objects under tag c1r1, including Object Lock compliance
+buckets that cannot be deleted for 7 days, so the redo runs under tag c1r1b (E1_TAG_SUFFIX=b).

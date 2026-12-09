@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # E1 campaign-1 counted runs, one after the other; stops at the first run that needs Vlad.
 #   e1-batch.sh <td-seconds> <run>...      e.g. e1-batch.sh 3600 1 2 3 4 5
+#   E1_TAG_SUFFIX=b e1-batch.sh ...        a run redone after a failed attempt that reached B3
+#                                          setup: node5's Object Lock buckets and checkpoints of
+#                                          the old tag stay, so the redo gets a new tag (c1r1b)
 # Stops (exit 1) when: the driver fails; RV fails a target where the criterion applies
 # (T_d <= 1 h); the export was incomplete; a fsck was not clean; an entry was released early.
 set -uo pipefail
@@ -13,7 +16,7 @@ for N in "$@"; do
   [[ -e $D ]] && { echo "r$N exists: not overwriting"; exit 1; }
   mkdir -p "$D"
   echo "=== r$N td=$TD $(date -u +%FT%TZ)"
-  $E python3 $RV_REPO/scripts/eval/e1.py run --run "$N" --td "$TD" --dir "$D" > "$D/driver.log" 2>&1
+  $E python3 $RV_REPO/scripts/eval/e1.py run --run "$N" --td "$TD" --dir "$D" --tag-suffix "${E1_TAG_SUFFIX:-}" > "$D/driver.log" 2>&1
   rc=$?
   tail -2 "$D/driver.log" | cut -c1-600
   [[ $rc == 0 && -f $D/judge.json ]] || { echo "STOP r$N: driver rc=$rc"; exit 1; }

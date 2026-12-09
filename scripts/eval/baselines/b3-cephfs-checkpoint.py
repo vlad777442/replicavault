@@ -44,8 +44,20 @@ def mounted(p):
     return subprocess.run(["mountpoint", "-q", p]).returncode == 0
 
 
+def stale(p):
+    # a ceph-fuse mount whose filesystem was removed and recreated (E1 setup does this on the
+    # primary each run) answers ENOTCONN; `mountpoint` alone does not notice (c1 r1, 4th attempt)
+    try:
+        os.listdir(p)
+        return False
+    except OSError:
+        return True
+
+
 def ensure_mounts():
     for p in (PRIM_MNT, OWN_MNT):
+        if stale(p):
+            subprocess.run(["umount", "-l", p], capture_output=True)
         os.makedirs(p, exist_ok=True)
     if not mounted(PRIM_MNT):
         subprocess.run(["ceph-fuse", "-c", "/etc/ceph/primary/ceph.conf", "--id", "b3fsread",
