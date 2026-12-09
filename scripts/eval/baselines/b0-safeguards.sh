@@ -52,8 +52,12 @@ pools() {   # the per-pool safeguards only (the MON guard is set once by apply)
 remove() {
   for p in "$@"; do
     for f in nodelete nosizechange nopgchange; do $C osd pool set "$p" $f false; done
-    $R config pool rm "$p" rbd_move_to_trash_on_remove 2>/dev/null || true
-    $R config pool rm "$p" rbd_move_to_trash_on_remove_expire_seconds 2>/dev/null || true
+    # only RBD pools carry the trash settings; `rbd config pool rm` on another pool reads it
+    # through librados and hangs if its PGs are inactive (c1 r1, second attempt)
+    if $C osd pool application get "$p" 2>/dev/null | grep -q '"rbd"'; then
+      timeout 120 $R config pool rm "$p" rbd_move_to_trash_on_remove 2>/dev/null || true
+      timeout 120 $R config pool rm "$p" rbd_move_to_trash_on_remove_expire_seconds 2>/dev/null || true
+    fi
   done
   mon_local off
 }

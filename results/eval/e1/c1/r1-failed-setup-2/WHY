@@ -1,0 +1,6 @@
+c1 r1, second attempt (2026-12-08 22:02Z): failed in setup, before the workload; no data.
+The first attempt (r1-failed-setup) left pools default.rgw.log/.meta with 64 PGs unknown.
+setup_cluster's `b0-safeguards.sh remove` ran `rbd config pool rm` on every pool, including
+those RGW pools; rbd opened them through librados and hung on the inactive PGs until the
+driver's 7200 s timeout. Fix: the trash settings are removed only from RBD pools, each rbd
+call under `timeout 120`, and the driver gives the remove step 900 s.

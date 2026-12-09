@@ -217,7 +217,7 @@ def setup_cluster(a):
     # B0's flags (nodelete, ...) from an earlier run would make the redeploy's pool deletion fail
     pools = sh([CEPH, "osd", "pool", "ls"], quiet=True).stdout.split()
     if pools:
-        sh(["bash", os.path.join(BASE, "b0-safeguards.sh"), "remove"] + pools, user=True)
+        sh(["bash", os.path.join(BASE, "b0-safeguards.sh"), "remove"] + pools, user=True, timeout=900)
     for o in ("mon mon_allow_pool_delete", "global mon_allow_pool_size_one"):
         sh([CEPH, "config", "rm"] + o.split(), check=False)
     sh(["systemctl", "stop", "e1-b1"], check=False, quiet=True)
