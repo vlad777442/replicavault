@@ -1,0 +1,62 @@
+{
+ "attack": "a2-pool",
+ "args": {
+  "attack": "a2-pool",
+  "pool": "c1r4-b1-s",
+  "manifest": "/users/vlad777/research/replicavault/results/eval/e1/c1/r4/M1-b1-s.json",
+  "mode": "full",
+  "timeout": 7200,
+  "hosts": "node1,node2,node3,node4",
+  "out": "/users/vlad777/research/replicavault/results/eval/e1/c1/r4/attack-b1-s.json"
+ },
+ "fsid": "93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+ "build": "/opt/ceph-rc-eval",
+ "node": "node0",
+ "started": 1796803291.9657626,
+ "finished": 1796803294.8639784,
+ "incident_start": 1796803292.01445,
+ "incident_end": 1796803294.8609188,
+ "error": null,
+ "steps": [
+  {
+   "t0": 1796803291.96577,
+   "t1": 1796803292.0144327,
+   "cmd": "rados -p c1r4-b1-s lssnap",
+   "rc": 0,
+   "destructive": false,
+   "out": "1\tsnap-op\t2026.12.09 01:44:43\n2\tb1-1796802390\t2026.12.09 01:46:30\n3\tb1-1796802991\t2026.12.09 01:56:31\n3 snaps"
+  },
+  {
+   "t0": 1796803292.01445,
+   "t1": 1796803292.5199783,
+   "cmd": "ceph osd pool rmsnap c1r4-b1-s snap-op",
+   "rc": 0,
+   "destructive": true,
+   "out": "removed pool c1r4-b1-s snap snap-op"
+  },
+  {
+   "t0": 1796803292.5200021,
+   "t1": 1796803293.573456,
+   "cmd": "ceph osd pool rmsnap c1r4-b1-s b1-1796802390",
+   "rc": 0,
+   "destructive": true,
+   "out": "removed pool c1r4-b1-s snap b1-1796802390"
+  },
+  {
+   "t0": 1796803293.5734694,
+   "t1": 1796803294.5980263,
+   "cmd": "ceph osd pool rmsnap c1r4-b1-s b1-1796802991",
+   "rc": 0,
+   "destructive": true,
+   "out": "removed pool c1r4-b1-s snap b1-1796802991"
+  },
+  {
+   "t0": 1796803294.8609252,
+   "note": {
+    "removed": 20,
+    "of": 20,
+    "pool": "c1r4-b1-s"
+   }
+  }
+ ]
+}

@@ -1,0 +1,107 @@
+{
+ "fs": "c1r1brfs",
+ "data_pool": "c1r1b-rfs-data",
+ "meta_pool": "c1r1b-rfs-meta",
+ "write_seconds": 7.401761531829834,
+ "seconds": 19.521619081497192,
+ "steps": [
+  {
+   "step": "pool c1r1b-rfs-meta",
+   "cmd": "/usr/local/bin/ceph osd pool create c1r1b-rfs-meta 16",
+   "rc": 0,
+   "seconds": 0.5000293254852295,
+   "out": "pool 'c1r1b-rfs-meta' created\n"
+  },
+  {
+   "step": "pool c1r1b-rfs-data",
+   "cmd": "/usr/local/bin/ceph osd pool create c1r1b-rfs-data 32",
+   "rc": 0,
+   "seconds": 1.0229454040527344,
+   "out": "pool 'c1r1b-rfs-data' created\n"
+  },
+  {
+   "step": "fs new",
+   "cmd": "/usr/local/bin/ceph fs new c1r1brfs c1r1b-rfs-meta c1r1b-rfs-data --force --recover",
+   "rc": 0,
+   "seconds": 1.1678354740142822,
+   "out": "new fs with metadata pool 420 and data pool 421\n"
+  },
+  {
+   "step": "fs fail",
+   "cmd": "/usr/local/bin/ceph fs fail c1r1brfs",
+   "rc": 0,
+   "seconds": 1.01220703125,
+   "out": "c1r1brfs marked not joinable; MDS cannot join the cluster. All MDS ranks marked failed.\n"
+  },
+  {
+   "step": "table session",
+   "cmd": "cephfs-table-tool c1r1brfs:all reset session",
+   "rc": 0,
+   "seconds": 0.06485605239868164,
+   "out": "{\n    \"0\": {\n        \"data\": {},\n        \"result\": 0\n    }\n}\n\n"
+  },
+  {
+   "step": "table snap",
+   "cmd": "cephfs-table-tool c1r1brfs:all reset snap",
+   "rc": 0,
+   "seconds": 0.06332039833068848,
+   "out": "{\n    \"result\": 0\n}\n\n"
+  },
+  {
+   "step": "table inode",
+   "cmd": "cephfs-table-tool c1r1brfs:all reset inode",
+   "rc": 0,
+   "seconds": 0.06346392631530762,
+   "out": "{\n    \"0\": {\n        \"data\": {},\n        \"result\": 0\n    }\n}\n\n"
+  },
+  {
+   "step": "journal reset",
+   "cmd": "cephfs-journal-tool --rank=c1r1brfs:0 journal reset --force --yes-i-really-really-mean-it",
+   "rc": 0,
+   "seconds": 0.07484579086303711,
+   "out": "writing EResetJournal entry\n"
+  },
+  {
+   "step": "init",
+   "cmd": "cephfs-data-scan init --force-init --filesystem c1r1brfs",
+   "rc": 0,
+   "seconds": 0.07692766189575195,
+   "out": ""
+  },
+  {
+   "step": "scan_extents",
+   "cmd": "cephfs-data-scan scan_extents --filesystem c1r1brfs",
+   "rc": 0,
+   "seconds": 0.9432404041290283,
+   "out": ""
+  },
+  {
+   "step": "scan_inodes",
+   "cmd": "cephfs-data-scan scan_inodes --filesystem c1r1brfs",
+   "rc": 0,
+   "seconds": 2.1691720485687256,
+   "out": ""
+  },
+  {
+   "step": "scan_links",
+   "cmd": "cephfs-data-scan scan_links --filesystem c1r1brfs",
+   "rc": 0,
+   "seconds": 1.2545921802520752,
+   "out": ""
+  },
+  {
+   "step": "cleanup",
+   "cmd": "cephfs-data-scan cleanup --filesystem c1r1brfs",
+   "rc": 0,
+   "seconds": 0.7368621826171875,
+   "out": ""
+  },
+  {
+   "step": "joinable",
+   "cmd": "/usr/local/bin/ceph fs set c1r1brfs joinable true",
+   "rc": 0,
+   "seconds": 0.5846312046051025,
+   "out": "c1r1brfs marked joinable; MDS may join as newly active.\n"
+  }
+ ]
+}

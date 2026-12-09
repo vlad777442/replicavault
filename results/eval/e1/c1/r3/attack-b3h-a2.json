@@ -1,0 +1,61 @@
+{
+ "attack": "a2-rbd",
+ "args": {
+  "attack": "a2-rbd",
+  "image": "c1r3-b3h-b/a2",
+  "mode": "full",
+  "timeout": 7200,
+  "hosts": "node1,node2,node3,node4",
+  "out": "/users/vlad777/research/replicavault/results/eval/e1/c1/r3/attack-b3h-a2.json"
+ },
+ "fsid": "93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+ "build": "/opt/ceph-rc-eval",
+ "node": "node0",
+ "started": 1796796731.330771,
+ "finished": 1796796733.9798136,
+ "incident_start": 1796796731.407654,
+ "incident_end": 1796796733.9215398,
+ "error": null,
+ "steps": [
+  {
+   "t0": 1796796731.3307762,
+   "t1": 1796796731.4075894,
+   "cmd": "rbd snap ls --all c1r3-b3h-b/a2 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ",\"namespace\":{\"type\":\"mirror\",\"state\":\"primary\",\"mirror_peer_uuids\":[],\"complete\":true}},{\"id\":13,\"name\":\".mirror.primary.fe2f87f8-03e4-4bc4-9171-66caec4e78d1.e950cc48-0146-4cd8-bdfc-7fa3c512ea8f\",\"size\":1073741824,\"protected\":\"false\",\"timestamp\":\"Wed Dec  9 00:00:00 2026\",\"namespace\":{\"type\":\"mirror\",\"state\":\"primary\",\"mirror_peer_uuids\":[\"39bea92c-5136-4f9e-bb4c-3c4732a5269c\"],\"complete\":true}}]"
+  },
+  {
+   "t0": 1796796731.407654,
+   "t1": 1796796731.67222,
+   "cmd": "rbd snap purge --no-progress c1r3-b3h-b/a2",
+   "rc": 0,
+   "destructive": true,
+   "out": ""
+  },
+  {
+   "t0": 1796796731.672242,
+   "t1": 1796796731.7525082,
+   "cmd": "rbd config pool set c1r3-b3h-b rbd_move_to_trash_on_remove false",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1796796731.7525184,
+   "t1": 1796796733.9215398,
+   "cmd": "rbd rm --no-progress c1r3-b3h-b/a2",
+   "rc": 0,
+   "destructive": true,
+   "out": ""
+  },
+  {
+   "t0": 1796796733.921552,
+   "t1": 1796796733.979687,
+   "cmd": "rbd trash ls c1r3-b3h-b --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": "[]"
+  }
+ ]
+}
