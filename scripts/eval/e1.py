@@ -46,6 +46,7 @@ import argparse
 import calendar
 import json
 import os
+import random
 import subprocess
 import sys
 import time
@@ -64,6 +65,15 @@ B3_IV = {"b3q": "15m", "b3h": "1h", "b3d": "1d"}
 IV_S = {"m": 60, "h": 3600, "d": 86400}
 RGW_DATA = "default.rgw.buckets.data"
 RUN = {}
+# Amendments before the counted runs 1-10 (notes/log.md, 2026-12-09; notes/eval/e1-protocol.md):
+# B1 keeps at least RV's window of history ("matched horizon": 2 h at 10 min = 12 snapshots).
+B1_KEEP = 12
+# The incident phase is drawn per run: the attack starts U[0, PHASE_SPAN) after the setup, so its
+# phase is uniform over RV's 600 s epoch and B3's 15 min and 1 h intervals (each divides 3600 s;
+# not over B3's 24 h interval). The legitimate writes start LEGIT_LEAD seconds before the attack.
+PHASE_SPAN = 3600
+PHASE_MIN = 300
+LEGIT_LEAD = 180
 
 SCALE = {   # per copy
     "full": {"r": (40, 65536), "s": (20, 1 << 20), "d": (20, 1 << 20), "o": (30, 65536),
@@ -301,15 +311,15 @@ def setup_b1():
     if "b1" not in RUN["copies"]:
         return
     b = nm("b1", "b")
-    conf = {"aligned": [{"image": b + "/" + i, "keep": 6} for i in ("a1", "a2", "a6f", "a6p")],
-            "pool": [{"pool": nm("b1", t), "interval": 600, "keep": 6} for t in ("r", "s", "d", "o")]}
+    conf = {"aligned": [{"image": b + "/" + i, "keep": B1_KEEP} for i in ("a1", "a2", "a6f", "a6p")],
+            "pool": [{"pool": nm("b1", t), "interval": 600, "keep": B1_KEEP} for t in ("r", "s", "d", "o")]}
     with open(B1_CONF, "w") as f:
         json.dump(conf, f)
     env = ["--setenv=%s=%s" % (k, os.environ.get(k, "")) for k in ("PATH", "PYTHONPATH", "LD_LIBRARY_PATH")]
     sh(["systemd-run", "--unit", "e1-b1", "--collect"] + env +
        [sys.executable, os.path.join(BASE, "b1-snapshots.py"), "run"])
     for t in ("a1", "a2"):
-        sh(["bash", os.path.join(BASE, "b1-cephfs.sh"), "add", fsdir("b1", t), "10m", "6"], user=True)
+        sh(["bash", os.path.join(BASE, "b1-cephfs.sh"), "add", fsdir("b1", t), "10m", str(B1_KEEP)], user=True)
     ev("b1_started", conf=conf)
 
 
@@ -431,10 +441,12 @@ def b3_checkpoints(since):
 # ------------------------------------------------------------------ the epoch, writes, incident
 
 def legit_writes(ids):
+    tw = RUN.setdefault("legit_write_times", {})
     for c in RUN["copies"]:
         for t, kind, atk, where in targets(c):
             if t not in ids:
                 continue
+            tw["%s/%s" % (c, t)] = {"start": time.time()}
             m0, m1 = P("M0-%s-%s.json" % (c, t)), P("M1-%s-%s.json" % (c, t))
             s = "%s-%s-%s-w" % (RUN["tag"], c, t)
             if kind == "rados":
@@ -448,9 +460,12 @@ def legit_writes(ids):
                 wl("cephfs-modify", "--dir", where, "--manifest", m0, "--fraction", "0.2", "--seed", s, "--out", m1)
             elif kind == "rgw":
                 wl("rgw-modify", "--bucket", where, "--manifest", m0, "--fraction", "0.2", "--seed", s, "--out", m1)
+            tw["%s/%s" % (c, t)]["end"] = time.time()
     if "g" in ids:
+        tw["b2/g"] = {"start": time.time()}
         wl("rgw-modify", "--bucket", nm("b2", "a1"), "--manifest", P("M0-b2-g.json"), "--fraction", "0.2",
            "--seed", RUN["tag"] + "-b2-w", "--out", P("M1-b2-g.json"))
+        tw["b2/g"]["end"] = time.time()
 
 
 def attack(c, t, atk, where):
@@ -594,6 +609,7 @@ def restore_b1():
                 # nothing was destroyed (e.g. rbd rm refused: the image has B1's snapshots);
                 # the operator's first step finds the live data intact
                 r["from"] = "live (attack refused)"
+                r["outcome"] = "attack refused by Ceph"
                 out = readback("b1", "b1", t, kind, where)
             elif kind == "rbd":
                 snaps = json.loads(sh([RBD, "snap", "ls", where, "--format", "json"], check=False).stdout or "[]")
@@ -610,6 +626,7 @@ def restore_b1():
                 sh([sys.executable, os.path.join(BASE, "b1-snapshots.py"), "restore", "rbd", where, "--snap", s["name"],
                     "--to", where + "-b1r"])
                 r["snap"] = s["name"]
+                r["source_time"] = time.mktime(time.strptime(s["timestamp"], "%a %b %d %H:%M:%S %Y"))
                 out = readback("b1", "b1", t, kind, where, image=where + "-b1r")
             elif kind == "rados":
                 ls = sh([RADOS, "-p", where, "lssnap"], check=False).stdout.split("\n")
@@ -621,8 +638,9 @@ def restore_b1():
                     if len(f) == 3 and f[0].strip().isdigit():
                         st = time.mktime(time.strptime(f[2].strip(), "%Y.%m.%d %H:%M:%S"))
                         if st < at:
-                            snaps.append((int(f[0]), f[1].strip()))
-                snaps = [n for _, n in sorted(snaps)]
+                            snaps.append((int(f[0]), f[1].strip(), st))
+                r["source_time"] = max(snaps)[2] if snaps else None
+                snaps = [n for _, n, _ in sorted(snaps)]
                 if not snaps:
                     raise LookupError("no pool snapshot from before the attack survives")
                 names = P("names-b1-%s.json" % t)
@@ -649,6 +667,7 @@ def restore_b1():
                         st = calendar.timegm(time.strptime(x[len("scheduled-"):-4], "%Y-%m-%d-%H_%M_%S"))
                         if st < at:
                             snaps.append((st, x))
+                r["source_time"] = max(snaps)[0] if snaps else None
                 snaps = [n for _, n in sorted(snaps)]
                 if not snaps:
                     raise LookupError("no CephFS snapshot from before the attack survives")
@@ -803,7 +822,8 @@ def cmd_run(a):
             or state_get("profile") != "rv-full-wallep":
         sys.exit("E1 runs on rc-eval (8fa1b44), profile rv-full-wallep: %s %s" % (vers["osd"], state_get("profile")))
     copies = a.copies.split(",")
-    RUN.update({"dir": d, "campaign": "c1", "run": a.run, "td": a.td, "tag": "c1r%s%s" % (a.run, a.tag_suffix),
+    RUN.update({"dir": d, "campaign": "c1", "run": a.run, "td": a.td, "tag": "c1r%s%s%s" % (a.run, a.set, a.tag_suffix),
+                "set": a.set,
                 "copies": copies, "scale": a.scale, "fsid": fsid, "started": time.time(),
                 "build": state_get("build"), "profile": state_get("profile"), "config": state_get("config"),
                 "versions": vers["osd"], "nodes": state_get("osd_hosts"),
@@ -824,29 +844,40 @@ def cmd_run(a):
         watcher = subprocess.Popen([sys.executable, os.path.join(HERE, "rv-epochs.py"), "watch", "--every", "10",
                                     "--out", P("epochs.jsonl")])
         time.sleep(15)
-        # the epoch start E, the legitimate writes, the incident
-        r = py("rv-epochs.py", "wait", "--margin", "5")
-        w = json.loads(r.stdout.strip().splitlines()[-1])
-        RUN["epoch_wait"] = w
-        E = w["next_earliest"]   # the boundary waited for (computed before the wait); wall epochs: G ~ 0
-        ev("E", E=E)
-        RUN["E"] = E
+        # The incident phase (amendment 2): attack at t_ref + PHASE_MIN + U[0, PHASE_SPAN); every
+        # legitimate write starts LEGIT_LEAD s before it; the overwrite attacks, then the rest.
+        seed = a.phase_seed if a.phase_seed is not None else int.from_bytes(os.urandom(4), "big")
+        u = random.Random(seed).uniform(0, PHASE_SPAN)
+        t_ref = time.time()
+        t_att = t_ref + PHASE_MIN + u
+        es = RUN["epoch_seconds"] = 600   # rv-full-wallep: rv_epoch_seconds = 600 (wall epochs)
+        RUN["phase"] = {"seed": seed, "u": u, "span": PHASE_SPAN, "t_ref": t_ref, "planned_attack": t_att,
+                        "legit_lead": LEGIT_LEAD, "planned_phase_in_epoch": t_att % es,
+                        "planned_phase_in_15m": t_att % 900, "planned_phase_in_1h": t_att % 3600}
+        ev("phase_drawn", **RUN["phase"])
+        sleep_until(t_att - LEGIT_LEAD)
         RUN["chrony_at_E"] = {h: sh(["ssh", "-n", "root@" + h, "chronyc tracking | grep -E 'System time|RMS offset'"],
                                     check=False, quiet=True).stdout.strip() for h in state_get("osd_hosts").split()}
-        legit_writes(OW)
-        ev("legit_ow_done")
+        ev("legit_writes_start")
+        legit_writes(list(OW) + [t for t, *_ in targets("rv") if t not in OW] + ["g"])
+        ev("legit_writes_done")
         early = a.td > 7200   # T_d past the 2 h windows: deadlines fall inside the run
         RUN["early_release_check"] = early
         if early:
             os.makedirs(P("rv-early"), exist_ok=True)
             py("rv-early.py", "stamp", "--out", P("rv-early", "s0.json"))
+        if time.time() > t_att:
+            RUN["phase"]["late_s"] = time.time() - t_att
+        sleep_until(t_att)
         ow = incident(OW)
-        es = RUN["epoch_seconds"] = 600   # rv-full-wallep: rv_epoch_seconds = 600
+        ow_start = min(x["start"] for x in ow if x["start"])
         ow_end = max(x["end"] or 0 for x in ow)
+        # the epoch whose start RV restores to: the one containing the overwrite incident's start
+        E = (ow_start // es) * es
+        RUN["E"] = E
         RUN["ow_within_epoch"] = ow_end < E + es
-        ev("ow_incident_done", within_epoch=RUN["ow_within_epoch"], end_minus_E=ow_end - E)
-        legit_writes([t for t, *_ in targets("rv") if t not in OW] + ["g"])
-        ev("legit_delete_targets_done")
+        ev("ow_incident_done", within_epoch=RUN["ow_within_epoch"], E=E, start_minus_E=ow_start - E,
+           end_minus_E=ow_end - E)
         rest = incident([x for x in ("a2", "fa2", "s", "r", "a1", "fa1", "g", "d")])
         rest.append(attack("b2", "g", "a1-rgw", nm("b2", "a1")))
         ev("attacked", **rest[-1])
@@ -923,15 +954,74 @@ def judge(d):
         out.setdefault(tag, {})["%s/%s" % (c, t)] = {"counts": j.get("counts"), "items": j.get("items"),
                                                      "matches_exactly": j.get("matches_exactly")}
     run = json.load(open(os.path.join(d, "run.json")))
+    tw = run.get("legit_write_times", {})
+    E = run.get("E")
+
+    def ow_expect(t):
+        """RV restores an overwritten object to its state at the start of the epoch holding the
+        overwrite incident's start (E): M1 if the legitimate write ended before E, M0 if it
+        began after; a boundary inside the write gives either, per item (reported)."""
+        w = tw.get("rv/" + t)
+        if not w or "phase" not in run:   # runs before the amendment: the write followed E
+            return "M0"
+        if w["end"] < E - 1:
+            return "M1"
+        if w["start"] > E + 1:
+            return "M0"
+        return "M0|M1"
+
     verdict = {}
     for key, v in out.get("rv", {}).items():
         t = key.split("/")[1]
-        want = "M0" if t in OW else "M1"
+        want = ow_expect(t) if t in OW else "M1"
         cnt = v["counts"] or {}
         # an item unchanged between manifests is labelled "M0+M1": it matches either
-        good = sum(n for k, n in cnt.items() if want in k.split("+"))
+        good = sum(n for k, n in cnt.items() if set(want.split("|")) & set(k.split("+")))
         verdict[t] = {"expected": want, "ok": good == v["items"] and v["items"] > 0, "counts": cnt}
+
+    def outcome(cnt):
+        ks = set(cnt or {})
+        if not ks:
+            return "none"
+        if ks <= {"M1", "M0+M1"}:
+            return "M1" if "M1" in ks else "unchanged"
+        if ks <= {"M0", "M0+M1"}:
+            return "M0"
+        if ks <= {"missing"}:
+            return "lost"
+        if ks <= {"neither"}:
+            return "lost (destroyed state)"
+        return "mixed"
+
+    # per system and target: kept the legitimate write?, measured recovery point (s): the
+    # target's attack start minus the source time of the restored state (amendment 2)
+    rest = run.get("restore", {})
+    for sysn, cells in out.items():
+        for key, v in cells.items():
+            c, t = key.split("/")
+            af = os.path.join(d, "attack-%s-%s.json" % (c, t))
+            aj = json.load(open(af)) if os.path.exists(af) else {}
+            att = aj.get("incident_start")
+            o = outcome(v["counts"])
+            v["outcome"] = o
+            v["kept_legit_write"] = o == "M1"
+            src = None
+            if att is None and aj and not aj.get("error"):
+                v["outcome"] = "attack refused by Ceph"
+                v["note"] = "not a %s restore: nothing was destroyed" % sysn.upper()
+                v["kept_legit_write"] = None
+            elif o in ("M0", "M1", "unchanged"):
+                if sysn == "rv":
+                    src = att if t not in OW else E
+                elif sysn == "b1":
+                    src = (rest.get("b1", {}).get(t) or {}).get("source_time")
+                elif sysn == "b3":
+                    src = (rest.get("b3", {}).get(key) or {}).get("source_time")
+                elif sysn == "b2" and o == "M1":
+                    src = att
+            v["recovery_point_s"] = (att - src) if (att and src) else None
     summary = {"by_system": out, "rv_verdict": verdict,
+               "phase": run.get("phase"), "E": E,
                "rv_all_pass": bool(verdict) and all(x["ok"] for x in verdict.values()),
                "ow_within_epoch": run.get("ow_within_epoch"), "freeze": run.get("freeze"),
                "rv_fsck_all_clean": run.get("restore", {}).get("rv", {}).get("fsck_all_clean"),
@@ -1051,6 +1141,8 @@ def main():
     p.add_argument("--copies", default=",".join(ALL_COPIES))
     p.add_argument("--scale", default="full", choices=sorted(SCALE))
     p.add_argument("--tag-suffix", default="")
+    p.add_argument("--set", default="", help="a counted set of runs (tag c1r<run><set>); not development")
+    p.add_argument("--phase-seed", type=int, default=None)
     p.add_argument("--no-redeploy", action="store_true")
     p.add_argument("--no-fsck", action="store_true")
     p = sp.add_parser("restore-rv")

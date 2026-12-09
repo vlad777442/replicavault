@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # E1 campaign-1 counted runs, one after the other; stops at the first run that needs Vlad.
 #   e1-batch.sh <td-seconds> <run>...      e.g. e1-batch.sh 3600 1 2 3 4 5
+#   E1_SET=s2 e1-batch.sh ...              a counted set: results/eval/e1/c1/s2/rN, tags c1rNs2
 #   E1_TAG_SUFFIX=b e1-batch.sh ...        a run redone after a failed attempt that reached B3
 #                                          setup: node5's Object Lock buckets and checkpoints of
 #                                          the old tag stay, so the redo gets a new tag (c1r1b)
@@ -12,11 +13,11 @@ set -uo pipefail
 TD=${1:?td}; shift
 E="sudo -E env PATH=$PATH PYTHONPATH=$PYTHONPATH LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
 for N in "$@"; do
-  D=$RV_REPO/results/eval/e1/c1/r$N
+  D=$RV_REPO/results/eval/e1/c1/${E1_SET:+$E1_SET/}r$N
   [[ -e $D ]] && { echo "r$N exists: not overwriting"; exit 1; }
   mkdir -p "$D"
   echo "=== r$N td=$TD $(date -u +%FT%TZ)"
-  $E python3 $RV_REPO/scripts/eval/e1.py run --run "$N" --td "$TD" --dir "$D" --tag-suffix "${E1_TAG_SUFFIX:-}" > "$D/driver.log" 2>&1
+  $E python3 $RV_REPO/scripts/eval/e1.py run --run "$N" --td "$TD" --dir "$D" --tag-suffix "${E1_TAG_SUFFIX:-}" --set "${E1_SET:-}" > "$D/driver.log" 2>&1
   rc=$?
   tail -2 "$D/driver.log" | cut -c1-600
   [[ $rc == 0 && -f $D/judge.json ]] || { echo "STOP r$N: driver rc=$rc"; exit 1; }

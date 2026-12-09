@@ -132,3 +132,33 @@ is the time since setup, reported but not counted as the 24 h point (D5).
   not clean, or an entry was released early: those are reported to Vlad before anything else.
 - **Not yet in the driver:** B3's designated 24 h run (the attack at a drawn phase after the
   daily checkpoint), the vanilla B0 confirmation run, and the later campaigns.
+
+## Amendments before counted runs 1-10 (Vlad, 2026-12-09)
+
+Made after the first counted set at T_d = 1 h (`results/eval/e1/c1/r1`-`r5`, now superseded)
+and before any T_d = 3 h run. No pass/fail criterion changes.
+
+1. **B1 retention: matched horizon.** B1 keeps at least RV's window of history: 2 h at the
+   10-min interval, 12 snapshots (RBD aligned, pool snapshots, CephFS `snap_schedule`). Reason:
+   rule 7. With 6 snapshots (1 h), B1 lost every target to its own schedule, not to the
+   attacker: every pre-attack snapshot was trimmed before T_d = 1 h. Runs 1-5 are rerun with
+   it, so all ten runs are uniform. The superseded runs 1-5 are reported as a sensitivity
+   result: "B1 with 1 h of history loses to detection at 1 h through its own schedule".
+2. **Incident phase drawn per run.** The attack starts `t_ref + 300 s + U[0, 3600 s)` after
+   setup (seed and draw recorded in `run.json` `phase`). 3600 s is a multiple of RV's 600 s
+   epoch and of B3's 15 min and 1 h intervals, so the attack's phase is uniform over each (not
+   over B3's 24 h interval). Every legitimate write starts a fixed 180 s before the attack;
+   the overwrite attacks come first, then the delete/PG attacks, as before. Reported as
+   distributions across runs: each system's measured recovery point (the target's attack
+   start minus the restored state's source time) and whether it kept the legitimate write.
+   Reason: runs 1-5 used a fixed phase (attack 24 s after an epoch start), so they were one
+   sample repeated, and the legitimate write always came after B3's last checkpoint by
+   construction. This change favors B3, not RV.
+   RV's expected state for an overwrite target is the state at the start of the epoch that
+   holds the overwrite incident's start (E): M1 if that target's legitimate write ended before
+   E, M0 if it began after E; if E falls inside the write, either, per item (reported). This
+   is the pre-registered criterion ("restored to its state at the epoch start") applied to a
+   phase that is no longer fixed.
+3. **A target whose attack Ceph refused** (B1's a1: `rbd rm` of an image with snapshots) is
+   recorded as "attack refused by Ceph", not as a B1 restore.
+4. Counted runs 1-10 go to `results/eval/e1/c1/s2/` with tags `c1r<N>s2`.
