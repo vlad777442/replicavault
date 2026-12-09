@@ -44,26 +44,25 @@ def mounted(p):
     return subprocess.run(["mountpoint", "-q", p]).returncode == 0
 
 
-def stale(p):
-    # a ceph-fuse mount whose filesystem was removed and recreated (E1 setup does this on the
-    # primary each run) answers ENOTCONN; `mountpoint` alone does not notice (c1 r1, 4th attempt)
-    try:
-        os.listdir(p)
-        return False
-    except OSError:
-        return True
+def drop_primary():
+    # The primary's filesystem is removed and recreated by E1 setup each run. A ceph-fuse mount
+    # that outlives it either answers ENOTCONN or blocks every open, uninterruptibly, for good
+    # (c1 r1, attempts 4 and 5); even a probe would hang. So the primary is mounted for one sync
+    # only, and before mounting any leftover client is killed first (its pending requests then
+    # fail) and its mount lazily detached, without ever touching the old mount.
+    subprocess.run(["pkill", "-9", "-f", "^ceph-fuse .*%s$" % PRIM_MNT], capture_output=True)
+    subprocess.run(["umount", "-l", PRIM_MNT], capture_output=True)
 
 
-def ensure_mounts():
+def ensure_mounts(primary=True):
     for p in (PRIM_MNT, OWN_MNT):
-        if stale(p):
-            subprocess.run(["umount", "-l", p], capture_output=True)
         os.makedirs(p, exist_ok=True)
-    if not mounted(PRIM_MNT):
+    if primary:
+        drop_primary()
         subprocess.run(["ceph-fuse", "-c", "/etc/ceph/primary/ceph.conf", "--id", "b3fsread",
                         "--client_fs", "cephfs", "-o", "ro", PRIM_MNT], check=True,
                        capture_output=True, env=ENV)
-    if not mounted(OWN_MNT):
+    if not mounted(OWN_MNT):   # node5's own filesystem is never recreated
         subprocess.run(["ceph-fuse", "--id", "admin", "--client_fs", "cephfs", OWN_MNT], check=True,
                        capture_output=True, env=ENV)
 
@@ -79,6 +78,13 @@ def dst_of(d):
 
 
 def cmd_sync(a):
+    try:
+        sync(a)
+    finally:
+        drop_primary()
+
+
+def sync(a):
     ensure_mounts()
     src = os.path.join(PRIM_MNT, a.dir.strip("/"))
     dst = dst_of(a.dir)
@@ -115,7 +121,7 @@ def cmd_list(a):
 
 
 def cmd_restore(a):
-    ensure_mounts()
+    ensure_mounts(primary=False)
     ok = [r for r in records(a.dir) if r["ok"]]
     rec = ok[-1] if a.at == "latest" else next((r for r in ok if r["id"] == a.at), None)
     if not rec:

@@ -33,6 +33,7 @@ LOGS = {"rgw": "/root/b3-rgw-checkpoints.jsonl", "rados": "/root/b3-rados-checkp
         "cephfs": "/root/b3-cephfs-checkpoints.jsonl"}
 TOOLS = {"rgw": "/root/b3-rgw-checkpoint.py", "rados": "/root/b3-rados-checkpoint.py",
          "cephfs": "/root/b3-cephfs-checkpoint.py"}
+SYNC_TIMEOUT = 1800
 KEY = {"rbd": "image", "rgw": "bucket", "rados": "pool", "cephfs": "dir"}
 POLL = 10
 
@@ -101,7 +102,13 @@ def timed_tick(kind, t, state):
         state[(kind, key)] = last
         return
     state[(kind, key)] = time.time()
-    subprocess.run(["python3", TOOLS[kind], "sync", key], capture_output=True, text=True)
+    # one hung sync must not stop every other copy's schedule (c1 r1, attempt 5: a sync blocked
+    # on a stale ceph-fuse mount); the attempt is retried after its interval
+    try:
+        subprocess.run(["python3", TOOLS[kind], "sync", key], capture_output=True, text=True,
+                       timeout=SYNC_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        print("%s %s: sync timed out after %d s" % (kind, key, SYNC_TIMEOUT), file=sys.stderr, flush=True)
 
 
 def run():
