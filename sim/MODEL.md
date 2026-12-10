@@ -1,0 +1,313 @@
+# Simulator model (S2) — for Vlad's approval
+
+Date: 2026-12-10. Status: **draft, not run on any trace.** No trace is downloaded yet (`TRACES.md` §0), so nothing here was tuned to data.
+
+The model says, as a function of a trace, what each system retains, what that costs in physical bytes, and what recovery point it gives. Every rule about ReplicaVault cites the report or code it comes from. Every simplification is marked **[S]** and listed again in §7.
+
+Sources:
+- RC = `results/rc/RC_REPORT.md`; OW = `results/ow/OW_REPORT.md`; P5 = `docs/ReplicaVault-proposal-v5.md`; PLAN = `notes/eval/plan.md`; B3V = `notes/eval/b3-verification.md`.
+- Ceph line numbers are v19.2.3 (fetched from github.com/ceph/ceph at tag v19.2.3).
+
+---
+
+## 0. Units and notation
+
+| Symbol | Meaning |
+|---|---|
+| block | 4 KiB: BlueStore's `min_alloc_size` default for HDD and SSD (`global.yaml.in`, `bluestore_min_alloc_size_hdd`/`_ssd`, `4_K`). Every request is rounded out to whole blocks |
+| object | 4 MiB of an RBD image: `rbd_default_order` = 22 (`rbd.yaml.in`). Object index = offset ÷ 4 MiB |
+| volume v | one trace volume = one RBD image, capacity C_v (Alibaba `device_size.csv`; Tencent: the highest byte touched) |
+| E | ReplicaVault epoch length |
+| T1, T2 | ReplicaVault windows: primary, retainer |
+| I | B1 snapshot interval, B3 sync interval |
+| H | history kept by B1 (snapshots) and B3 (checkpoints on the secondary) |
+| r | primary pool size, 3 |
+| r2 | the second cluster's replication factor, default 2 |
+| BW | link bandwidth for B3 transfers, default 10 Gb/s, shared by the fleet |
+| live(t) | logical bytes allocated in the volumes at t: one copy, before replication |
+
+**Time.** Trace time, in seconds. Epochs, snapshots and syncs are aligned to multiples of E or I from the trace's first midnight. Each run draws one random phase offset per configuration, so no result depends on a lucky alignment with the workload's daily cycle.
+
+---
+
+## 1. ReplicaVault, block workloads (RBD)
+
+### 1.1 Overwrite records
+
+For each object o and epoch k = [kE, (k+1)E):
+- **A record exists** if any write touched o in epoch k. Count it. There is one vault onode per (object, epoch) touched (OW §1.1; P5 §4.4).
+- **Retained blocks** R(o, k) = the blocks of o written in epoch k that **existed at the epoch start**. Each counts once, however often it is rewritten in the epoch. The record holds the epoch-start state: the size, existence, holes and replaced extents (P5 §4.4; OW §1.1).
+  - A block that was a hole at the epoch start is noted in the record and retains no data, even when written again later in the epoch (OW §2.1: "holes are recorded explicitly … and restore as zeros").
+  - An object created in the epoch also gets a record (OW §2.1, `_assign_nid`), with no data.
+- **Partial-block writes** retain the whole 4 KiB block. That is what BlueStore keeps: the retained unit is the allocation unit (OW §1.2 bound; OW §1.4, the copy share from sub-4 KiB writes is partial AUs).
+- **Retained runs.** Each record also counts its runs of contiguous retained blocks: one omap entry per covered range (OW §1.1). These feed the metadata estimate (§1.6).
+
+### 1.2 Deletes and discards
+
+- **Image delete, or a whole-object discard:** the object's currently existing blocks are retained for the window, on both copies, zero-copy (P5 §4.2). Its vault time is the deletion time (RC §9, hook 1: `rv.vt`).
+- **Partial discards:** krbd turns them into RADOS zeros or truncates (OW §1.3, o01), so they follow §1.1.
+- **The traces contain neither** (`TRACES.md` §2.2, §3), so these rules apply only to injected attacks (S5).
+
+### 1.3 What existed before the trace
+
+The trace does not say which blocks held data before it started. This matters: retention, B1's copy-on-write and B3's history all count only overwrites of existing data. Three modes, **applied identically to every system**:
+
+| Mode | Blocks that exist at trace start | Use |
+|---|---|---|
+| `warm` (default) | none; days 1–7 of the trace only build the set of existing blocks, and costs are measured on days 8–31 | the main result |
+| `lower` | none; costs from day 1 | lower bound |
+| `upper` | every block below C_v (a fully allocated image) | upper bound |
+
+Reads don't mark a block as existing: RBD returns zeros for unwritten blocks.
+
+**[S]** Even `warm` undercounts blocks that were written before the trace and not touched in its first week. `upper` bounds that.
+
+### 1.4 Copies, windows and expiry
+
+- **Two copies:** the PG's primary and the retaining replica (acting rank 1) each hold the record, on its own OSD (P5 §4.1 item 2, §4.2). Vault data is never part of a PG, so it is not replicated further (P5 §4.1 item 3).
+- **Windows:** records use T1 on the primary and T2 on the retainer (P5 §4.6).
+- **Vault time:**
+  - a record's vault time is its epoch's end, (k+1)E (RC §3: "A record's vault time is its epoch's end");
+  - a delete entry's vault time is the deletion time.
+- **Expiry:** vault time + window (RC §7).
+- **Effective expiry:** the maximum of the entry's own expiry and that of every older entry of the same object on that OSD (RC §7). With fixed per-pool, per-role windows, an older entry never expires later than a newer one. Without role changes, **effective expiry = own expiry.**
+- **Vault time = trace time [S].** The vault clock runs at 0.999 × monotonic time and stops while the OSD is down (RC §7). The 0.1 % rate makes entries stay slightly *longer* in wall time. Downtime is not modeled.
+- **Release:** at expiry. Release is bounded at 10 min for ≤ 10,000 due objects per OSD, at about 29 objects/s per OSD (RC §8 rule 7). The model reports the peak due-record rate per OSD, assuming an even spread over n_osd OSDs (default 8, config A), and **flags** any interval where it exceeds 29/s. It does not model the lag.
+
+Vault bytes at time t, physical:
+
+A retained block costs space from its **first touch** in the epoch, t_b: from then on, vanilla would have freed it and ReplicaVault keeps it. Expiry is counted from the epoch's end. So:
+
+```
+vault(t) = Σ_{o,k} Σ_{b ∈ R(o,k)} 4096 · ( [ t_b ≤ t < (k+1)E + T1 ] + [ t_b ≤ t < (k+1)E + T2 ] )
+           + Σ_deletes  bytes · ( [ t_d ≤ t < t_d + T1 ] + [ t_d ≤ t < t_d + T2 ] )
+```
+
+In the implementation, t_b is kept at 1-minute resolution (the per-bucket series of §6) **[S]**.
+
+### 1.5 Epoch alignment
+
+**P0 answered the question CLAUDE-sim poses here.** The evaluation found per-OSD epochs tore RBD images (6/6 W-in runs). Vlad adopted wall-numbered epochs: `rv_epoch_clock = wall`, build `rc-eval` `8fa1b44`, boundaries within the hosts' clock skew, ≤ 0.25 ms (PLAN, amendment 2026-12-07).
+
+- **The model's default is therefore aligned epochs:** one boundary for all objects.
+- **An option, `phase_spread = G` seconds,** models the `vault` clock mode. Each object's primary gets a random offset in U(0, G), and an incident is **torn** if any write to the attacked volume falls in [kE, kE + G) before it. The model reports the share of torn incidents. With G = 0 it is 0.
+
+### 1.6 Records and metadata
+
+Per configuration, the model reports:
+- records per epoch, in total, and live at t (both copies);
+- retained runs.
+
+**Metadata bytes per record, m_rec,** are not known yet. The parameter defaults to 0 and is reported separately: bytes are reported as data + R × m_rec. S6 calibrates m_rec from the disk scan's meta collection size. **[S]** RocksDB amplification is not modeled.
+
+### 1.7 Not modeled, by instruction or because out of scope
+
+- **failures and role changes:** the over-retention at a takeover is one object size per promoted OSD per epoch (RC §12);
+- **the chain rule**, which only matters after role changes;
+- **compression:** compressed data is copied into the record (P5 §4.4), but the cost in bytes is the same uncompressed;
+- **stray retention:** it needs rebalancing, which the traces don't have;
+- **fragmentation:** a performance cost, not a capacity cost;
+- **snapshot trims on ReplicaVault pools:** the B1 baseline runs on vanilla.
+
+---
+
+## 2. ReplicaVault, object workloads (IBM COS)
+
+Two variants. The trace is an S3-level trace, so `rgw` is the default.
+
+### 2.1 `rados`: one key = one RADOS object
+
+- **DELETE of an existing key:** retains its last known size × 2 copies, with vault time = the delete time.
+- **PUT over an existing key** is a `writefull` of the same RADOS object, which is an overwrite. It therefore follows the **epoch rule** of §1.1, not a per-PUT rule. Within one epoch, the key's epoch-start content is retained once, rounded to 4 KiB, whatever the number of PUTs. Later PUTs in the same epoch retain nothing more. A PUT that grows the object fills holes past size0, which retain nothing.
+
+  **This differs from CLAUDE-sim S2** ("A PUT over an existing key retains the old object's size × 2"). The epoch rule is what OW §1.1 and P5 §4.4 say the system does. CLAUDE-sim's rule is an upper bound, equal to the epoch rule when no key is PUT twice in one epoch. The model reports both, labelled. **Vlad: which one should the figures use?**
+- **Ranged writes:** follow §1.1, if the census finds any (`TRACES.md` §1.4).
+
+### 2.2 `rgw`: S3 objects over RGW
+
+- **Head and tail.** RGW stores the first part of an object in its head RADOS object and the rest in tail objects. Stripe size: `rgw_obj_stripe_size` = 4 MiB (`rgw.yaml.in`). *(inferred: head size = min(size, 4 MiB))*
+- **Unversioned DELETE:** removes the head at once, and sends the tails to RGW's garbage collection. GC removes them after `rgw_gc_obj_min_wait` = 2 h (`rgw.yaml.in`; PLAN §3). *(inferred from RGW's behavior in the eval; the exact path in `rgw_rados.cc` to be checked)*
+- **ReplicaVault retains:**
+  - **the head** at the delete, as a delete entry;
+  - **each tail** when GC removes it, 2 h later. In vanilla, the tail occupies the same space until then. So ReplicaVault's extra cost starts at GC time, and ends at GC + T.
+- **PUT over an existing key:**
+  - the head is overwritten in place, so the epoch rule applies;
+  - the old tails go to GC, and are retained from their removal.
+
+### 2.3 Live bytes in object traces
+
+An object that existed before the trace is known only once a request carries its size. Live bytes are therefore the sum of the last known sizes of the keys known to exist. **[S]** This is a lower bound, which makes every system's cost ratio an upper bound.
+
+---
+
+## 3. B1: scheduled in-cluster snapshots
+
+**Schedule.** Snapshots at times jI (RBD snapshot schedule; pool snapshots for librados pools), each kept for H, then trimmed (PLAN §2).
+
+**Copy-on-write cost.**
+- The first write to an object after a snapshot clones the object: `PrimaryLogPG::make_writeable` → `_make_clone` → `t->clone(coid, head)` (`PrimaryLogPG.cc:8513–8526, 8528ff`).
+- BlueStore's clone shares extents rather than copying them: `BlueStore::_clone` → `_do_clone_range` (`BlueStore.cc:18009–18029, 18093`), with `bluestore_clone_cow` default true.
+- So a snapshot pins only the blocks overwritten after it. The data unique to snapshot j is therefore the blocks that existed at jI and were overwritten (first time) in [jI, (j+1)I). **This is the same function R as §1.1, with E = I.**
+- Blocks overwritten later belong to a later snapshot's clone, or are shared.
+
+**Replication: × r = 3.**
+- The clone is an operation in the PG transaction (`t->clone`, `PrimaryLogPG.cc:8523`). ReplicatedBackend sends that transaction to every replica, which applies it.
+- So clone data is replicated like any object data, unlike ReplicaVault's vault (P5 §4.1 item 3).
+
+**Lifetime.**
+- Snapshot j's unique data is pinned from its first overwrite in [jI, (j+1)I) until jI + H, plus the trim time, which is not modeled **[S]**.
+- **Matching rule:** the oldest restorable state must be equally old.
+  - ReplicaVault restores epoch starts down to age T + E at most, because epoch k's record lives until (k+1)E + T.
+  - So B1 is matched with **H = T + E**. It is also reported at H = T.
+
+**Metadata:** clones per interval = objects that existed at jI and were written in the interval, × 3. Also reported.
+
+**Epoch-aligned B1** (PLAN §2) is the case I = E with the same phase: the same recovery point as ReplicaVault's overwrite rule.
+
+B1 for objects (pool snapshots): the same rule. A DELETE keeps the whole object in the snapshot clone, × 3, until trimmed.
+
+---
+
+## 4. B3: a separately administered copy, as built in the evaluation
+
+The eval's B3 design (B3V; PLAN §2):
+- **Pull, not push.** Node5 pulls everything, with credentials only on node5.
+- **RBD:** `rbd-mirror` in snapshot mode keeps only the newest mirror snapshot on the secondary. The non-primary image cannot be snapshotted (V1). So after each completed sync, a tool copies the **changed 4 MiB blocks** of the mirrored image into a separate node5-owned image, and snapshots that (B3V, "The RBD history tool").
+- **RGW:** `rclone` into a versioned Object Lock bucket (COMPLIANCE, 7 days).
+- **Raw RADOS:** a full `rados export` per checkpoint into that bucket.
+
+### 4.1 Block workloads
+
+**Secondary, baseline:** the mirrored image + the history image = **2 × live × r2**. Variant `b3_ideal`: 1 × live × r2 (a history kept in place, which 19.2.3 does not allow per V1). Both are reported.
+
+**Secondary, history:**
+- Per completed checkpoint j, the history image is rewritten for every 4 MiB object that changed since checkpoint j−1. Its snapshot then pins that object's previous content. The history tool writes whole 4 MiB blocks (B3V), so the granularity is the object:
+  - history_j = 4 MiB × |objects that existed at checkpoint j−1 and changed by checkpoint j|, kept for H, × r2.
+- Variant `b3_ideal`: block granularity, the same R as §1.1 with E = I, × r2.
+
+**Primary-side cost (B3 is not free for the source):**
+- The primary keeps its mirror snapshots, up to `rbd_mirroring_max_mirroring_snapshots` = 5 (`rbd.yaml.in`). In steady state, it holds the last synced mirror snapshot and the one being synced *(inferred)*.
+- Each pins copy-on-write data, × r = 3, as in §3, for about two intervals.
+- The model reports this as B3's extra bytes on the primary cluster.
+
+**Transfer and completion:**
+- **Transfer** for sync j = the blocks written in [s_{j−1}, s_j), counted once each, existing or new. s_j = jI is the source time, when the mirror snapshot is taken. **[S]** rbd-mirror's deep copy is assumed to send changed extents, not whole objects *(inferred; `b3_obj_xfer` sends whole objects, as a variant)*.
+- **Completion:** syncs form one fleet-wide FIFO queue on the shared link:
+  - sync j starts at max(s_j, c_{j−1});
+  - it completes at c_j = start + Σ_v bytes_{v,j} ÷ BW.
+- The model reports the backlog when it grows. **[S]** Per-image concurrency limits of rbd-mirror and per-volume completion order are not modeled. Every volume of a sync is treated as completing together.
+- **Checkpoint completion:** reading the image on node5 to copy changed objects is local to node5, and not modeled in time **[S]**.
+
+**The initial full copy** is assumed done before the trace **[S]**.
+
+### 4.2 Object workloads
+
+- **Baseline:** live × r2 in the locked bucket.
+- **History:** every version replaced or deleted since a checkpoint stays for the lock period H (7 days in the eval), × r2.
+- **Transfer per sync:** the bytes of keys PUT since the last sync, latest version only.
+- **Variant `rados`:** a full export per checkpoint (B3V, "Each checkpoint is a full export"), so the history = live × (H ÷ I) × r2.
+
+### 4.3 B0
+
+No history. Cost r × live. It is the reference for the "extra cost" columns.
+
+---
+
+## 5. Recovery point and loss, per incident
+
+**Incidents.**
+- Incident times τ are drawn uniformly over the measured period: 10,000 per volume and configuration, seeded. The attacked volume is drawn uniformly, or weighted by bytes (both reported).
+- **The recovery-point age is τ minus the source time of the newest restorable clean state.** That matches the evaluation's definition (PLAN §3).
+- Reported as median, 95th percentile and maximum, never at one phase.
+
+| System | Delete or image delete | Overwrite, truncate, zero (e.g. encryption) |
+|---|---|---|
+| RV | 0 (the entry holds the state just before the delete) | τ − kE, where τ ∈ epoch k. Restore applies the records newest first, down to epoch k's start (OW §1.3), so an attack spanning several epochs still restores to its first epoch's start |
+| B1 | τ − jI, newest snapshot with jI ≤ τ | same |
+| B3 | τ − s_j, newest sync with completion c_j ≤ τ | same |
+| B0 | ∞ (lost) | ∞ |
+
+**Lost legitimate data** (trace-dependent, unlike the recovery-point age):
+- For each incident, the unique bytes the volume wrote between the restored point and τ. These acknowledged writes are lost on restore.
+- This is the metric that tells the systems apart on real workloads: a quiet hour costs nothing whatever the recovery point.
+
+**Detection.**
+- An incident is restorable at detection time τ + d only if the restored state is still held:
+  - RV: epoch k's record expires at (k+1)E + T on each copy, so the catch condition is d < (k+1)E + T − τ, and RV restores from either copy;
+  - B1 and B3: the snapshot or checkpoint is younger than H at τ + d.
+- d is a parameter: 1 h, 4 d, 14 d (S5 uses the cited medians).
+
+**Freeze.** The freeze latency (policy re-read every 30 s, RC §7) is a few minutes at most. It is not modeled in time **[S]**, and the catch condition uses d as the freeze time.
+
+---
+
+## 6. Outputs per configuration
+
+Per volume and summed over the fleet:
+- **history bytes**, per system;
+- **total physical bytes:** live × r, plus history, plus B3's baseline on the secondary;
+- time series and **peak over the month**;
+- **cost ratio** = total physical ÷ live;
+- **records:** per epoch, in total, and live (RV);
+- **clones** (B1);
+- **bytes transferred per day** (B3), and its backlog;
+- **recovery-point age** and **lost legitimate bytes**: median, p95, max;
+- **the share of the fleet's history bytes from the top 1 %, 10 % of volumes**, so the dominant volumes are named.
+
+Implementation (for S3, stated so the model is checkable):
+1. One streaming pass splits each trace into per-volume binary files of writes (timestamp, offset, length), on `/data/fast`.
+2. Then, per volume and in parallel (40 threads), one C++ pass computes, for every period P in the union of epochs and intervals, per bucket: R (existing blocks first-written), unique blocks written, objects touched, objects created, and retained runs.
+3. Windows, copies and queues are applied afterwards in numpy, on these per-bucket series. Every system's bytes come from the same per-bucket counts, which is what makes the comparison exact.
+
+---
+
+## 7. Simplifications, all in one place
+
+1. **Pre-trace contents unknown:** `warm`, `lower` and `upper` modes, applied equally to all systems (§1.3).
+2. **Vault time = trace time:** no OSD downtime; the 0.999 rate is ignored (§1.4).
+3. **Release exactly at expiry:** the throughput is flagged, not modeled (§1.4).
+4. **Aligned epochs** (the adopted design), with an optional phase spread (§1.5).
+5. **Record metadata m_rec** unknown until S6. RocksDB amplification not modeled (§1.6).
+6. **Not modeled:** failures, role changes, the chain rule, compression, strays, fragmentation (§1.7).
+7. **RGW head and tail rules and GC timing** inferred, to check in the code (§2.2).
+8. **Object traces' live bytes** are a lower bound (§2.3).
+9. **B1:** trim time not modeled; H matched as T + E (§3).
+10. **B3:** fleet-wide FIFO sync queue; no rbd-mirror concurrency limits; extent-granular transfer assumed; the initial full copy is not modeled; local checkpoint time not modeled (§4.1).
+11. **Freeze latency** not modeled (§5).
+12. **No placement:** every system's cost is per object, × copies, so totals need no placement. Per-OSD peaks (the busiest OSD) are therefore **not** produced by this model. If Vlad wants them, add CRUSH-like placement by hashing objects to 8 OSDs (cheap).
+
+---
+
+## 8. Expected directions, stated before running
+
+Each is fixed now, so results cannot move it. "By construction" marks a direction the model makes true. Those are checks of the implementation, not findings.
+
+1. **By construction:** at I = E, the same phase and H = T + E, B1's history bytes are exactly 3/2 × ReplicaVault's (symmetric windows). Both pin the same blocks, from the first overwrite after the boundary until boundary + E + T, at 3 copies against 2. With H = T, B1 is below that ratio by up to one interval's bytes.
+2. **Asymmetric windows:** at T2 = T1/4 and T ≫ E, ReplicaVault's history bytes are about (1 + 1/4) ÷ 2 = 62.5 % of the symmetric case.
+3. **B3 always pays a full second copy:**
+   - its cost ratio is ≥ r + 2·r2 = 7 as built, and ≥ 5 for `b3_ideal`, at every interval;
+   - ReplicaVault's ratio is 3 + 2 × vault ÷ live.
+   - **Prediction:** fleet-wide, ReplicaVault costs less than B3 (as built and ideal) at every point of the sweep with T ≤ 7 d. That needs vault ≤ live. For ReplicaVault to lose, more than half the live data would have to be overwritten in a week, on both copies. Individual heavy-overwrite volumes may cross at T = 14 d and E ≤ 5 min. Those are named.
+4. **Recovery point:**
+   - ReplicaVault's delete recovery point is 0. Its overwrite recovery point is uniform on [0, E): median E/2, max E.
+   - B1's is uniform on [0, I).
+   - B3's is at least B1's at the same I, plus the transfer lag; its p95 exceeds 0.95 I whenever the backlog is non-zero.
+   - At E = I, ReplicaVault and B1 have identical overwrite recovery points, and ReplicaVault strictly better delete recovery points.
+5. **Epoch length:**
+   - Retained bytes per day are non-increasing in E for nested epochs (E' a multiple of E). Overwrites of the same block merge.
+   - Records per day fall roughly as 1/E for objects written in most epochs, and saturate at objects touched per day for E ≥ 1 d.
+   - The vault size is retained bytes per day × (T + about E/2), so for T = 1 h and E ≥ 6 h the lifetime term dominates and the vault *grows* with E.
+6. **Lost legitimate bytes** grow with E for ReplicaVault, and with I + lag for B3. At equal E = I, B3 loses at least as much as ReplicaVault, for overwrites.
+7. **Skew:** fleet-wide history bytes are dominated by a small share of volumes (expected: top 10 % ≥ 50 %). This is an expectation from published analyses of these traces, to be checked, not a claim.
+8. **B3 primary-side cost:** about two intervals of copy-on-write × 3. It is smaller than B1's at H ≫ I, but not zero, so "B3 costs nothing on the primary" is not claimed.
+9. **Object traces** (if they have destruction): the `rgw` variant costs ReplicaVault less than `rados` for keys PUT repeatedly within an epoch. B3's `rados` variant (full exports) costs far more than `rgw` for any H ÷ I > 1.
+
+---
+
+## 9. Decisions for Vlad
+
+1. **PUT over an existing key** (§2.1): the epoch rule (what the system does) or CLAUDE-sim's per-PUT rule (an upper bound)? I propose the epoch rule in the figures, with the per-PUT rule in a sensitivity row.
+2. **B1 matching:** H = T + E (equal oldest restorable state) as the main comparison, and H = T reported?
+3. **B3 as built** (two images on the secondary, 4 MiB-granular history) as the main comparison, with `b3_ideal` as the stronger variant? Rule 7 of the eval says to configure every baseline as strongly as is cheap. `b3_ideal` isn't possible on 19.2.3 per V1, so I'd show both.
+4. **The `warm` default** (first 7 days build the set of existing blocks; costs from day 8), with `lower` and `upper` as the bracket?
+5. **Per-OSD peaks** (§7 item 12): add hashed placement, or report only fleet and per-volume totals?
