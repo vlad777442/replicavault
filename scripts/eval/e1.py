@@ -530,14 +530,21 @@ def freeze_latency(t_set, timeout=180):
 
 # ------------------------------------------------------------------ restores
 
-def check(tag, actual, c, t, labels=("M0", "M1")):
-    exp = []
-    for l in labels:
-        exp += ["--expect", "%s=%s" % (l, P("%s-%s-%s.json" % (l, c, t)))]
+def destroyed_file(c, t):
+    """The destroyed objects' names: the target's M0 items, written once (used by the checks and by
+    the early-release manifest, which is built before any restore)."""
     destroyed = P("destroyed-%s-%s.json" % (c, t))
     if not os.path.exists(destroyed):
         m = json.load(open(P("M0-%s-%s.json" % (c, t))))
         json.dump(sorted(m["items"]), open(destroyed, "w"))
+    return destroyed
+
+
+def check(tag, actual, c, t, labels=("M0", "M1")):
+    exp = []
+    for l in labels:
+        exp += ["--expect", "%s=%s" % (l, P("%s-%s-%s.json" % (l, c, t)))]
+    destroyed = destroyed_file(c, t)
     r = wl("check", "--actual", actual, *exp, "--destroyed", destroyed, "--out", P("check-%s-%s-%s.json" % (tag, c, t)),
            check=False)
     return r.stdout.strip()[-300:]
@@ -1072,7 +1079,7 @@ def early_expect():
         args = ["expect", "--pool", nm("rv", t), "--kind", kind, "--s0", os.path.join(d, "s0.json"),
                 "--s1", os.path.join(d, "s1.json"), "--out", out]
         if kind != "retired":
-            args += ["--names", P("destroyed-rv-%s.json" % t)]
+            args += ["--names", destroyed_file("rv", t)]
         py("rv-early.py", *args)
         exps.append(out)
     return exps
