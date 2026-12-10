@@ -85,3 +85,28 @@
 - Unsized deletes: known bytes as the main number, imputed sizes reported alongside.
 - S4: options (a) and (b).
 - **Next: S3.** The block traces' S1 stats passes are still running (Alibaba about 2 h, Tencent about 4–5 h).
+
+## 2026-12-10 (evening): S3 under way
+
+**Tools.**
+- `blksplit`, `blksim` and `blkpost` for block traces; `objsim` and `objpost` for object traces.
+- Each is tested: `sim/tests/` holds a naive reference, a brute-force recomputation, direction 1 (exact by construction) and a hand-checked trace. All pass.
+
+**S1, block traces.**
+- Alibaba done (`TRACES.md` §2.3a): 94 % of block-writes are overwrites; the top 10 % of volumes write 89 % of the bytes.
+- Tencent's stats pass is still running.
+
+**S3 on the IBM study traces** (`sim/results/s3/ibm/`). Cost ratio = physical ÷ live, with E = I = 60 min and known sizes:
+
+| Trace | Live | Deleted/day | RV T = 1 d | B1 I = 60 | B3 rgw I = 60 | RV T = 7 d | B3 rgw T = 7 d |
+|---|---|---|---|---|---|---|---|
+| 058 | 70 TB | 7.3 TB | 3.21 | 3.04 | 5.03 | 4.20 | 5.15 |
+| 052 | 282 GB | 363 GB | 5.53 | 6.86 | 7.61 | 12.0 | 14.0 |
+| 094 | 38 GB | 0.8 GB | 3.04 | 3.05 | 5.04 | 3.08 | 5.08 |
+| 045 | 175 GB | 1.66 TB | **20.7** | 4.47 | 5.98 | **67.9** | 8.36 |
+| 083 | 59 TB | 192 GB | 3.01 | 3.01 | 5.01 | 3.03 | 5.02 |
+
+- **Churn buckets are where ReplicaVault loses on cost.** In 045, nearly every object is deleted within an hour of its PUT. ReplicaVault keeps all of them for the window, while B1 and B3 never capture an object that lives between two snapshots or syncs. That is the other side of RV's recovery point of 0 for deletes: B1 and B3 cannot restore those objects at all. The paper must show both sides.
+- The case for per-pool windows (short for churn pools) follows directly.
+- **075:** all 42 M deletes are of unsized keys, so its known-size ratio is 3.00 and only the imputed run says anything.
+- **The IBM traces last 7 days,** so a 14-day window never expires in them, and "steady" is not reached for T ≥ 7 d.
