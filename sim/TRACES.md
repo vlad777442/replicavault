@@ -46,6 +46,7 @@ The Alibaba tarball (181 GB gz, 751 GB raw) fits on `/data` compressed. It is st
 |---|---|---|---|
 | `IBMObjectStoreTrace002Part0.tgz` | 3,966,777 B (21.0 MB raw) | `3b45b8acfd4b4cafbd3564b88b679a7ce13a6345` | `1919170d9b5efcdced45c6e0b006d16631ff8dd8f7eaf5bdee16e7906cf65b74` |
 | `IBMObjectStoreTrace004Part0.tgz` | 178,736,219 B (711.5 MB raw) | `53f60c3521aa774a849cbc70c791011ea17b27b0` | `521b5dc291f60a5866ec799cff6bb7e1d18e038b245249f95eb2a58270859b0b` |
+| `IBMObjectStoreTrace001Part0.tgz` | 27,925,643 B (81.0 MB raw) | `4f93859f55fa170420251d193d48a240abb45c50` | `1f600e8c3ba21ab3dbd1c11ee8ce8eea5c7b7df5cbf804bd5d64655e3d543389` |
 | `README.txt` | 2,519 B | | |
 
 All are in `/data/traces/ibm-cos/`. The SHA-1 values are computed here; they have not yet been compared with IOTTA's published SHA-1s.
@@ -85,7 +86,13 @@ Malformed lines are counted and echoed, never dropped silently. It was checked o
 4. Ranged requests: GET only, or ranged writes too (multipart, ranged PUT)?
 5. The DELETEs of keys never seen before: an object that existed before the trace starts is known only once it is accessed, so destroyed bytes are a lower bound.
 
-### 1.4a Census of the first two traces (`ibmstat`, 2026-12-10)
+### 1.4a Census of the first traces (`ibmstat`, 2026-12-10)
+
+**Trace 001**, the first downloaded on this host, with IOTTA's per-trace script made for its IP. The scripts are kept in `/data/traces/ibm-cos/scripts/` and never in git, since they carry a session cookie. Its census:
+- 1,577,730 requests over 168.4 h, 1,085,293 keys;
+- 468,959 GETs (all ranged), 479,438 HEADs and 629,333 PUTs (50.1 GB);
+- **0 DELETEs**;
+- 5 PUTs over an existing key (358 KB destroyed).
 
 | | 002 | 004 |
 |---|---|---|
