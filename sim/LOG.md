@@ -74,3 +74,6 @@
 - **Decisions for Vlad:**
   - impute the sizes of unsized deleted keys, or keep the bytes as a lower bound?
   - the study set.
+- **Alibaba:** Vlad sent the OSS link from the survey.
+  - The link is kept out of git.
+  - The tarball is 194.3 GB. It is downloading as 8 parallel ranges at about 58 MB/s (one connection gave 12.8 MB/s), then the ranges are joined and checked against the README's MD5.

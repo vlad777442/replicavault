@@ -198,6 +198,7 @@ Applied to the 68 traces with destruction (`census.tsv`). "Written" is PUT + COP
 | Size | `alibaba_block_traces_2020.tar.gz` 181 GB, 751 GB uncompressed |
 | MD5 (README) | tarball `95780fc531a60fd4ca0513ef88ef469c`, `io_traces.csv` `c60dd8f771738d4d8df56271e56dd308`, `device_size.csv` `6641abe8a0f3625f13776120d2884e84` |
 | sha256 | computed on download |
+| Download | 2026-12-10, from the OSS link Vlad received after the survey; the link itself is kept out of git. 194,293,259,909 B, 8 parallel byte ranges joined (`/data/traces/alibaba/scripts/fetch.sh`), MD5 checked against the README |
 | Cite | J. Li, Q. Wang, P. P. C. Lee, C. Shi, "An In-Depth Analysis of Cloud Block Storage Workloads in Large-Scale Production", IEEE IISWC 2020; and the repository |
 
 ### 2.2 Schema (from the README)
