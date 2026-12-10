@@ -225,9 +225,40 @@ It was checked on hand-made input with known answers. On 20 M synthetic random l
 
 **The overwrite share is a lower bound.** A block written before 2020-01-01 is unknown to the trace, so its first write in the trace counts as new. `MODEL.md` §1.3 handles this with a warm-up period and a bracket.
 
+### 2.3a Results, all 1,000 volumes (2026-12-10)
+
+`blkstat -f ali`, streamed from the tarball: 2 h 39 min, 1.3 GB RSS. The table is in `sim/data/alibaba/vol_stats.tsv`, and the capacities in `sim/data/alibaba/device_size.csv` (both from the trace, small).
+
+| Fleet | Value |
+|---|---|
+| Requests | 20,232,973,351: 15.17 B writes, 5.06 B reads; 0 malformed |
+| Span | 31.00 days |
+| Bytes written / read | 497.9 TB / 177.6 TB |
+| Timestamp inversions within a volume | 0: the trace is sorted |
+| Requests past a volume's capacity | none |
+| Capacity, all volumes | 130.6 TB |
+| Write working set (unique 4 KiB blocks written) | 29.0 TB, 22 % of capacity |
+| **Overwrite share** (block-writes to a block already written in the trace) | **94.2 %** fleet-wide |
+| Write bytes from the top 1 % / 10 % of volumes | **52 % / 89 %** |
+| Volumes with no write | 3 |
+
+Per volume (percentiles 0, 10, 25, 50, 75, 90, 99, 100):
+
+| Metric | p0 | p10 | p25 | p50 | p75 | p90 | p99 | p100 |
+|---|---|---|---|---|---|---|---|---|
+| Write working set (GB) | 0 | 0.23 | 0.51 | 1.8 | 8.3 | 88 | 445 | 1,790 |
+| Overwrite share | 0 | 0.09 | 0.68 | 0.92 | 0.96 | 0.97 | 0.99 | 1 |
+| Write volume (GB/day) | 0 | 0.04 | 0.12 | 0.54 | 4.2 | 17 | 339 | 1,250 |
+| Working set ÷ capacity | 0 | 0.005 | 0.010 | 0.026 | 0.12 | 0.52 | 0.94 | 0.98 |
+
+**What this means for the model:**
+- **Overwrites dominate.** Most volumes rewrite a small working set many times, so B1's copy-on-write, B3's deltas and ReplicaVault's records all depend on how many of those rewrites fall in the same epoch or interval. That is the effect the epoch sweep measures.
+- **The fleet is very skewed.** Fleet totals will be dominated by about 10 volumes, so S3 reports them by name (`MODEL.md` §6).
+- **The working set is 2.6 % of capacity at the median.** The `upper` mode (every block of the capacity existed) is therefore a very loose bound for live bytes. For the cost ratio, the `warm` and `lower` modes' live bytes (blocks written in the trace) are a lower bound on what the volumes hold.
+
 ### 2.4 Volume selection
 
-All 1,000 volumes. If processing time unexpectedly forbids it, the fallback is a stratified sample:
+**All 1,000 volumes** (decided: the pass takes under 3 h). If processing time had forbidden it, the fallback is a stratified sample:
 - 4 × 4 strata: quartiles of write bytes per day × quartiles of overwrite share;
 - 25 volumes per stratum, drawn with a fixed seed;
 - the top 10 by write bytes always included, since they dominate fleet totals.
