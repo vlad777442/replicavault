@@ -122,6 +122,40 @@ Malformed lines are counted and echoed, never dropped silently. It was checked o
 
 **For S4:** 0 of 002's 119 deletes was followed by a request for the same key within the trace. That is expected in a log of successful requests only: a GET of a deleted key fails, and failures are not listed. **So "time to first miss" cannot be measured from these traces.** The README says only status-200 requests are kept, so a miss never appears. S4 needs another definition; options are in `LOG.md`.
 
+### 1.4b Census of all 98 traces (2026-12-10)
+
+**Download.** All 110 files (98 traces, four of them split into parts, 29.8 GB compressed, 28 GB on disk):
+- fetched on this host with the cookie of IOTTA's per-trace script for trace 001, reused for the other trace ids, with Vlad's approval (option A);
+- tested first: id 36314 returned trace 002, byte-identical (SHA-1 `3b45b8…`) to Vlad's browser download;
+- ids are 36308 + 3 × n, mapped to file names and sizes from the response headers (`/data/traces/ibm-cos/scripts/ibm-ids.txt`);
+- every file arrived at the size the server reported.
+
+IOTTA's published SHA-1s are not compared yet: the listing is behind the browser check. Vlad can copy a few from the "SHA-1 Checksum" action.
+
+**Census:**
+- `sim/scripts/ibm-census.sh`, which runs `ibmstat` on each trace with its parts concatenated in order;
+- 5 min 16 s on 16 processes;
+- table in `sim/data/ibm-cos/census.tsv`, one row per trace.
+
+| Fleet total | Value |
+|---|---|
+| Requests | 1,698,715,759 (README: about 1.6 billion) |
+| Malformed lines | 0 |
+| HEAD / GET / PUT / DELETE / COPY | 987.5 M / 418.0 M / 117.1 M / **149.3 M** / 26.8 M |
+| Traces with any destruction | **68 of 98** (DELETE or PUT/COPY over an existing key) |
+| Traces with ≥ 1,000 DELETEs | 36 |
+| Traces with ≥ 1,000 PUT/COPY over an existing key | 24 |
+| PUT/COPY over an existing key | 6.6 M |
+| Destroyed bytes, known sizes | 104.2 TB: deletes 76.0 TB, overwrites 28.2 TB |
+| Ranges on non-GET requests | 0 |
+
+**What the census adds to §1.4:**
+- **COPY** is a fifth method the README does not list: S3 server-side copy. It carries the destination key and its size, not the source. `ibmstat` treats a COPY onto an existing key as a PUT over it.
+- **37 % of all deletes (54.6 M) hit a key never seen with a size in the trace:** an object written before the trace and never read in it. Trace 075 alone has 42.3 M of them.
+  - Their bytes are unknown, so destroyed bytes are a lower bound, and counts of entries (ReplicaVault's records and metadata) are complete but bytes are not.
+  - Option: impute those sizes from the same trace's PUT size distribution, labelled as imputed. Vlad's call.
+- **Many traces are write-then-delete churn.** The share of written bytes destroyed is ≈ 1 in 045, 049, 050, 063, 069 and 070: nearly every object PUT is deleted within the week. ReplicaVault retains essentially everything such a bucket writes, for the window. These are the traces where its capacity cost is highest.
+
 ### 1.5 Selection rule (fixed now, applied after the census)
 
 - If the first trace has deletes or PUT-overs at a usable rate: run `ibmstat` on every trace that fits the disk (or on a candidate list from the IOTTA file sizes).
@@ -133,6 +167,24 @@ Malformed lines are counted and echoed, never dropped silently. It was checked o
 
   Each choice is recorded here with its numbers.
 - If none has deletes, S4 runs on PUT-over-existing events, labelled as such (CLAUDE-sim S4).
+
+### 1.5a Selection (2026-12-10, proposed; Vlad to confirm)
+
+Applied to the 68 traces with destruction (`census.tsv`). "Written" is PUT + COPY bytes.
+
+| Role | Trace | Requests | DELETEs | PUT/COPY over | Destroyed (known), per day | Destroyed ÷ written | Why |
+|---|---|---|---|---|---|---|---|
+| most destroyed bytes per day | **058** | 139.8 M | 1.32 M | 1.04 M | 10.2 TB | 0.83 | first by a factor of 6; 86 TB written in the week |
+| highest destroyed share | **052** | 0.63 M | 260,777 | 6 | 362 GB | 13.7 | deletes many objects from before the trace (rule deviation below) |
+| median by destroyed bytes per day | **094** | 0.46 M | 4,246 | 730 | 0.81 GB | 0.07 | 34th of 68 |
+| small, for quick checks | **002** | 0.38 M | 119 | 14 | 0.06 GB | 0.86 | 4 MB compressed; known answers |
+
+**Rule deviation, for Vlad.** Strictly, the highest share is trace **066** (23.1), not 052, but 066 has only 156 deletes and 1.5 GB written in a week. I chose 052, the highest share among traces with ≥ 1,000 destruction events. That threshold was not in the rule as written. Shares above 1 mean the trace deletes objects that existed before it began and were sized by a GET or HEAD.
+
+**Candidates worth adding,** if Vlad wants more than four:
+- **045** (11.6 M deletes, share 0.99): pure churn at scale;
+- **083** (6.6 M deletes + 2.2 M overwrites, but share 0.04): heavy destruction in a large, mostly live bucket;
+- **075** (42.3 M deletes of unsized keys): the record-count extreme.
 
 ## 2. Alibaba Cloud block traces
 

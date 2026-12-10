@@ -58,3 +58,19 @@
   - (c) Drop S4's time-to-first-miss figure, and keep only the share of deleted bytes held, against window length.
 
   I'd do (a) and (b), both labelled, and say plainly that the traces cannot show a real miss.
+
+## 2026-12-10 (later): all IBM traces fetched and counted; Tencent downloading
+
+- **IBM, option A** (the cookie of one per-trace script, reused; Vlad's approval). It was tested first: id 36314 returned trace 002, byte-identical to Vlad's download.
+- **All 110 files are here:** 98 traces, 29.8 GB.
+- **Census in 5 min** (`TRACES.md` §1.4b):
+  - 68 of 98 traces destroy data: 149 M DELETEs, 6.6 M overwrites, ≥ 104 TB destroyed;
+  - 37 % of the deletes hit keys of unknown size;
+  - COPY is a fifth method.
+- **Proposed study set:** 058, 052, 094, 002 (§1.5a), with one rule deviation (052 instead of 066) for Vlad to confirm.
+- **Tencent:** Vlad provided its per-trace script (part 001).
+  - All 216 hourly files (212.6 GB; the known missing hour) were mapped the same way.
+  - They are downloading to `/data/traces/tencent/`, one at a time.
+- **Decisions for Vlad:**
+  - impute the sizes of unsized deleted keys, or keep the bytes as a lower bound?
+  - the study set.
