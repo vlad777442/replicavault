@@ -31,3 +31,30 @@
    - IBM: one small trace first;
    - Alibaba: the survey link;
    - Tencent: optional.
+
+## 2026-12-10 (later): first IBM traces
+
+**The files.**
+- Vlad downloaded traces 002 and 004 and the README.
+- They arrived inside the repository (`./data/traces/ibm-cos/`), most likely through a relative path. I moved them to `/data/traces/ibm-cos/` and removed the empty directory, so nothing was committed.
+- Checksums are in `TRACES.md` §1.1a.
+- The README confirms the format: 98 traces and about 88 GB in total.
+
+**Census** (`TRACES.md` §1.4a):
+- **Deletes exist, but the rate varies widely.** 002 deletes 119 objects against 126 PUTs. 004 has 0 deletes in 9.9 M requests.
+- **PUT over an existing key is rare:** 14 and 2.
+- **Ranges appear on GETs only.**
+- **Selection needs the census of all 98 traces.**
+  - Proposal: Vlad fetches the whole set with IOTTA's Unix download script (≈ 88 GB; `/data` has 1.1 TB). I read the script first, then run `ibmstat` on all 98 and choose by §1.5.
+
+**Finding for S4: time to first miss is not observable in these traces.**
+- The README says only successful (HTTP 200) requests are listed. A GET of a deleted key fails, so it never appears.
+- Indeed 0 of 002's 119 deletes is followed by any request for the key.
+- Options, for Vlad:
+  - (a) **Predicted time to first miss.** For each deleted key with at least 2 GETs before its delete, take its own inter-GET gaps, and use the gap from its last GET as the estimate of when it would next have been read.
+    - It is labelled as a model.
+    - It covers only keys read at least twice before deletion.
+  - (b) **Age at deletion:** the time from a key's last access to its delete, and from its PUT to its delete. That measures how live deleted data was, not when a user would notice.
+  - (c) Drop S4's time-to-first-miss figure, and keep only the share of deleted bytes held, against window length.
+
+  I'd do (a) and (b), both labelled, and say plainly that the traces cannot show a real miss.

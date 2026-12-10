@@ -40,7 +40,24 @@ The Alibaba tarball (181 GB gz, 751 GB raw) fits on `/data` compressed. It is st
 | Cite | O. Eytan, D. Harnik, E. Ofer, R. Friedman, R. Kat, "It's Time to Revisit LRU vs. FIFO", HotStorage '20; and the SNIA IOTTA trace set |
 | Size, sha256 | not known until downloaded (§3) |
 
-### 1.2 Format (inferred, to be confirmed on the first file)
+### 1.1a Downloaded (2026-12-10, by Vlad, through the browser)
+
+| File | Size | SHA-1 (IOTTA's checksum) | sha256 |
+|---|---|---|---|
+| `IBMObjectStoreTrace002Part0.tgz` | 3,966,777 B (21.0 MB raw) | `3b45b8acfd4b4cafbd3564b88b679a7ce13a6345` | `1919170d9b5efcdced45c6e0b006d16631ff8dd8f7eaf5bdee16e7906cf65b74` |
+| `IBMObjectStoreTrace004Part0.tgz` | 178,736,219 B (711.5 MB raw) | `53f60c3521aa774a849cbc70c791011ea17b27b0` | `521b5dc291f60a5866ec799cff6bb7e1d18e038b245249f95eb2a58270859b0b` |
+| `README.txt` | 2,519 B | | |
+
+All are in `/data/traces/ibm-cos/`. The SHA-1 values are computed here; they have not yet been compared with IOTTA's published SHA-1s.
+
+**The README confirms the format of §1.2.** In particular:
+- the set is 98 traces, 1.6 billion requests, 342 million unique objects and about 88 GB;
+- each trace is one bucket, over the same week of 2019;
+- the request types are GET, PUT, HEAD and DELETE;
+- **only successful requests (HTTP 200) are listed;**
+- timestamps are ms from the start of collection.
+
+### 1.2 Format (confirmed by the README, 2026-12-10)
 
 `<timestamp_ms> REST.<METHOD>.OBJECT <object_id> [<size>] [<first_byte> <last_byte>]`, space-separated. Source: a third-party reader, `github.com/ds2-lab/infinibench`, `simulator/readers/ibm_object_store_reader.go`. That reader:
 - parses ms timestamps;
@@ -67,6 +84,36 @@ Malformed lines are counted and echoed, never dropped silently. It was checked o
 3. Object sizes.
 4. Ranged requests: GET only, or ranged writes too (multipart, ranged PUT)?
 5. The DELETEs of keys never seen before: an object that existed before the trace starts is known only once it is accessed, so destroyed bytes are a lower bound.
+
+### 1.4a Census of the first two traces (`ibmstat`, 2026-12-10)
+
+| | 002 | 004 |
+|---|---|---|
+| Requests | 376,495 | 9,924,707 |
+| Span | 168.4 h | 167.2 h |
+| Keys | 415 | 36,227 |
+| GET | 376,250 (all ranged) | 9,900,394 (all ranged) |
+| PUT | 126 (476 MB) | 24,313 (18.9 GB) |
+| HEAD | 0 | 0 |
+| **DELETE** | **119** | **0** |
+| DELETEs of keys known to exist | 97 (408 MB destroyed) | – |
+| DELETEs of keys first seen at the delete | 22 (size unknown) | – |
+| **PUT over an existing key** | **14** (16 KB destroyed) | **2** (27 MB) |
+| Ranges on non-GET requests | 0 | 0 |
+| Deletes later requested again | 0 of 119 | – |
+| PUT sizes | 4 B to 4 MiB; 91 of 126 at about 4 MiB | 4 KiB to 8 MiB, spread over the whole range |
+
+**Answers to §1.4:**
+1. **Deletes exist, but the rate varies between traces.**
+   - 002 deletes nearly everything it writes: 119 deletes against 126 PUTs, and 408 MB destroyed against 476 MB written.
+   - 004 has no delete at all, and almost no overwrite.
+   - Choosing the study traces therefore needs the census of the whole set.
+2. **PUT over an existing key is rare** in both: 14 and 2.
+3. **Object sizes:** from bytes to 8 MiB; the large ones are at most a few RADOS objects.
+4. **Ranges appear on GETs only.** The `ranged writes` rule of the model is moot for these two traces.
+5. **The 22 DELETEs of unseen keys in 002** destroy bytes the trace cannot size, so destroyed bytes are a lower bound (§2.3 of `MODEL.md`).
+
+**For S4:** 0 of 002's 119 deletes was followed by a request for the same key within the trace. That is expected in a log of successful requests only: a GET of a deleted key fails, and failures are not listed. **So "time to first miss" cannot be measured from these traces.** The README says only status-200 requests are kept, so a miss never appears. S4 needs another definition; options are in `LOG.md`.
 
 ### 1.5 Selection rule (fixed now, applied after the census)
 
