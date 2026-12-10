@@ -77,3 +77,11 @@
 - **Alibaba:** Vlad sent the OSS link from the survey.
   - The link is kept out of git.
   - The tarball is 194.3 GB. It is downloading as 8 parallel ranges at about 58 MB/s (one connection gave 12.8 MB/s), then the ranges are joined and checked against the README's MD5.
+
+## 2026-12-10 (later): STOP lifted. Vlad approved the model and all eight decisions as recommended
+
+- Recorded in `MODEL.md` §9, with hashed placement for per-OSD peaks in a new §7a.
+- **IBM study set:** 058, 052, 094, 002, plus 045, 083 and 075.
+- Unsized deletes: known bytes as the main number, imputed sizes reported alongside.
+- S4: options (a) and (b).
+- **Next: S3.** The block traces' S1 stats passes are still running (Alibaba about 2 h, Tencent about 4–5 h).

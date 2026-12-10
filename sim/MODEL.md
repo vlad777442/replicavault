@@ -1,6 +1,6 @@
 # Simulator model (S2) — for Vlad's approval
 
-Date: 2026-12-10. Status: **draft, not run on any trace.** No trace is downloaded yet (`TRACES.md` §0), so nothing here was tuned to data.
+Date: 2026-12-10. Status: **approved by Vlad on 2026-12-10, with all decisions of §9 as recommended.** Not yet run on any trace. No trace is downloaded yet (`TRACES.md` §0), so nothing here was tuned to data.
 
 The model says, as a function of a trace, what each system retains, what that costs in physical bytes, and what recovery point it gives. Every rule about ReplicaVault cites the report or code it comes from. Every simplification is marked **[S]** and listed again in §7.
 
@@ -274,9 +274,24 @@ Implementation (for S3, stated so the model is checkable):
 9. **B1:** trim time not modeled; H matched as T + E (§3).
 10. **B3:** fleet-wide FIFO sync queue; no rbd-mirror concurrency limits; extent-granular transfer assumed; the initial full copy is not modeled; local checkpoint time not modeled (§4.1).
 11. **Freeze latency** not modeled (§5).
-12. **No placement:** every system's cost is per object, × copies, so totals need no placement. Per-OSD peaks (the busiest OSD) are therefore **not** produced by this model. If Vlad wants them, add CRUSH-like placement by hashing objects to 8 OSDs (cheap).
+12. **Placement is hashed, not CRUSH** (§7a): it gives per-OSD peaks with the right copy counts, but not CRUSH's exact imbalance.
 
 ---
+
+## 7a. Placement, for per-OSD peaks (decision 5)
+
+- **Cluster:** config A of the evaluation: 8 OSDs on 4 hosts, 2 per host.
+- **Pool:** 128 PGs, size 3, failure domain host.
+- **Object → PG:** a seeded 64-bit hash of (volume, object index), or of the key for object traces, mod 128.
+- **PG → acting set:** a fixed, seeded draw of 3 OSDs on 3 distinct hosts, ordered. Rank 0 is the primary and rank 1 the retainer.
+- **Per system:**
+  - live data on all 3;
+  - ReplicaVault's copies on rank 0 (window T1) and rank 1 (T2);
+  - B1's clone data on all 3.
+- **The second cluster:** 4 OSDs, one host, size r2, failure domain OSD (the eval's node5).
+- **Output:** the busiest OSD's peak bytes over the month, per system, alongside the fleet totals.
+
+**[S]** This is hashing, not CRUSH: PG counts per OSD are balanced only statistically. The draw is fixed per seed and reported.
 
 ## 8. Expected directions, stated before running
 
@@ -304,10 +319,16 @@ Each is fixed now, so results cannot move it. "By construction" marks a directio
 
 ---
 
-## 9. Decisions for Vlad
+## 9. Decisions (Vlad, 2026-12-10: all as recommended)
 
-1. **PUT over an existing key** (§2.1): the epoch rule (what the system does) or CLAUDE-sim's per-PUT rule (an upper bound)? I propose the epoch rule in the figures, with the per-PUT rule in a sensitivity row.
-2. **B1 matching:** H = T + E (equal oldest restorable state) as the main comparison, and H = T reported?
-3. **B3 as built** (two images on the secondary, 4 MiB-granular history) as the main comparison, with `b3_ideal` as the stronger variant? Rule 7 of the eval says to configure every baseline as strongly as is cheap. `b3_ideal` isn't possible on 19.2.3 per V1, so I'd show both.
-4. **The `warm` default** (first 7 days build the set of existing blocks; costs from day 8), with `lower` and `upper` as the bracket?
-5. **Per-OSD peaks** (§7 item 12): add hashed placement, or report only fleet and per-volume totals?
+1. **PUT over an existing key:** the epoch rule (§2.1) in the figures; CLAUDE-sim's per-PUT rule as a sensitivity row, labelled as an upper bound.
+2. **B1 matching:** H = T + E (equal oldest restorable state) is the main comparison; H = T is also reported.
+3. **B3:** as built (two images on the secondary, 4 MiB-granular history) is the main comparison; `b3_ideal` is shown as the stronger variant, labelled as not possible on 19.2.3 (V1).
+4. **Pre-trace contents:** `warm` is the default (days 1–7 build the set of existing blocks; costs from day 8); `lower` and `upper` are the bracket.
+5. **Per-OSD peaks:** hashed placement is added (§7a).
+
+For the object traces and S4 (recorded here because they shape the model's inputs):
+
+6. **IBM study set:** 058, 052, 094, 002 (`TRACES.md` §1.5a), with 052 in place of 066 (≥ 1,000 destruction events). The optional additions 045, 083 and 075 are included as well.
+7. **Deletes of unsized keys:** known bytes are the main number (a lower bound). A second number imputes each unsized key's size by drawing from the same trace's PUT and COPY size distribution, with a fixed seed, labelled as imputed.
+8. **S4:** both (a) the predicted time to first miss, from each deleted key's own inter-GET gaps (keys with ≥ 2 GETs before the delete), and (b) the age at deletion (since the last access, and since the PUT). Both are labelled as what they are, and the report says plainly that a real miss is not observable in a log of successful requests only.

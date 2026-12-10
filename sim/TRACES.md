@@ -168,7 +168,7 @@ IOTTA's published SHA-1s are not compared yet: the listing is behind the browser
   Each choice is recorded here with its numbers.
 - If none has deletes, S4 runs on PUT-over-existing events, labelled as such (CLAUDE-sim S4).
 
-### 1.5a Selection (2026-12-10, proposed; Vlad to confirm)
+### 1.5a Selection (2026-12-10; **approved by Vlad**, with 045, 083 and 075 added)
 
 Applied to the 68 traces with destruction (`census.tsv`). "Written" is PUT + COPY bytes.
 
