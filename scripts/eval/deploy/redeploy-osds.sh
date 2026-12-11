@@ -2,15 +2,20 @@
 # Fresh OSDs, same MONs/MGRs/fsid (ground rule 6: no system inherits another's
 # fragmentation or vault). Deletes every pool (the .mgr pool comes back by itself), purges and
 # wipes every OSD, recreates them on the same devices with the current build and profile.
-#   redeploy-osds.sh --fsid <fsid> [--profile <profile>]
+#   redeploy-osds.sh --fsid <fsid> [--profile <profile>] [--build <build>]
+# --build switches every primary node's /opt/ceph to that build after the old OSDs are purged
+# and wiped, so no OSD store of one build is ever opened by another (RC_REPORT §8 rules 3-4,
+# which switch-build.sh enforces by refusing rc -> vanilla); the MONs restart one at a time on
+# it, the MGRs and the new OSDs start on it. The rc patches touch no MON or MGR code.
 set -euo pipefail
 . "$(dirname "$(readlink -f "$0")")/env.sh"
 . "$EVAL_DEPLOY/lib-osd.sh"
-FSID=; PROFILE=
-while [[ $# -gt 0 ]]; do case $1 in --fsid) FSID=$2; shift 2;; --profile) PROFILE=$2; shift 2;; *) die "usage";; esac; done
+FSID=; PROFILE=; BUILD=
+while [[ $# -gt 0 ]]; do case $1 in --fsid) FSID=$2; shift 2;; --profile) PROFILE=$2; shift 2;; --build) BUILD=$2; shift 2;; *) die "usage";; esac; done
 [[ -n $FSID ]] || die "--fsid required"
 check_fsid "$FSID"
 CONFIG=$(state_get config)
+if [[ -n $BUILD ]]; then for h in "${ALL_PRIMARY[@]}"; do on "$h" "test -x /opt/ceph-$BUILD/bin/ceph-osd" || die "$h: no /opt/ceph-$BUILD"; done; fi
 if [[ -n $PROFILE ]]; then "$EVAL_DEPLOY/set-profile.sh" --fsid "$FSID" --no-restart "$PROFILE"; fi
 del_pools() {
   ceph config set mon mon_allow_pool_delete true
@@ -32,6 +37,16 @@ done
 # the pools are deleted only after the purge (`osd purge` needs a MGR), with the MGRs stopped,
 # and the MGRs start after the new OSDs are up (RGW: the caller stops it).
 for h in "${MGR_HOSTS[@]}"; do on "$h" "systemctl stop rv-ceph@mgr.$h"; done
+if [[ -n $BUILD && $BUILD != $(state_get build) ]]; then
+  [[ -z $(ceph osd ls) ]] || die "OSDs left before the build switch: $(ceph osd ls | xargs)"
+  for h in "${ALL_PRIMARY[@]}"; do on "$h" "ln -sfn /opt/ceph-$BUILD /opt/ceph"; done
+  for h in "${MON_HOSTS[@]}"; do
+    on "$h" "systemctl restart rv-ceph@mon.$h"
+    for i in $(seq 1 60); do timeout 10 sudo /usr/local/bin/ceph quorum_status -f json 2>/dev/null | python3 -c "import json,sys;sys.exit('$h' not in json.load(sys.stdin)['quorum_names'])" 2>/dev/null && break; sleep 2; done
+  done
+  sudo sed -i "s/^build=.*/build=$BUILD/" "$STATE"
+  log "MONs on $BUILD; MGRs and new OSDs start on it"
+fi
 del_pools
 pids=()
 for h in "${OSD_HOSTS[@]}"; do

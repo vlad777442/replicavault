@@ -4,6 +4,7 @@
 #   E1_SET=s2 e1-batch.sh ...              a counted set: results/eval/e1/c1/s2/rN, tags c1rNs2
 #   E1_TAG_SUFFIX=b e1-batch.sh ...        a run redone after a failed attempt that reached B3
 #   E1_PHASE_SPAN=86400 e1-batch.sh ...    incident phase drawn over 24 h (B3's designated 24 h run)
+#   E1_VANILLA_B0=1 e1-batch.sh ...        the vanilla B0 confirmation run (vanilla build, B0 and B2 only)
 #                                          setup: node5's Object Lock buckets and checkpoints of
 #                                          the old tag stay, so the redo gets a new tag (c1r1b)
 # Stops (exit 1) when: the driver fails; RV fails a target where the criterion applies
@@ -18,7 +19,7 @@ for N in "$@"; do
   [[ -e $D ]] && { echo "r$N exists: not overwriting"; exit 1; }
   mkdir -p "$D"
   echo "=== r$N td=$TD $(date -u +%FT%TZ)"
-  $E python3 $RV_REPO/scripts/eval/e1.py run --run "$N" --td "$TD" --dir "$D" --tag-suffix "${E1_TAG_SUFFIX:-}" --set "${E1_SET:-}" ${E1_PHASE_SPAN:+--phase-span $E1_PHASE_SPAN} > "$D/driver.log" 2>&1
+  $E python3 $RV_REPO/scripts/eval/e1.py run --run "$N" --td "$TD" --dir "$D" --tag-suffix "${E1_TAG_SUFFIX:-}" --set "${E1_SET:-}" ${E1_PHASE_SPAN:+--phase-span $E1_PHASE_SPAN} ${E1_VANILLA_B0:+--vanilla-b0} > "$D/driver.log" 2>&1
   rc=$?
   tail -2 "$D/driver.log" | cut -c1-600
   [[ $rc == 0 && -f $D/judge.json ]] || { echo "STOP r$N: driver rc=$rc"; exit 1; }

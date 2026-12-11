@@ -177,3 +177,19 @@ start minus the restored checkpoint's source time) is what is reported. Only the
 this run is the 24 h point; the other rows are one extra run at a 24 h-wide phase, reported
 separately, not added to the counted runs. RV's pass/fail criterion applies (T_d = 1 h), and
 the batch stops on an RV failure as before.
+
+## The vanilla B0 confirmation run (2026-12-11)
+
+One run for campaign 1 (`results/eval/e1/c1/v/r1`, tag `c1r1v`, T_d = 1 h, phase drawn over 1 h
+as in the counted runs): `E1_SET=v E1_VANILLA_B0=1 e1-batch.sh 3600 1` (`e1.py --vanilla-b0`).
+- The run's redeploy switches the primary to the vanilla build (v19.2.3, c92aebb) and profile
+  `vanilla`: `redeploy-osds.sh --build vanilla --profile vanilla` purges and wipes the old OSDs
+  first, then switches `/opt/ceph` on every primary node, restarts the MONs one at a time, and
+  starts the MGRs and the new OSDs on it. No OSD store is ever opened by a build other than the
+  one that created it (RC_REPORT §8 rules 3-4). The rc patches change no MON or MGR code. Every
+  later run's redeploy returns to rc-eval and `rv-full-wallep` the same way, and checks it.
+- Copy `rv` only. Its targets carry B0's safeguards, as in every run; B0's result is what Ceph
+  still serves after the attack. B2's bucket and its RADOS bypass run as usual, an extra
+  build-independence check. No B1, B3, freeze or RV restore. RV's criterion does not apply.
+- The final deep fsck runs as in every run.
+- Expected: B0 loses every target, as on rc-eval; B2 loses its bucket.

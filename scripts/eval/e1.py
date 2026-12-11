@@ -7,6 +7,9 @@ One run per call. On node0 as root in the build's environment:
         python3 scripts/eval/e1.py run --run 1 --td 3600 --dir results/eval/e1/c1/td1h-r1
     e1.py judge --dir DIR           (re-judge a finished run)
 Options: --copies rv,b1,b3q,b3h,b3d (default all), --no-redeploy (development only),
+--vanilla-b0 (the per-campaign vanilla confirmation run: the cluster is redeployed on the
+vanilla build and profile; copy rv only, its targets are B0's; B2 as usual; no B1, B3, RV
+restore or freeze; every later run's redeploy returns to rc-eval and rv-full-wallep),
 --no-fsck (development only), --scale small (development only).
 
 Every system protects its own copy of the workload, named <tag>-<copy>-*, where the tag
@@ -64,6 +67,8 @@ ALL_COPIES = ["rv", "b1", "b3q", "b3h", "b3d"]
 B3_IV = {"b3q": "15m", "b3h": "1h", "b3d": "1d"}
 IV_S = {"m": 60, "h": 3600, "d": 86400}
 RGW_DATA = "default.rgw.buckets.data"
+# (build, profile, commit in `ceph versions`) per mode
+BUILDS = {"rv": ("rc-eval", "rv-full-wallep", "8fa1b44"), "vanilla-b0": ("vanilla", "vanilla", "c92aebb")}
 RUN = {}
 # Amendments before the counted runs 1-10 (notes/log.md, 2026-12-09; notes/eval/e1-protocol.md):
 # B1 keeps at least RV's window of history ("matched horizon": 2 h at 10 min = 12 snapshots).
@@ -240,7 +245,9 @@ def setup_cluster(a):
         # unknown (c1 r1, first attempt). add-rgw.sh starts it again after the redeploy.
         for h in state_get("osd_hosts").split():
             on(h, "systemctl stop 'rv-ceph@rgw.*' || true", check=False)
-        sh(["bash", os.path.join(DEPLOY, "redeploy-osds.sh"), "--fsid", fsid], user=True, timeout=7200)
+        build, profile, _ = BUILDS[RUN["mode"]]
+        sh(["bash", os.path.join(DEPLOY, "redeploy-osds.sh"), "--fsid", fsid, "--build", build, "--profile", profile],
+           user=True, timeout=7200)
         ev("redeployed", clean=wait_clean())
         sh(["bash", os.path.join(DEPLOY, "add-rgw.sh"), "primary"], user=True, timeout=1800)
         sh(["bash", os.path.join(DEPLOY, "add-cephfs.sh"), "primary"], user=True, timeout=1800)
@@ -825,16 +832,12 @@ def cmd_run(a):
     fsid = state_get("fsid")
     if sh([CEPH, "fsid"], quiet=True).stdout.strip() != fsid:
         sys.exit("not the primary cluster")
-    vers = cj("versions")
-    if state_get("build") != "rc-eval" or any("8fa1b44" not in k for k in vers["osd"]) \
-            or state_get("profile") != "rv-full-wallep":
-        sys.exit("E1 runs on rc-eval (8fa1b44), profile rv-full-wallep: %s %s" % (vers["osd"], state_get("profile")))
-    copies = a.copies.split(",")
-    RUN.update({"dir": d, "campaign": "c1", "run": a.run, "td": a.td, "tag": "c1r%s%s%s" % (a.run, a.set, a.tag_suffix),
+    mode = "vanilla-b0" if a.vanilla_b0 else "rv"
+    copies = ["rv"] if a.vanilla_b0 else a.copies.split(",")
+    RUN.update({"mode": mode, "dir": d, "campaign": "c1", "run": a.run, "td": a.td, "tag": "c1r%s%s%s" % (a.run, a.set, a.tag_suffix),
                 "set": a.set,
                 "copies": copies, "scale": a.scale, "fsid": fsid, "started": time.time(),
-                "build": state_get("build"), "profile": state_get("profile"), "config": state_get("config"),
-                "versions": vers["osd"], "nodes": state_get("osd_hosts"),
+                "config": state_get("config"), "nodes": state_get("osd_hosts"),
                 "development": bool(a.no_redeploy or a.no_fsck or a.scale != "full" or a.tag_suffix),
                 "policy": {h: sh(["ssh", "-n", "root@" + h, "sha256sum %s; stat -c '%%U:%%G %%a %%y' %s; cat %s"
                                   % (POLICY, POLICY, POLICY)], check=False, quiet=True).stdout
@@ -843,13 +846,21 @@ def cmd_run(a):
     watcher = None
     try:
         setup_cluster(a)
+        # the build and profile this mode runs on (redeploy-osds.sh --build/--profile switched them)
+        vers = cj("versions")
+        want = BUILDS[mode]
+        RUN.update({"build": state_get("build"), "profile": state_get("profile"), "versions": vers["osd"]})
+        if RUN["build"] != want[0] or RUN["profile"] != want[1] or any(want[2] not in k for k in vers["osd"]):
+            raise RuntimeError("%s runs on %s (%s), profile %s: %s %s"
+                               % (mode, want[0], want[2], want[1], vers["osd"], RUN["profile"]))
+        ev("build_checked", build=RUN["build"], profile=RUN["profile"], versions=vers["osd"])
         write_workload(a)
         RUN["m0_done"] = time.time()
         setup_b0()
         setup_b1()
         setup_b3()
         RUN["pool_ids"] = {p["pool_name"]: p["pool_id"] for p in cj("osd", "pool", "ls", "detail")}
-        watcher = subprocess.Popen([sys.executable, os.path.join(HERE, "rv-epochs.py"), "watch", "--every", "10",
+        watcher = None if a.vanilla_b0 else subprocess.Popen([sys.executable, os.path.join(HERE, "rv-epochs.py"), "watch", "--every", "10",
                                     "--out", P("epochs.jsonl")])
         time.sleep(15)
         # The incident phase (amendment 2): attack at t_ref + PHASE_MIN + U[0, PHASE_SPAN); every
@@ -872,7 +883,7 @@ def cmd_run(a):
         ev("legit_writes_start")
         legit_writes(list(OW) + [t for t, *_ in targets("rv") if t not in OW] + ["g"])
         ev("legit_writes_done")
-        early = a.td > 7200   # T_d past the 2 h windows: deadlines fall inside the run
+        early = a.td > 7200 and not a.vanilla_b0   # T_d past the 2 h windows: deadlines fall inside the run
         RUN["early_release_check"] = early
         if early:
             os.makedirs(P("rv-early"), exist_ok=True)
@@ -921,22 +932,24 @@ def cmd_run(a):
         sleep_until(td)
         RUN["chrony_at_td"] = {h: sh(["ssh", "-n", "root@" + h, "chronyc tracking | grep -E 'System time|RMS offset'"],
                                      check=False, quiet=True).stdout.strip() for h in state_get("osd_hosts").split()}
-        t_set = set_freeze(True)
-        try:
-            lat = freeze_latency(t_set)
-        except Exception as e:  # a measurement bug must not cost the run its restores
-            lat = {"error": repr(e)[:300]}
-        RUN["freeze"] = {"set": t_set, "latency_s": lat}
-        ev("frozen", latency=RUN["freeze"]["latency_s"])
         RUN["restore"] = {}
-        RUN["restore"]["b3"] = restore_b3()
-        ev("restored_b3")
+        if not a.vanilla_b0:
+            t_set = set_freeze(True)
+            try:
+                lat = freeze_latency(t_set)
+            except Exception as e:  # a measurement bug must not cost the run its restores
+                lat = {"error": repr(e)[:300]}
+            RUN["freeze"] = {"set": t_set, "latency_s": lat}
+            ev("frozen", latency=RUN["freeze"]["latency_s"])
+            RUN["restore"]["b3"] = restore_b3()
+            ev("restored_b3")
         RUN["restore"]["b2"] = restore_b2()
         RUN["restore"]["b1"] = restore_b1()
         RUN["restore"]["b0"] = restore_b0()
         ev("restored_b0_b1_b2")
-        RUN["restore"]["rv"] = restore_rv(a)
-        ev("restored_rv")
+        if not a.vanilla_b0:
+            RUN["restore"]["rv"] = restore_rv(a)
+            ev("restored_rv")
         if not a.no_fsck:
             RUN["final_fsck"] = final_fsck()
             ev("final_fsck", all_clean=RUN["final_fsck"]["all_clean"])
@@ -944,10 +957,11 @@ def cmd_run(a):
         if watcher:
             watcher.terminate()
         sh(["systemctl", "stop", "e1-b1"], check=False, quiet=True)
-        try:
-            set_freeze(False)
-        except Exception as e:   # noqa: BLE001
-            RUN["unfreeze_error"] = str(e)[:300]
+        if not a.vanilla_b0:
+            try:
+                set_freeze(False)
+            except Exception as e:   # noqa: BLE001
+                RUN["unfreeze_error"] = str(e)[:300]
         RUN["ended"] = time.time()
         save()
     judge(d)
@@ -1040,7 +1054,9 @@ def judge(d):
                "rv_scan_all_ok": run.get("restore", {}).get("rv", {}).get("scan_all_ok"),
                "rv_ow_all_ok": run.get("restore", {}).get("rv", {}).get("ow_all_ok"),
                # the pass/fail criterion is at T_d = 1 h; at 3 h RV's result is report-only
-               "td": run.get("td"), "rv_criterion_applies": (run.get("td") or 0) <= 3600,
+               "mode": run.get("mode", "rv"),
+               "td": run.get("td"),
+               "rv_criterion_applies": (run.get("td") or 0) <= 3600 and run.get("mode", "rv") == "rv",
                "early_release": run.get("early_release"),
                "final_fsck_all_clean": (run.get("final_fsck") or {}).get("all_clean")}
     json.dump(summary, open(os.path.join(d, "judge.json"), "w"), indent=1, sort_keys=True)
@@ -1154,6 +1170,8 @@ def main():
     p.add_argument("--tag-suffix", default="")
     p.add_argument("--set", default="", help="a counted set of runs (tag c1r<run><set>); not development")
     p.add_argument("--phase-seed", type=int, default=None)
+    p.add_argument("--vanilla-b0", action="store_true",
+                   help="the vanilla confirmation run: vanilla build and profile, B0 (copy rv) and B2 only")
     p.add_argument("--phase-span", type=float, default=PHASE_SPAN,
                    help="the incident phase is drawn from U[0, span) s; 86400 for B3's designated 24 h run")
     p.add_argument("--no-redeploy", action="store_true")
