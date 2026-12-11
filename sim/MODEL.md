@@ -382,3 +382,33 @@ The attack's bytes are retained at the epoch rule's resolution: the bytes destro
 **10.7 Traces.**
 - **Alibaba** is the main trace: 31 days, the only one long enough for d = 14 d.
 - **Tencent** (9 days) and the IBM traces (7 days) cannot hold a 14-day detection delay. IBM's mass delete is reported at d = 4 d only, if at all.
+
+---
+
+## 11. RGW object lifecycle, checked against the source (2026-12-11)
+
+This replaces the *inferred* markers of §2.2. Source: the Ceph v19.2.3 tag (`c92aebb`), read in a shallow clone outside the repository. Paths are under `src/`.
+
+**What an unversioned PUT over an existing key does:**
+
+1. **New tail objects, new names.** A new atomic upload gets a fresh random tail prefix, `"." + 32 random characters + "_"` (`rgw/driver/rados/rgw_obj_manifest.cc:239–247`, `create_begin`). The old version's tails are therefore never overwritten in place. Tails are striped at `rgw_obj_stripe_size` = 4 MiB (`rgw_putobj_processor.cc:313–319`; `common/options/rgw.yaml.in`).
+2. **The head is overwritten in place.** It is the same RADOS object, the bucket marker plus the key. The new first chunk is written with `write_full` (`rgw_rados.cc:3194–3197`, `Object::Write::_do_write_meta`).
+   - The head holds up to `rgw_max_chunk_size` = 4 MiB of data, when the placement keeps data inline (`rgw_putobj_processor.cc:300–310`). Otherwise it holds none.
+   - For ReplicaVault this is an overwrite: an epoch-start record (OW §1.1), merged per epoch as §2.2 assumes.
+3. **The old tails go to garbage collection.** After the new head is written, `complete_atomic_modification` collects every object of the old manifest except the head (`update_gc_chain`) and sends the chain to GC synchronously (`rgw_rados.cc:5378–5404`, called at `:3310`).
+   - If GC is not initialised, or enqueueing fails, the objects are removed inline at once instead (`:5391–5399`, `delete_objs_inline`).
+4. **When GC removes them.** An entry becomes eligible after `rgw_gc_obj_min_wait` = 2 h (`rgw_gc.cc:126`, `:137`). The GC processor runs every `rgw_gc_processor_period` = 1 h (`rgw_gc.cc:797`; defaults in `rgw.yaml.in`). Removal is therefore 2 to about 3 h after the PUT. §2.2 used 2 h.
+5. **How GC removes them.** Through `cls_refcount_put`. It removes the object (`cls_cxx_remove`) only when its reference list becomes empty (`rgw_gc.cc:684`; `cls/refcount/cls_refcount.cc:88–138`). `cls_cxx_remove` issues `CEPH_OSD_OP_DELETE` through `do_osd_ops` (`osd/objclass.cc:142–148`).
+
+**An unversioned DELETE:**
+- removes the head at once, through the `cls_rgw_remove_obj` method in the same op (`rgw_rados.cc:5718–5722`, `:5931`);
+- sends the tails to GC (`:5958`), as above.
+
+**ReplicaVault sees both kinds of removal.** It finds deletes in the ObjectStore transaction: `OP_REMOVE` of a head object, whatever client op caused it (`replicavault::deleted_heads`, `ceph-patch/rc/0001`; primary side, `ceph-patch/rc/0005`). A remove issued from a class method is therefore vaulted like a client delete.
+
+**Consequences for the model:**
+- **§2.2 holds.** Heads (≤ 4 MiB) follow the epoch rule. Every replaced version's tails are retained once each, from their GC removal until removal + T. This is the mechanism behind direction 9's failure on IBM 058 and 083.
+- **Two places where §2.2 is approximate. Both are now labelled; neither is changed in the results:**
+  - **Multipart objects:** all their data lives in part objects named by the upload id (`rgw_putobj_processor.cc:486`). The head holds none, so for them every byte is per-PUT tail. The model's head = min(size, 4 MiB) slightly understates their cost. The traces don't say which PUTs were multipart.
+  - **Shared tails:** a server-side COPY in the same placement shares tails by reference count. Deleting one of two copies removes nothing until the last reference goes (`cls_refcount.cc`). The model treats a COPY as new data, so it overstates retention for deletes of copied keys. IBM has 26.8 M COPYs (`TRACES.md` §1.4b).
+- **The GC delay:** with 2–3 h instead of 2 h, retention starts later but lasts the same T. Vault occupancy is unchanged, only shifted by up to 1 h.
