@@ -121,4 +121,4 @@
   - **Absolute cost is high on these block traces** (94 % overwrites, 21 TB/day written onto about 24 TB live). A 7-day window at E = 60 holds about 140 TB of vault for 24 TB live. The 1-day window costs 3.8 ×.
   - **The epoch is the lever on records.** At T = 14 d, E = 1 holds about 900 M live records; E = 60, about 120 M.
   - **Volume 61** (90th percentile of write bytes) shows how bursty one volume's vault is.
-  - **Concentration:** five volumes (225, 144, 58, 141, 107) hold most of the fleet vault; the top 10 % hold 92 %.
+  - **Concentration:** the top 1 % of volumes (10) hold 55 % of the fleet vault (T = 7 d, E = 60), and the top 10 % hold 92 %. The largest five are 225, 144, 58, 141 and 107.
