@@ -394,6 +394,7 @@ fi""" % {"tag": tag}, timeout=1800)
         if time.time() > end:
             raise RuntimeError("B3 first checkpoints missing: %s" % missing)
         time.sleep(20)
+    RUN["b3_first_checkpoints_at"] = time.time()
     ev("b3_first_checkpoints")
 
 
@@ -854,13 +855,16 @@ def cmd_run(a):
         # The incident phase (amendment 2): attack at t_ref + PHASE_MIN + U[0, PHASE_SPAN); every
         # legitimate write starts LEGIT_LEAD s before it; the overwrite attacks, then the rest.
         seed = a.phase_seed if a.phase_seed is not None else int.from_bytes(os.urandom(4), "big")
-        u = random.Random(seed).uniform(0, PHASE_SPAN)
+        span = a.phase_span
+        u = random.Random(seed).uniform(0, span)
         t_ref = time.time()
         t_att = t_ref + PHASE_MIN + u
         es = RUN["epoch_seconds"] = 600   # rv-full-wallep: rv_epoch_seconds = 600 (wall epochs)
-        RUN["phase"] = {"seed": seed, "u": u, "span": PHASE_SPAN, "t_ref": t_ref, "planned_attack": t_att,
+        RUN["phase"] = {"seed": seed, "u": u, "span": span, "t_ref": t_ref, "planned_attack": t_att,
                         "legit_lead": LEGIT_LEAD, "planned_phase_in_epoch": t_att % es,
-                        "planned_phase_in_15m": t_att % 900, "planned_phase_in_1h": t_att % 3600}
+                        "planned_phase_in_15m": t_att % 900, "planned_phase_in_1h": t_att % 3600,
+                        "planned_phase_in_1d": t_att % 86400,
+                        "planned_after_b3_first_checkpoints": t_att - RUN.get("b3_first_checkpoints_at", t_ref)}
         ev("phase_drawn", **RUN["phase"])
         sleep_until(t_att - LEGIT_LEAD)
         RUN["chrony_at_E"] = {h: sh(["ssh", "-n", "root@" + h, "chronyc tracking | grep -E 'System time|RMS offset'"],
@@ -1150,6 +1154,8 @@ def main():
     p.add_argument("--tag-suffix", default="")
     p.add_argument("--set", default="", help="a counted set of runs (tag c1r<run><set>); not development")
     p.add_argument("--phase-seed", type=int, default=None)
+    p.add_argument("--phase-span", type=float, default=PHASE_SPAN,
+                   help="the incident phase is drawn from U[0, span) s; 86400 for B3's designated 24 h run")
     p.add_argument("--no-redeploy", action="store_true")
     p.add_argument("--no-fsck", action="store_true")
     p = sp.add_parser("restore-rv")

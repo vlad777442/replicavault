@@ -162,3 +162,18 @@ and before any T_d = 3 h run. No pass/fail criterion changes.
 3. **A target whose attack Ceph refused** (B1's a1: `rbd rm` of an image with snapshots) is
    recorded as "attack refused by Ceph", not as a B1 restore.
 4. Counted runs 1-10 go to `results/eval/e1/c1/s2/` with tags `c1r<N>s2`.
+
+## B3's designated 24 h run (2026-12-11, Vlad: "run the B3 24 h designated run next")
+
+One run (D5), `results/eval/e1/c1/d24/r1`, tag `c1r1d24`, T_d = 1 h, every copy as in the
+counted runs (`E1_SET=d24 E1_PHASE_SPAN=86400 e1-batch.sh 3600 1`). The only change is the
+incident phase: the attack starts `t_ref + 300 s + U[0, 86400 s)` (`--phase-span 86400`), where
+`t_ref` follows the first checkpoint of every B3 target (the setup sync, B3 24 h's daily
+checkpoint). So the attack's phase is uniform over B3's 24 h interval. For RGW, RADOS and
+CephFS the next 24 h checkpoint comes 24 h after the setup sync (`b3-scheduler.py`); RBD's
+`rbd mirror snapshot schedule 1d` fires at 00:00 UTC, so an RBD target may hold a midnight
+checkpoint newer than the setup sync. Either way the measured recovery point (the attack
+start minus the restored checkpoint's source time) is what is reported. Only the b3d row of
+this run is the 24 h point; the other rows are one extra run at a 24 h-wide phase, reported
+separately, not added to the counted runs. RV's pass/fail criterion applies (T_d = 1 h), and
+the batch stops on an RV failure as before.
