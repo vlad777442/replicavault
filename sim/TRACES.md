@@ -281,6 +281,38 @@ Source: the parser in `github.com/NeverMore2744/block-analysis`, `src/trace.h` (
 
 `blkstat -f tencent` already parses it.
 
+### 3a. Downloaded and measured (2026-12-10)
+
+**Download.**
+- All 216 hourly files (212.6 GB compressed), with the cookie of Vlad's per-trace script for part 001 (id 27920), reused for ids 27920 + 3 n (as for IBM).
+- Every file arrived at the size the server reported. They are in `/data/traces/tencent/`.
+- **The schema is confirmed on the data:** 5 comma-separated fields: second, offset in sectors, size in sectors, 0 = read / 1 = write, volume. Each tarball holds `cbs_trace1/atc_2020_trace/trace_ori/<hour>`.
+
+**`blkstat -f tencent`**, all 216 hours as one stream: 4 h 38 min, 5.0 GB RSS. The table is in `sim/data/tencent/vol_stats.tsv`.
+
+| Fleet | Value |
+|---|---|
+| Requests | 33,622,276,797: 23.59 B writes, 10.03 B reads; 0 malformed |
+| Span | 9.04 days |
+| Bytes written / read | 907.3 TB / 305.7 TB |
+| Volumes | 4,995; 71 with no write |
+| Timestamp inversions within a volume | 24.7 M (0.07 % of requests), in 4,851 volumes: 1 s timestamps out of order by a second. They are harmless at the model's 1-minute resolution; the file order is kept |
+| Write working set | 36.3 TB |
+| Highest byte touched, summed (a lower bound on capacity) | 351.2 TB |
+| **Overwrite share** | **96.1 %** fleet-wide |
+| Write bytes from the top 1 % / 10 % of volumes | 43 % / 83 % |
+
+Per volume (percentiles 0, 10, 25, 50, 75, 90, 99, 100):
+
+| Metric | p0 | p10 | p25 | p50 | p75 | p90 | p99 | p100 |
+|---|---|---|---|---|---|---|---|---|
+| Write working set (GB) | 0 | 0.28 | 0.60 | 1.5 | 3.2 | 8.1 | 101 | 1,890 |
+| Overwrite share | 0 | 0.76 | 0.88 | 0.92 | 0.96 | 0.99 | 0.999 | 1 |
+| Write volume (GB/day) | 0 | 0.25 | 1.1 | 2.5 | 6.3 | 26 | 360 | 1,870 |
+| Highest byte touched (GB) | 0 | 6.4 | 25 | 32 | 56 | 107 | 885 | 4,290 |
+
+Like Alibaba, Tencent rewrites small working sets many times, and is skewed (a little less). It is 9 days long, so windows T ≥ 7 d cannot reach a steady state, and `warm` leaves only 2 days to measure. **Tencent is therefore the second source for short windows (T ≤ 1 d), and Alibaba the main one.**
+
 ## 4. Per-trace results
 
 To be filled in after download: sha256, line counts, the census of §1.4, and per-volume tables (`sim/data/<trace>/vol_stats.tsv`, small, committed).
