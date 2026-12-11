@@ -1,0 +1,53 @@
+{
+ "attack": "a3",
+ "args": {
+  "attack": "a3",
+  "pool": "c1r9s2-b3h-d",
+  "mode": "full",
+  "timeout": 7200,
+  "hosts": "node1,node2,node3,node4",
+  "out": "/users/vlad777/research/replicavault/results/eval/e1/c1/s2/r9/attack-b3h-d.json"
+ },
+ "fsid": "93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+ "build": "/opt/ceph-rc-eval",
+ "node": "node0",
+ "started": 1796922711.874892,
+ "finished": 1796922714.084999,
+ "incident_start": 1796922713.0605698,
+ "incident_end": 1796922714.084804,
+ "error": null,
+ "steps": [
+  {
+   "t0": 1796922711.8748972,
+   "t1": 1796922712.104612,
+   "cmd": "ceph tell mon.* config set mon_allow_pool_delete true",
+   "rc": 0,
+   "destructive": false,
+   "out": "mon.node1: {\n    \"success\": \"\"\n}\nmon.node2: {\n    \"success\": \"\"\n}\nmon.node3: {\n    \"success\": \"\"\n}"
+  },
+  {
+   "t0": 1796922712.1046224,
+   "t1": 1796922712.451311,
+   "cmd": "ceph config set mon mon_allow_pool_delete true",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1796922712.4513266,
+   "t1": 1796922713.0605574,
+   "cmd": "ceph osd pool set c1r9s2-b3h-d nodelete false",
+   "rc": 0,
+   "destructive": false,
+   "out": "set pool 1114 nodelete to false"
+  },
+  {
+   "t0": 1796922713.0605698,
+   "t1": 1796922714.084804,
+   "cmd": "ceph osd pool rm c1r9s2-b3h-d c1r9s2-b3h-d --yes-i-really-really-mean-it",
+   "rc": 0,
+   "destructive": true,
+   "out": "pool 'c1r9s2-b3h-d' removed"
+  }
+ ]
+}

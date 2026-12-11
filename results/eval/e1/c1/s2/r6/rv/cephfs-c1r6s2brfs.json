@@ -1,0 +1,114 @@
+{
+ "fs": "c1r6s2brfs",
+ "data_pool": "c1r6s2b-rfs-data",
+ "meta_pool": "c1r6s2b-rfs-meta",
+ "write_seconds": 2.829949140548706,
+ "seconds": 351.4641463756561,
+ "steps": [
+  {
+   "step": "pool c1r6s2b-rfs-meta",
+   "cmd": "/usr/local/bin/ceph osd pool create c1r6s2b-rfs-meta 16",
+   "rc": 0,
+   "seconds": 1.3346798419952393,
+   "out": "pool 'c1r6s2b-rfs-meta' created\n"
+  },
+  {
+   "step": "pool c1r6s2b-rfs-data",
+   "cmd": "/usr/local/bin/ceph osd pool create c1r6s2b-rfs-data 32",
+   "rc": 0,
+   "seconds": 1.0149571895599365,
+   "out": "pool 'c1r6s2b-rfs-data' created\n"
+  },
+  {
+   "step": "fs new",
+   "cmd": "/usr/local/bin/ceph fs new c1r6s2brfs c1r6s2b-rfs-meta c1r6s2b-rfs-data --force --recover",
+   "rc": 0,
+   "seconds": 0.5357728004455566,
+   "out": "new fs with metadata pool 984 and data pool 985\n"
+  },
+  {
+   "step": "fs fail",
+   "cmd": "/usr/local/bin/ceph fs fail c1r6s2brfs",
+   "rc": 0,
+   "seconds": 1.025278091430664,
+   "out": "c1r6s2brfs marked not joinable; MDS cannot join the cluster. All MDS ranks marked failed.\n"
+  },
+  {
+   "step": "table session",
+   "cmd": "cephfs-table-tool c1r6s2brfs:all reset session",
+   "rc": 0,
+   "seconds": 0.0659027099609375,
+   "out": "{\n    \"0\": {\n        \"data\": {},\n        \"result\": 0\n    }\n}\n\n"
+  },
+  {
+   "step": "table snap",
+   "cmd": "cephfs-table-tool c1r6s2brfs:all reset snap",
+   "rc": 0,
+   "seconds": 0.062174081802368164,
+   "out": "{\n    \"result\": 0\n}\n\n"
+  },
+  {
+   "step": "table inode",
+   "cmd": "cephfs-table-tool c1r6s2brfs:all reset inode",
+   "rc": 0,
+   "seconds": 0.05833578109741211,
+   "out": "{\n    \"0\": {\n        \"data\": {},\n        \"result\": 0\n    }\n}\n\n"
+  },
+  {
+   "step": "journal reset",
+   "cmd": "cephfs-journal-tool --rank=c1r6s2brfs:0 journal reset --force --yes-i-really-really-mean-it",
+   "rc": 0,
+   "seconds": 0.07550549507141113,
+   "out": "writing EResetJournal entry\n"
+  },
+  {
+   "step": "init",
+   "cmd": "cephfs-data-scan init --force-init --filesystem c1r6s2brfs",
+   "rc": 0,
+   "seconds": 0.07211661338806152,
+   "out": ""
+  },
+  {
+   "step": "scan_extents",
+   "cmd": "cephfs-data-scan scan_extents --filesystem c1r6s2brfs",
+   "rc": 0,
+   "seconds": 0.09306573867797852,
+   "out": ""
+  },
+  {
+   "step": "scan_inodes",
+   "cmd": "cephfs-data-scan scan_inodes --filesystem c1r6s2brfs",
+   "rc": 0,
+   "seconds": 0.1233987808227539,
+   "out": ""
+  },
+  {
+   "step": "scan_links",
+   "cmd": "cephfs-data-scan scan_links --filesystem c1r6s2brfs",
+   "rc": 0,
+   "seconds": 0.10413742065429688,
+   "out": ""
+  },
+  {
+   "step": "cleanup",
+   "cmd": "cephfs-data-scan cleanup --filesystem c1r6s2brfs",
+   "rc": 0,
+   "seconds": 0.12505841255187988,
+   "out": ""
+  },
+  {
+   "step": "joinable",
+   "cmd": "/usr/local/bin/ceph fs set c1r6s2brfs joinable true",
+   "rc": 0,
+   "seconds": 1.2085332870483398,
+   "out": "c1r6s2brfs marked joinable; MDS may join as newly active.\n"
+  },
+  {
+   "step": "mds active?",
+   "cmd": "/usr/local/bin/ceph fs status c1r6s2brfs",
+   "rc": 0,
+   "seconds": 0.4740333557128906,
+   "out": "c1r6s2brfs - 0 clients\n==========\nRANK  STATE   MDS  ACTIVITY  DNS  INOS  DIRS  CAPS  \n 0    failed                                        \n      POOL          TYPE     USED  AVAIL  \nc1r6s2b-rfs-meta  metadata  96.0k  2523G  \nc1r6s2b-rfs-data    data       0   2523G  \nSTANDBY MDS  \n   node3     \nMDS version: ceph version 19.2.3-24-g8fa1b44 (8fa1b4498c1d37530408bbc7c6e2891db2189c9b) squid (stable)\n"
+  }
+ ]
+}
