@@ -332,3 +332,53 @@ For the object traces and S4 (recorded here because they shape the model's input
 6. **IBM study set:** 058, 052, 094, 002 (`TRACES.md` §1.5a), with 052 in place of 066 (≥ 1,000 destruction events). The optional additions 045, 083 and 075 are included as well.
 7. **Deletes of unsized keys:** known bytes are the main number (a lower bound). A second number imputes each unsized key's size by drawing from the same trace's PUT and COPY size distribution, with a fixed seed, labelled as imputed.
 8. **S4:** both (a) the predicted time to first miss, from each deleted key's own inter-GET gaps (keys with ≥ 2 GETs before the delete), and (b) the age at deletion (since the last access, and since the PUT). Both are labelled as what they are, and the report says plainly that a real miss is not observable in a log of successful requests only.
+
+---
+
+## 10. S5: dynamic windows (added 2026-12-11, after the S2 approval; for Vlad to review)
+
+The rule is the one in CLAUDE-sim S5, proposal v5 §4.6 and RC_REPORT §9. These are the choices the instructions leave open. Each is marked **[S5]**.
+
+**10.1 Signal.**
+- **The implementable signal is chosen: what the OSD's counters can see.** RC §9 hook 3 keeps durable per-pool counters per vault hour. The signal at minute t is S(t) = (bytes retained by ReplicaVault in (t − H_d, t]) ÷ (the pool's live bytes at t).
+- **What counts as "retained" (blocks):** the epoch-start bytes of §1.1 at E = 60 min, i.e. the `ret` series. Overwrites of a block already retained in the same epoch are merged, as the vault does.
+- **S can exceed 100 %:** blocks are counted once per epoch, not once per horizon. **[S5]**
+- **Not modeled:** a "distinct blocks destroyed in the horizon" signal. It would need per-block state that the OSD does not keep.
+
+**10.2 Windows.**
+- **Levels:** k(t) = the number of thresholds ≤ S(u), maximised over u ≤ t (never shortens).
+- **Window:** W(t) = min(base · 2^k(t), cap). The same W applies to both copies (symmetric windows). **[S5]**
+- **Expiry follows the hook RC §9.1 provides:** expiry is recomputed from the policy at every pass, so an extension also lengthens entries already in the vault. A record of the epoch ending at e expires at x(e) = min{u ≥ e : u ≥ e + W(u)}. An entry that expired before an extension does not return.
+- **The signal is accumulated from the measured start:** day 8 in `warm`. **[S5]**
+
+**10.3 Pools.**
+- Volumes are assigned to pools of N ∈ {1, 10, 50} by a seeded random permutation. The last pool may be smaller.
+
+**10.4 Attacks.** Injected into the attacked pool's signal and vault, on one volume v (uniform among the pool's volumes with live data), at τ uniform in [start, M − 14 d]:
+- **full encryption:** live_v(τ) bytes destroyed at τ;
+- **intermittent encryption:** 10 % of each 1 MiB, so 0.1 × live_v(τ) at τ;
+- **slow drip:** X % of live_v(τ) per day, spread evenly over [τ, τ + d), for X ∈ {0.5, 2, 10}.
+
+The attack's bytes are retained at the epoch rule's resolution: the bytes destroyed in minute s belong to the epoch ending at e(s). **[S5]** Overlap with normal retention in the same epoch is ignored. This overstates the signal by at most one epoch of that volume's normal retained bytes.
+
+**10.5 Detection and metrics.**
+- **Detection delay d ∈ {4 d, 14 d}:**
+  - 4 d is the median ransomware dwell time in Sophos's IR cases (Sophos, *2025 Active Adversary Report*);
+  - 14 d is the global median dwell time for 2025 (Mandiant, *M-Trends 2026*).
+- **Catch rate:** the attack's bytes still held at τ + d, divided by the attack's bytes destroyed by then.
+- **False extensions:** level increases in pools with no attack, per pool per 30 days, and the share of pools ever extended.
+- **Capacity:** the fleet vault, both copies, averaged over [start + 14 d, M) (Alibaba: days 22–31). The same period is used for every configuration.
+
+**10.6 Configurations.**
+- base ∈ {1 h, 1 d}; H_d ∈ {7 d, 30 d}. The 30-day horizon is clipped to the trace: it is never full.
+- Thresholds, four sets:
+  - {5, 20, 50} %;
+  - {5, 20, 50, 100} %;
+  - {20, 50, 100, 200} %;
+  - {100, 200, 400, 800} %.
+- cap = min(base · 2^(number of thresholds), 14 d).
+- **Compared with fixed windows of 1 h, 1 d, 8 d and 14 d.** The fixed window at the cap is the upper bound.
+
+**10.7 Traces.**
+- **Alibaba** is the main trace: 31 days, the only one long enough for d = 14 d.
+- **Tencent** (9 days) and the IBM traces (7 days) cannot hold a 14-day detection delay. IBM's mass delete is reported at d = 4 d only, if at all.
