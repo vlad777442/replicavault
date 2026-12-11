@@ -158,3 +158,21 @@ Cost ÷ live, warm, at matched E = I:
 - ReplicaVault is the cheapest at every matched point with T ≤ 1 d, in all three modes (directions 1, 3, 4 and 6 held).
 - **Skew is a little lower than Alibaba's:** the top 10 % of volumes hold 76–77 % of the history, and the top 1 % 41–44 %. The largest are 12455, 22923, 13494, 1730 and 2313.
 - **Out of range, not failures:** direction 2 (0.99–1.00 in warm) and direction 8 (I = 1440) "fail" on Tencent only at T ≥ 7 d. With 9 days of trace and costs from day 8, nothing in those windows expires before the end. As decided in `TRACES.md` §3a, Tencent results are used for T ≤ 1 d only; the T ≥ 7 d rows stay in the JSON, unused.
+
+## 2026-12-11: per-volume S3 (`sim/results/s3/pervol/`)
+
+Each volume's own ReplicaVault cost, warm, E = 60, symmetric windows. Cost = (3 live + vault) / live.
+
+**Alibaba (T = 7 d is steady):**
+- **Seven volumes dominate:** 225, 144, 58, 141, 107, 178 and 52 each write 0.7–1.25 TB/day onto 350–420 GB of live data. Together they hold 48 % of the fleet vault, each at a cost of 18–30 × live at T = 7 d and 5.5–7.6 × at T = 1 d.
+- **The median volume** (live > 1 GB, n = 506) costs 3.34 × at T = 1 d and 5.04 × at T = 7 d; p90 is 4.29 and 11.0.
+- 29 % of volumes cost more than B3's floor of 7 × at T = 7 d.
+
+**Tencent (T ≤ 1 d is used):**
+- At T = 1 d, the median volume costs 3.83 ×, p90 5.25 ×, p99 12.4 ×.
+- **The largest vaults sit on large volumes:** 12455, 22923 and 13494 each have about 1.9 TB live and write 0.85–0.9 TB/day; they cost about 3.5 ×.
+- **The extreme ratios are small, write-heavy volumes:** 9850 writes 1.87 TB/day onto 22 GB (26.7 × at T = 1 d).
+
+**For the paper:**
+- A fleet-wide window is set by a handful of volumes that rewrite their working set several times a day.
+- Per-pool or per-volume windows (S5) would cut most of the fleet's cost while leaving the median volume's window long.
