@@ -383,6 +383,24 @@ The attack's bytes are retained at the epoch rule's resolution: the bytes destro
 - **Alibaba** is the main trace: 31 days, the only one long enough for d = 14 d.
 - **Tencent** (9 days) and the IBM traces (7 days) cannot hold a 14-day detection delay. IBM's mass delete is reported at d = 4 d only, if at all.
 
+**10.8 Two further rules (Vlad, 2026-12-11), on the same figures as the threshold rule.**
+- **Approval:** Vlad approved §10.1–10.7 as written on 2026-12-11. IBM stays in S4.
+- **The three rules:**
+  - **(a) Threshold rule:** §10.1–10.2.
+  - **(b) Relative to the pool's own history.**
+    - Hourly destroyed bytes (all kinds) D_h. Recent destruction R_w(h) = the sum of D over the last w hours.
+    - Baseline B(h) = the median of R_w over the hours [h − L, h − w], sampled hourly, with a floor of 0.1 % of the pool's live bytes. The floor stops an idle pool from triggering on any write.
+    - **The rule:** at the end of hour h, if R_w(h) ≥ k · max(B(h), floor), the windows jump to the cap (14 d) and never shorten.
+    - History counts from the trace start, as the counters run continuously. A trigger needs h ≥ L.
+    - **Sweep:** k ∈ {3, 10, 30}, w ∈ {1 h, 6 h}, L ∈ {3 d, 7 d}, base ∈ {1 h, 1 d}. **[S5]** The jump goes straight to the cap, not by doubling, so a base of 1 h can catch at d ≥ 4 d.
+  - **(b′) By kind.**
+    - The deletion signal (deletes, retired PGs, strays: the counters' delete kinds, RC §9.3) is separate from the overwrite signal.
+    - **Delete part:** windows jump to the cap when the deleted bytes over H_d = 7 d reach θ of live, θ ∈ {1, 5, 20} %.
+    - **Overwrite part:** either off, or rule (b) with k = 10, w = 6 h, L = 7 d.
+    - base ∈ {1 h, 1 d}.
+- **A sixth attack, image deletion:** the whole volume is deleted at τ (`rbd rm`, kind delete). It enters every rule's all-kinds signal, and (b′)'s delete signal.
+- **The Alibaba trace has no deletes and no discards** (`TRACES.md` §2.2). On it, the delete signal is zero without an attack, so (b′)'s delete part has **zero false extensions by construction**. Its real false-extension rate depends on how often a pool deletes legitimately, which this trace cannot show. The report says so; IBM's per-day delete fractions are given as context only.
+
 ---
 
 ## 11. RGW object lifecycle, checked against the source (2026-12-11)

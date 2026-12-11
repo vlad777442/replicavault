@@ -205,3 +205,48 @@ Each volume's own ReplicaVault cost, warm, E = 60, symmetric windows. Cost = (3 
 - Tencent (9 d) and IBM (7 d) are too short for d = 14 d. They are not run for S5 (MODEL §10.7).
 
 **STOP before S6:** S6 needs half a day of cluster time on the rc build, which Vlad schedules with the evaluation session. S7 (`SIM_REPORT.md`) follows S6.
+
+## 2026-12-11: Vlad's decisions; RGW source check; S5 rules (b) and (b′)
+
+**Decisions (Vlad):**
+1. **The S5 model is approved as written** (MODEL §10). Two rules are added before any conclusion: (b), relative to the pool's own history, and (b′), by kind (MODEL §10.8).
+2. **Presentation:** present (b) or (b′) if one of them gives a useful catch rate at a low false-extension rate. Otherwise present option (a): a limited result, plus per-pool fixed windows. Not (c).
+3. **S6:** after the evaluation's E1 config-A runs, before the redeploy for E2. Vlad confirms the slot.
+4. **RGW source check:** done (MODEL §11). The S6 add-on draft is `sim/s6/rgw-overwrite-check.md`.
+5. **Push `sim`:** attempted on 2026-12-11 and **failed**. This host has no GitHub credentials (no gh, no SSH key, no credential helper), so Vlad pushes from a machine that has them.
+6. **The experiment will be extended** (Vlad).
+7. **The root CLAUDE.md is renamed CLAUDE-eval.md** (`95c12f5`). References inside frozen files are unchanged.
+
+**RGW (MODEL §11):** confirmed in the v19.2.3 source.
+- A PUT over a key `write_full`s the head in place. The old version's tails, under a random per-upload prefix, go to GC: eligible after 2 h, processed hourly. GC removes them through `cls_refcount_put` → `cls_cxx_remove`.
+- ReplicaVault's delete hook reads the ObjectStore transaction (`OP_REMOVE`), so it retains these removals.
+- So direction 9's failure is real. Two approximations are now labelled: multipart objects (all data in tails) and COPY-shared tails (refcounted).
+
+**S5, three rules** (Alibaba, `warm` and `upper`, pools of 1, 10 and 50, 1,000 attacks per kind, plus the sixth attack, image deletion). Tests (brute force for all rules): PASS. Figures: `sim/figures/fig-se-{warm,upper}-N{1,10}-d{14,4}.pdf`.
+
+Best configurations with at most 10 % of pools extended without an attack. Catch rate at d = 14 d; the vault as a share of a fixed 14-day window's:
+
+| | N = 1 | N = 10 | N = 50 |
+|---|---|---|---|
+| `warm` | full 0.82, image deletion 0.80, intermittent 0.24, drip 0.09; 9 % extended; vault 12 % | full 0.16; 7 %; 9–16 % | full ≤ 0.12 |
+| `upper` | full 0.98, image deletion 0.99, intermittent 0.92, drip 0.04; 8 % extended; vault 10 % | full 0.64; 3 %; 9–15 % | full ≤ 0.07 |
+
+All of these are rule (b) with k = 30 and w = 1 h; L = 3 d and L = 7 d perform the same.
+
+**Rule (a), thresholds:** dominated, as before.
+
+**Rule (b), relative:**
+- **Useful only per image.** It catches sudden attacks (full encryption, image deletion) on single-volume pools. Each pool's own trailing median absorbs heavy legitimate churn.
+- **It cannot catch slow drips.** A drip doesn't spike, by design.
+- **Pools of 10 or more:** its points lie on the diagonal (catch rate ≈ share of pools extended without an attack). What it catches there comes from false extensions, not detection: the attack is diluted below the pool's own variation.
+
+**Rule (b′), by kind:**
+- **Delete signal:** it catches image deletion at N = 1 every time (`warm` and `upper`), and 58 % / 32 % / 20 % at N = 10 for θ = 1 / 5 / 20 %.
+- **Its zero false extensions on Alibaba hold only because the trace contains no deletes.** For context, six of the seven IBM buckets delete more than 20 % of their live data within 7 days (from 15 % in 094 up to 66 × live in 045; 083: 2 % known). So on object pools, a delete signal would extend most of them.
+- **Its overwrite part** is rule (b) and behaves as above.
+
+**Assessment for Vlad (the call is his):**
+- **Rule (b) meets "a useful catch rate at a low false-extension rate" only at the granularity of one RBD image,** and only for sudden destruction. It catches about 80–98 % of full encryptions and image deletions, with 8–9 % false extensions, at 10–18 % of a fixed 14-day window's capacity.
+- **That granularity is a design change.** RC §9's counters are per pool, so the rule needs per-image counters, or one pool per image. The prefix of an RBD object's name identifies its image, but the OSD does not count per prefix today.
+- **For multi-image pools**, the result is (a): limited, plus per-pool fixed windows.
+- **A possible framing:** "relative per-image extension catches sudden destruction cheaply; slow destruction needs a fixed window as long as the detection delay."
