@@ -122,3 +122,21 @@
   - **The epoch is the lever on records.** At T = 14 d, E = 1 holds about 900 M live records; E = 60, about 120 M.
   - **Volume 61** (90th percentile of write bytes) shows how bursty one volume's vault is.
   - **Concentration:** the top 1 % of volumes (10) hold 55 % of the fleet vault (T = 7 d, E = 60), and the top 10 % hold 92 %. The largest five are 225, 144, 58, 141 and 107.
+
+## 2026-12-10 (night): the expected directions of MODEL §8, checked
+
+`sim/scripts/check_directions.py`; the outputs are in `sim/results/s3/directions-alibaba-{warm,lower,upper}.txt`. Section 8 is unchanged; the outcomes are recorded here.
+
+| # | Outcome |
+|---|---|
+| 1 | **Held, exactly** (by construction): B1/RV = 1.500000000000 at all 12 matched points |
+| 2 | **Held:** asymmetric/symmetric = 0.623–0.628 (predicted about 0.625) |
+| 3 | **Held:** B3's floor is 7.14 as built and 5.06 ideal, and RV < B3 at every matched point with T ≤ 7 d. **But the stated reason was wrong:** vault ≤ live does not hold (5.8 × live at E = 60, T = 7 d). RV still wins because B3's history grows with the same overwrites |
+| 4 | **Held:** RV and B1 medians are E/2; B3's median is above B1's, and its p95 is above 0.95 I |
+| 5 | **Partly held:** at T = 1 h the vault grows with E once E ≥ 6 h. **Records fall much more slowly than 1/E** (×7.6 from E = 1 to 60 min at T = 7 d, not ×60): most objects are not written in most short epochs, so the prediction's own condition does not hold fleet-wide. The figure reports the measured curve |
+| 6 | **Held:** at E = I, B3 loses more legitimate bytes than RV, at every interval |
+| 7 | **Held:** the top 10 % of volumes hold 92 % of the history |
+| 8 | **Held:** B3's primary-side snapshot bytes are non-zero but well below B1's history |
+| 9 | **Failed for IBM 058 and 083.** The RGW variant costs *more* than RADOS there: 19.5 TB against 14.5 TB of vault for 058 at T = 1 d. Each PUT over a large key sends the old version's tail objects to GC, and ReplicaVault retains each one, once per PUT, not once per epoch. In 058, PUTs over existing keys destroy 20.9 TB counted per PUT; under the RADOS epoch rule that merges to 1.8 TB. B3's full RADOS exports cost far more than `rgw` everywhere, as predicted |
+
+**For the paper (D9):** on RGW, ReplicaVault's epoch merging applies only to heads (≤ 4 MiB). Frequently rewritten large objects keep every version's tails for the window, like versioning. This rests on the inferred RGW delete/GC path (MODEL §2.2), which should be confirmed against `rgw_rados.cc` or in S6.
