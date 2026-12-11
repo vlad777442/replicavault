@@ -404,4 +404,5 @@ def per_osd(simdir, M, start, mode, phase, pidx):
     return out
 
 
-main()
+if __name__ == "__main__":
+    main()

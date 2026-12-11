@@ -110,3 +110,15 @@
 - The case for per-pool windows (short for churn pools) follows directly.
 - **075:** all 42 M deletes are of unsized keys, so its known-size ratio is 3.00 and only the imputed run says anything.
 - **The IBM traces last 7 days,** so a 14-day window never expires in them, and "steady" is not reached for T ≥ 7 d.
+
+## 2026-12-10 (night): Alibaba S3 and figures S-A to S-D
+
+- **Tencent S1 done** (`TRACES.md` §3a): 33.6 B requests, 9.04 days, 96 % overwrites. Tencent is the second source for T ≤ 1 d only (9 days of trace). Its split is running, on `/data`.
+- **Alibaba:** split (2 h 12 min, 0 malformed lines), `blksim` (9 min, 997 volumes), `blkpost` in three modes (7 min). Per-volume writes, working sets and objects agree with `blkstat`, and the figure series agree with the JSON exactly.
+- **Figures** in `sim/figures/`: S-A (cost against median and p95 overwrite recovery point, T = 7 d; also for lower and upper), S-B (vault over the trace), S-C (records and bytes against the epoch), S-D (S4 CDFs).
+- **Results:**
+  - **Matched recovery point (60 min, T = 7 d, warm):** RV costs 8.4 × live, 6.4 × with asymmetric windows. B1 costs 11.0 ×, B3 as built 16.4 ×, B3 ideal 10.4 ×. RV is the cheapest at every matched recovery point, in all three modes.
+  - **Absolute cost is high on these block traces** (94 % overwrites, 21 TB/day written onto about 24 TB live). A 7-day window at E = 60 holds about 140 TB of vault for 24 TB live. The 1-day window costs 3.8 ×.
+  - **The epoch is the lever on records.** At T = 14 d, E = 1 holds about 900 M live records; E = 60, about 120 M.
+  - **Volume 61** (90th percentile of write bytes) shows how bursty one volume's vault is.
+  - **Concentration:** five volumes (225, 144, 58, 141, 107) hold most of the fleet vault; the top 10 % hold 92 %.
