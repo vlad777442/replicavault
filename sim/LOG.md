@@ -140,3 +140,21 @@
 | 9 | **Failed for IBM 058 and 083.** The RGW variant costs *more* than RADOS there: 19.5 TB against 14.5 TB of vault for 058 at T = 1 d. Each PUT over a large key sends the old version's tail objects to GC, and ReplicaVault retains each one, once per PUT, not once per epoch. In 058, PUTs over existing keys destroy 20.9 TB counted per PUT; under the RADOS epoch rule that merges to 1.8 TB. B3's full RADOS exports cost far more than `rgw` everywhere, as predicted |
 
 **For the paper (D9):** on RGW, ReplicaVault's epoch merging applies only to heads (≤ 4 MiB). Frequently rewritten large objects keep every version's tails for the window, like versioning. This rests on the inferred RGW delete/GC path (MODEL §2.2), which should be confirmed against `rgw_rados.cc` or in S6.
+
+## 2026-12-11: Tencent S3 (T ≤ 1 d)
+
+- **Runs:** `blksplit` 3 h 26 min (33.6 B lines, 0 malformed, 702 records 1 s before the base clamped to 0); `blksim` 1 h 22 min (4,924 volumes with writes); `blkpost` 11 min.
+- **Checks:** every volume's writes and working set agree with `blkstat`.
+- **Upper bound:** Tencent publishes no device sizes, so `upper` uses each volume's highest byte touched, rounded to 4 KiB (a lower bound on capacity). That makes `upper` here a lower bound on the true `upper` cost ratio's denominator.
+
+Cost ÷ live, warm, at matched E = I:
+
+| | RV | RV asym | B1 | B3 as built | B3 ideal |
+|---|---|---|---|---|---|
+| T = 1 h, E = I = 60 | 3.07 | 3.06 | 3.11 | 7.82 | 5.18 |
+| T = 1 d, E = I = 60 | 3.85 | 3.57 | 4.28 | 13.91 | 5.92 |
+| T = 1 d, E = I = 1440 | 3.46 | 3.39 | 3.69 | 7.81 | 5.64 |
+
+- ReplicaVault is the cheapest at every matched point with T ≤ 1 d, in all three modes (directions 1, 3, 4 and 6 held).
+- **Skew is a little lower than Alibaba's:** the top 10 % of volumes hold 76–77 % of the history, and the top 1 % 41–44 %. The largest are 12455, 22923, 13494, 1730 and 2313.
+- **Out of range, not failures:** direction 2 (0.99–1.00 in warm) and direction 8 (I = 1440) "fail" on Tencent only at T ≥ 7 d. With 9 days of trace and costs from day 8, nothing in those windows expires before the end. As decided in `TRACES.md` §3a, Tencent results are used for T ≤ 1 d only; the T ≥ 7 d rows stay in the JSON, unused.
