@@ -176,3 +176,32 @@ Each volume's own ReplicaVault cost, warm, E = 60, symmetric windows. Cost = (3 
 **For the paper:**
 - A fleet-wide window is set by a handful of volumes that rewrite their working set several times a day.
 - Per-pool or per-volume windows (S5) would cut most of the fleet's cost while leaving the median volume's window long.
+
+## 2026-12-11: S5, dynamic windows (`sim/results/s5/`, figure S-E)
+
+**Model:** `MODEL.md` §10, written after the S2 approval and **for Vlad to review**.
+- The signal is the implementable one, built from the OSD's counters: bytes retained in H_d ÷ the pool's live bytes.
+- k thresholds double the window, which never shortens. An extension also lengthens entries already in the vault (RC §9.1).
+- Detection delays: 4 d (Sophos, 2025 Active Adversary Report, ransomware IR median) and 14 d (Mandiant, M-Trends 2026, global median).
+- **Tests:** `sim/tests/test_s5.py` checks `expiry()` and `window_series()` against brute force: PASS. The fixed-window fleet vault equals blkpost's, to the ratio 1.0000.
+
+**Runs:** Alibaba, `warm` and `upper` (denominator = stored data written since the trace start, or device capacity: a bracket); pools of 1, 10 and 50; 1,000 attacks per kind; about 110 s each.
+
+**Results:**
+- **Normal traffic alone extends most pools.** With thresholds of 5–50 %, 79–100 % of pools are extended in `warm`, and 50–100 % in `upper`. Even 100–800 % extends 5–15 % of pools in `upper` and 67–90 % in `warm`. Alibaba volumes retain several times their live data per week (in `warm`, the median volume's peak 7-day fraction is 215 %).
+- **The extended pools are the heavy-churn ones, which dominate the vault** (S3 per-volume table). So whenever the rule catches attacks, it costs close to a fixed window at its cap.
+- **A base of 1 h never catches anything at d ≥ 4 d.** Its cap, 8–16 h, is shorter than the detection delay. Any rule whose cap is below d cannot catch, whatever its signal.
+- **The best dynamic case:** `upper`, N = 1, base 1 d, thresholds 5-20-50-100 %. It catches 100 % of full encryptions at d = 14 d with a 256 TB vault, against 295 TB for a fixed 14-day window: 13 % less. But it catches only 5 % of intermittent encryption and 27 % of a 2 %/day drip at 14 d: 10 % encryption crosses one threshold, which is one doubling, too short.
+- **Dilution:** at N = 50, full encryption at d = 4 d is caught 75 % of the time (`upper`, thresholds 5-20-50), against 100 % at N = 1. The catches at N = 50 come mostly from false extensions.
+- **Of 960 dynamic points** (modes × N × attacks × delays), 14 sit above the fixed-window curve, all by small margins (the largest is the 13 % case above).
+
+**Conclusion for Vlad (a recommendation; the call is his):**
+- On this trace, **the deletion-driven rule as specified does not separate attacks from normal churn.** The fraction normalised by live data is high for legitimate heavy writers, and an attack on a quiet volume inside a pool is diluted.
+- It buys at most about 13 % capacity against a fixed window at the cap, and only for full encryption on single-volume pools.
+- Options, not built:
+  1. normalise against the pool's own history: an anomaly on the rate, not an absolute fraction;
+  2. a signal of distinct blocks destroyed in the horizon, which an OSD cannot compute today;
+  3. present dynamic windows in the paper as a negative or limited result, and recommend per-pool fixed windows: short for heavy-churn pools, the detection delay for the rest (S3 per-volume table).
+- Tencent (9 d) and IBM (7 d) are too short for d = 14 d. They are not run for S5 (MODEL §10.7).
+
+**STOP before S6:** S6 needs half a day of cluster time on the rc build, which Vlad schedules with the evaluation session. S7 (`SIM_REPORT.md`) follows S6.
