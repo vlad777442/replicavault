@@ -29,9 +29,10 @@ j = json.load(open(sys.argv[1]))
 why = []
 if j.get("rv_criterion_applies") and not j.get("rv_all_pass"):
     why.append("RV target failed: %s" % [t for t, v in j["rv_verdict"].items() if not v["ok"]])
-if not j.get("rv_scan_all_ok") or not j.get("rv_ow_all_ok"):
+rv = j.get("mode", "rv") == "rv"   # the vanilla B0 run has no RV restore
+if rv and (not j.get("rv_scan_all_ok") or not j.get("rv_ow_all_ok")):
     why.append("RV export incomplete (tool)")
-if not j.get("rv_fsck_all_clean") or j.get("final_fsck_all_clean") is False:
+if (rv and not j.get("rv_fsck_all_clean")) or j.get("final_fsck_all_clean") is not True:
     why.append("fsck not clean")
 er = j.get("early_release")
 if er is not None and not er.get("no_early"):
