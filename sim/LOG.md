@@ -250,3 +250,16 @@ All of these are rule (b) with k = 30 and w = 1 h; L = 3 d and L = 7 d perform t
 - **That granularity is a design change.** RC §9's counters are per pool, so the rule needs per-image counters, or one pool per image. The prefix of an RBD object's name identifies its image, but the OSD does not count per prefix today.
 - **For multi-image pools**, the result is (a): limited, plus per-pool fixed windows.
 - **A possible framing:** "relative per-image extension catches sudden destruction cheaply; slow destruction needs a fixed window as long as the detection delay."
+
+## 2026-12-11: Vlad's decisions on presentation and S6; S7 drafted
+
+**Decisions (Vlad):**
+- **Push:** done by Vlad.
+- **Dynamic windows:** option (a) for the system: per-pool fixed windows, sized from the per-volume costs. Rule (b) with per-image counters is reported as a simulation result: catch rate, false extensions, capacity, and the dilution at 10 or more images per pool. Per-image counters (keyed by object-name prefix; omap keys in meta; no format change) are sketched as future work. **No Ceph change in this phase.**
+- **S6:** not confirmed yet. Vlad gives the slot when the evaluation session reports E1 config A complete. No cluster access until then.
+
+**S7 draft:** `sim/SIM_REPORT.md`, with S6 as a placeholder (§3).
+- **New:** `sim/scripts/s7_perpool.py` → `sim/results/s7/perpool-alibaba-warm.json`.
+  - Per-pool fixed windows on Alibaba, each volume its own pool, days 22–31 (S5's capacity period). The sums equal S5's fixed vaults.
+  - **Results:** 14 d everywhere costs 13.2 × live. 14 d, but 1 d where a pool's own 14-day cost exceeds 7 ×, costs 4.6 ×. That gives 567 pools (50 % of live) 1 d only.
+- **Correction to the previous entry:** "six of the seven IBM buckets delete more than 20 % of their live data within 7 days" was wrong. By known sizes it is four of seven (058, 002, 052, 045); with imputed sizes, all seven. The report uses the corrected statement.

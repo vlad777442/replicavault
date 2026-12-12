@@ -1,0 +1,358 @@
+# ReplicaVault trace simulator: report (S7)
+
+**Status: draft, 2026-12-11.** Everything except §3 (S6, the validation against the cluster) is final for review. S6 waits for a cluster slot that Vlad will give once the evaluation session reports E1 config A complete. Until §3 is filled in, **no number in this report has been checked against the real system.** The model's rules come from the reports and code it cites, but how closely they match the running system is not yet measured.
+
+Sources: `sim/TRACES.md` (traces), `sim/MODEL.md` (model; §-numbers below are MODEL's unless stated), `sim/LOG.md` (run log), `sim/results/` (derived results), `sim/figures/` (figures). RC = `results/rc/RC_REPORT.md`, OW = `results/ow/OW_REPORT.md`, P5 = proposal revision 5, PLAN = `notes/eval/plan.md` (all on `main`).
+
+---
+
+## 0. Findings in one page
+
+1. **ReplicaVault is the cheapest system at every matched recovery point, on both block traces.** Alibaba, 7-day window, epoch = snapshot interval = 60 min (`warm` mode): ReplicaVault costs 8.4 × live (6.4 × with the retainer's window at a quarter of the primary's), in-cluster snapshots (B1) 11.0 ×, and a second cluster (B3) 16.4 × as built (10.4 × ideal). The ordering holds in all three bounding modes (§4.1).
+2. **But retention on these block workloads is expensive in absolute terms.** 94 % of Alibaba's block writes overwrite data, and the fleet writes 21 TB/day onto about 24 TB of live data. A 7-day window holds about 140 TB of vault, 5.8 × live; a 1-day window holds 0.85 × live (§4.2).
+3. **A few volumes set the fleet's cost.** The top 10 % of Alibaba volumes hold 92 % of the vault, and seven volumes hold 48 %. Tencent is less skewed (top 10 %: 77 %) (§4.1, §5).
+4. **The system's answer is per-pool fixed windows** (Vlad's decision, option (a)). On Alibaba, a 14-day window for every volume costs 13.2 × live. Giving a 1-day window to the volumes whose own 14-day cost exceeds 7 × cuts the fleet to 4.6 ×. Those volumes are 57 % of volumes and 50 % of live data, and they lose protection beyond one day (§5).
+5. **Dynamic windows do not pay off for the system as built.** The threshold rule of P5 §4.6 is dominated by fixed windows. A rule relative to each pool's own history (rule (b)) catches 82–98 % of full encryptions and 80–99 % of image deletions at 10–12 % of a fixed 14-day window's capacity. It extends about 8–9 % of unattacked pools, but only when each pool is a single RBD image. With 10 or more images per pool, the attack is diluted below the pool's own variation, and catch rate ≈ false-extension rate. Slow drips are never caught. Rule (b) per image is reported as a simulation result, and per-image counters as future work. No Ceph change is made in this phase (§6).
+6. **On object storage, deleted objects are mostly never wanted again, and churn pools are where ReplicaVault loses on cost.** In IBM trace 045, nearly every object is deleted within an hour of its PUT; ReplicaVault keeps them all (20.7 × live at T = 1 d), while snapshots never capture them. RGW's per-PUT tail retention makes large, frequently rewritten objects cost like versioning (direction 9 failed, confirmed in the source, §2.3) (§4.4, §7).
+
+---
+
+## 1. Traces
+
+| Trace | Source and citation | License | Size | Used for | Notes |
+|---|---|---|---|---|---|
+| **Alibaba Cloud block traces** | github.com/alibaba/block-traces; J. Li, Q. Wang, P. P. C. Lee, C. Shi, "An In-Depth Analysis of Cloud Block Storage Workloads in Large-Scale Production", IEEE IISWC 2020 | CC BY 4.0 | 194.3 GB compressed; 20.23 B requests; 1,000 volumes, 997 with writes; 31 days (January 2020) | the main trace: S3, S5 | R/W only, no discards; volume capacities in `device_size.csv` |
+| **Tencent Cloud Block Storage** | SNIA IOTTA trace 27917; Y. Zhang et al., "OSCA: An Online-Model Based Cache Allocation Scheme in Cloud Block Storage Systems", USENIX ATC '20 | SNIA Trace Data Files Download License | 212.6 GB compressed, 216 hourly files (one known missing hour); 33.6 B requests; 4,995 volumes; 9.04 days (2018) | S3, T ≤ 1 d only | R/W only; no capacities (the highest byte touched is used, a lower bound) |
+| **IBM Cloud Object Storage** | SNIA IOTTA key-value set 36305; O. Eytan, D. Harnik, E. Ofer, R. Friedman, R. Kat, "It's Time to Revisit LRU vs. FIFO", HotStorage '20 | SNIA Trace Data Files Download License | 98 traces, 29.8 GB compressed; 7 days each (2019) | S3 (object model), S4 | 68 of 98 traces destroy data; study set 058, 052, 094, 002, 045, 083, 075 |
+
+URLs, sha256 sums, formats, the per-trace census and the selection rules are in `TRACES.md`. No raw trace is in git. Only scripts and small derived results are committed.
+
+**Selection.**
+- **All volumes** of both block traces are simulated. No sample is used.
+- **IBM:** seven traces, chosen by a rule fixed before the census (`TRACES.md` §1.5, §1.5a). They are:
+  - the most destroyed bytes per day (058);
+  - the highest destroyed share among traces with ≥ 1,000 destruction events (052);
+  - the median (094);
+  - a small trace with known answers (002);
+  - three added by Vlad: 045 (churn), 083 (large, few deletes) and 075 (all deletes of unsized keys).
+
+---
+
+## 2. The model
+
+`MODEL.md` is the full definition, approved by Vlad on 2026-12-10 (S2), with the S5 addendum (§10) approved on 2026-12-11. This is a summary.
+
+### 2.1 What each system keeps
+
+- **ReplicaVault, block (§1).**
+  - Per 4 MiB object and epoch E, the first write to each 4 KiB block that existed at the epoch start retains that block once (OW §1.1; P5 §4.4).
+  - One record exists per (object, epoch) touched.
+  - There are two copies, on the primary and the rank-1 retainer, with windows T1 and T2 (P5 §4.1, §4.6). Vault data is not replicated further.
+  - A record expires at its epoch's end + T (RC §3, §7).
+  - Deletes retain the object's bytes from the delete time, zero-copy (P5 §4.2).
+  - Epochs are wall-aligned, the design adopted after P0 (PLAN, amendment 2026-12-07).
+- **ReplicaVault, objects (§2, §11).**
+  - A DELETE retains the object × 2.
+  - A PUT over a key overwrites the RADOS head in place, which follows the epoch rule. RGW sends the old version's tails to GC, and ReplicaVault retains each tail from its removal, 2–3 h later.
+- **B1, in-cluster snapshots (§3).**
+  - Copy-on-write of the blocks overwritten after each snapshot. This is the same function as ReplicaVault's retention at E = I.
+  - Replicated × 3 like all PG data (`PrimaryLogPG.cc` `make_writeable` → `_make_clone`).
+  - The snapshots are kept for H = T + I, so the oldest restorable state matches ReplicaVault's.
+- **B3, second cluster, as the evaluation built it (§4; B3V).**
+  - Two images per volume on the secondary × r2 = 2.
+  - A 4 MiB-granular history, plus the primary's mirror snapshots.
+  - Syncs complete in FIFO order on a shared 10 Gb/s link.
+  - "B3 ideal" is the stronger variant: one image, block-granular history. It is not possible on 19.2.3.
+- **Recovery point (§5).**
+  - Incidents are drawn uniformly over the measured period, and distributions are reported.
+  - ReplicaVault: 0 for deletes; the time since the attacked epoch's start for overwrites.
+  - B1: the time since the newest snapshot.
+  - B3: the time since the source time of the newest *completed* sync.
+
+### 2.2 Bounding modes for the unknown pre-trace contents (§1.3)
+
+A block trace does not say which blocks held data before it began. Every system is costed under the same three assumptions:
+- **`warm`** (main): days 1–7 only build the set of existing blocks; costs are measured from day 8.
+- **`lower`**: no block exists before the trace.
+- **`upper`**: every block below the volume's capacity exists.
+
+### 2.3 Simplifications
+
+All are listed in `MODEL.md` §7. The ones that move numbers:
+1. **Pre-trace contents:** bracketed by the three modes.
+2. **No failures, role changes, chain rule, compression, strays or fragmentation.**
+3. **Release exactly at expiry:** the release rate is flagged, not modeled.
+4. **Record metadata m_rec = 0.** S6 is to calibrate it from the disk scan; RocksDB amplification is not modeled. **Every ReplicaVault cost in this report is data only.**
+5. **B3:** fleet-wide FIFO sync queue; transfer at extent granularity; the initial full copy is not modeled.
+6. **Placement is hashed, not CRUSH:** it affects per-OSD peaks only.
+7. **Object traces:** live bytes are a lower bound (keys are known only once a request carries their size). 37 % of deletes are of unsized keys, so known bytes are a lower bound and an imputed number is given beside them.
+8. **RGW (§11, checked in the v19.2.3 source):**
+   - multipart objects keep all their data in parts, which the model's head = min(size, 4 MiB) understates;
+   - tails shared by server-side COPY are refcounted, which the model overstates.
+
+---
+
+## 3. Validation against the cluster (S6): **placeholder**
+
+**Not run.** S6 needs half a day of cluster time on the rc build. It is scheduled after the evaluation's E1 config-A runs and before the redeploy for E2, and Vlad confirms the slot. No command has been run against the cluster.
+
+**Plan** (CLAUDE-sim S6):
+1. **Replay** a 2–4 hour slice of one Alibaba volume onto an RBD image on the rc build, with a short epoch, using fio's iolog replay or a small librbd replayer.
+   - The volume and slice will be chosen before the run, from `sim/results/s3/pervol/alibaba-warm.tsv`: a volume with a high overwrite share and enough writes to fill the window in the slice.
+2. **Measure** vault bytes and record counts from the disk scan.
+3. **Simulate** the same slice with `blksim` and `blkpost`, using the same epoch, window and start state (the image is freshly written, so the slice runs in `lower` mode, or after a pre-fill).
+4. **Report** the difference. The target is agreement within 10 %. If the two disagree, the model is fixed, not the measurement.
+5. **Calibrate m_rec** (metadata bytes per record) from the meta collection's size.
+6. **RGW add-on**, if cheap (Vlad's decision 4): `sim/s6/rgw-overwrite-check.md`, about 15 min.
+   - PUT a 64 MiB key, then 3 more PUTs within one epoch.
+   - Run GC, then scan the disk.
+   - Expected: 1 head overwrite record and 45 tail vault entries (3 × 15 × 4 MiB). This checks MODEL §11 and the cause of direction 9's failure.
+
+**To fill in after S6:**
+
+| Quantity | Measured | Simulated | Difference |
+|---|---|---|---|
+| vault bytes (primary, retainer) | — | — | — |
+| records | — | — | — |
+| m_rec (bytes per record) | — | (input) | — |
+| RGW: head records / tail entries | — | 1 / 45 | — |
+
+---
+
+## 4. Results and figures
+
+Figures are in `sim/figures/`, as PDF, two-column width (7.0 in), 7 pt text, in an 8-slot colorblind-safe palette (`sim/scripts/plots/common.py`). They have no titles inside, and every axis carries units. Each figure script is in `sim/scripts/plots/` and is run on the derived results.
+
+### 4.1 Figure S-A: cost against recovery point
+
+Files:
+- `fig-sa-cost-vs-rp.pdf` (`warm`), with `-lower` and `-upper` variants;
+- `.points.json` beside each, with the plotted values.
+
+**Draft caption.** *Storage cost (physical bytes ÷ live bytes) against the overwrite recovery point: (a) median, (b) 95th percentile. Alibaba fleet, 997 volumes, 7-day window; B1 and B3 keep history H = T + I. ReplicaVault points are epochs of 1 min to 24 h; B1 and B3 points are intervals of 15 min to 24 h. Steady state: every quantity is averaged from the end of the first full window to the end of the trace. ReplicaVault's delete recovery point is 0 and is not shown.*
+
+**Paragraph for the paper.** At every matched recovery point, ReplicaVault is the cheapest way to keep a week of history on the Alibaba fleet. At a 60-minute epoch or interval, it costs 8.4 × the live bytes, against 11.0 × for in-cluster snapshots and 16.4 × for a second cluster as deployed (10.4 × for an idealized one). The retainer's window can be a quarter of the primary's, which brings ReplicaVault to 6.4 ×. The gap to snapshots is the replication factor: both pin the same overwritten blocks, but snapshot clones are replicated three times and ReplicaVault's records twice. The gap to the second cluster is its full baseline copy. The ordering holds when every block below each volume's capacity is assumed to exist before the trace (`upper`: 4.1 / 3.7 / 4.7 / 8.9 / 6.1 ×), and when none is (`lower`: 8.6 / 6.6 / 11.5 / 17.0 / 10.7 ×). On the Tencent trace, at a 1-day window, the values are 3.85 / 3.57 / 4.28 / 13.91 / 5.92 ×.
+
+| T = 7 d, E = I = 60 min | RV | RV asym | B1 | B3 as built | B3 ideal |
+|---|---|---|---|---|---|
+| Alibaba `warm` | 8.36 | 6.37 | 11.04 | 16.36 | 10.43 |
+| Alibaba `lower` | 8.64 | 6.55 | 11.47 | 17.02 | 10.71 |
+| Alibaba `upper` | 4.13 | 3.71 | 4.69 | 8.94 | 6.14 |
+| Tencent `warm`, **T = 1 d** | 3.85 | 3.57 | 4.28 | 13.91 | 5.92 |
+
+### 4.2 Figure S-B: vault over time
+
+File: `fig-sb-vault-over-time.pdf`.
+
+**Draft caption.** *ReplicaVault's vault (both copies) over the Alibaba trace, epoch 60 min, windows T1 = 1 d and 7 d, symmetric (T2 = T1) and asymmetric (T2 = T1/4) windows. (a) The fleet, in TB, with live bytes (one copy) for scale. (b) Volume 61, at the 90th percentile of bytes written, in GB. Costs are measured from day 8 (`warm`).*
+
+**Paragraph for the paper.** Over the fleet, the vault is steady once the window has filled. At T = 7 d it averages 140 TB (peak 146 TB) on 24 TB of live data; the asymmetric windows hold 88 TB. A single volume is much burstier. Volume 61 has about 104 GB live, and its 7-day vault swings between 138 and 260 GB; at a 1-day window, it swings between 13 and 47 GB. Capacity planning per pool must therefore budget for peaks, while the fleet total is predictable.
+
+### 4.3 Figure S-C: the epoch length
+
+File: `fig-sc-epoch-records-bytes.pdf`.
+
+**Draft caption.** *The two costs of the epoch length, Alibaba fleet, symmetric windows, steady state: (a) live vault records (millions), (b) vault bytes (TB, both copies), against epoch length E from 1 min to 24 h, one line per window T.*
+
+**Paragraph for the paper.** The epoch trades recovery point against records, not bytes. From E = 1 min to 60 min, at T = 14 d, live records fall from about 908 M to 119 M (× 7.6, not × 60). Most objects are not written in most short epochs, so the record count falls far more slowly than 1/E. Vault bytes fall by about a quarter over the same range at T = 7 d (from 7.4 × to 5.4 × live), because overwrites of the same block within one epoch merge. At long windows, bytes keep falling with E. At T = 1 h, they rise once E ≥ 6 h: a record lives E + T, and the lifetime term dominates.
+
+### 4.4 Figure S-D: how long a deleted object stays wanted (S4)
+
+File: `fig-sd-s4-cdf.pdf`.
+
+**Draft caption.** *Deletes in the IBM COS study traces: (a) the predicted time from a delete to the next read the key would have received (a model: a periodic reader at the key's own mean inter-GET gap, for keys with at least two GETs before the delete); (b) the age of the object at deletion, since its last PUT. Traces with fewer than 50 values in a panel are left out of it. Dotted lines: 1 h, 1 d, 7 d.*
+
+**Paragraph for the paper.** The traces list only successful requests, so a read of a deleted key, a "miss", is never observed. Panel (a) is therefore a model, not a measurement. Under that model, nearly every mistaken delete is noticed within hours:
+- In 058, 98 % of the predicted-to-be-read deleted bytes would be read within 1 h, and all of them within 1 d. In 045 and 052, all are read within 1 h.
+- 083 is the exception: 9 % within 1 h, 75 % within 1 d, and 100 % within 4 d.
+
+Panel (b) shows the other side. In the two busiest buckets, deleted objects are short-lived: the median age at deletion is 9 s in 058 and 1 min in 045. In 052 it is 16 h, and in 083 3.7 d. The predicted time to first miss covers few deletes, though: 0.4 % of 058's, 52 % of 045's and 0.8 % of 083's. Most deleted keys are never read twice before deletion.
+
+S4's capacity cost, as an estimate of the deletes-only vault: 2 copies × deleted bytes per day × W, ÷ live.
+
+| Trace | W = 1 h | 1 d | 7 d | 14 d |
+|---|---|---|---|---|
+| 058 | 0.009 | 0.21 | 1.44 | 2.88 |
+| 052 | 0.11 | 2.57 | 18.0 | 36.0 |
+| 094 | 0.002 | 0.04 | 0.30 | 0.59 |
+| 045 | 0.79 | 19.0 | 133 | 266 |
+| 083 | < 0.001 | 0.007 | 0.05 | 0.09 |
+
+Windows past 7 d extrapolate the 7-day trace.
+
+### 4.5 Figure S-E: dynamic windows
+
+Files:
+- **main pair:** `fig-se-warm-N1-d14.pdf` (pools of one volume) and `fig-se-warm-N10-d14.pdf` (pools of ten);
+- **variants:** the 4-day detection delay (`-d4`) and the `upper` mode.
+
+**Draft caption.** *Three dynamic-window rules against fixed windows, Alibaba, pools of N volumes, detection 14 days after the attack. Top row: catch rate (share of the attack's bytes still held at detection) against the fleet vault, in TB, log scale. Bottom row: catch rate against the share of pools extended with no attack. Columns: full encryption, intermittent encryption (10 % of each MiB), a 2 %/day drip, image deletion. Markers: ▲ thresholds on the destroyed fraction (rule a), ● relative to the pool's own history (rule b), ◆ by kind (rule b′). Colors: base window. Fixed windows of 1 h, 1 d, 8 d and 14 d are the reference.*
+
+**Paragraph for the paper.** See §6. In one sentence: a pool's own history separates a sudden attack from heavy legitimate churn only when the pool is one image, and nothing separates a slow drip.
+
+### 4.6 IBM, object model (S3)
+
+`sim/results/s3/ibm/`. Cost ÷ live, E = I = 60 min, known sizes:
+
+| Trace | Live | Deleted per day | RV, T = 1 d | B1, I = 60 | B3 rgw, I = 60 | RV, T = 7 d | B3 rgw, T = 7 d |
+|---|---|---|---|---|---|---|---|
+| 058 | 70 TB | 7.3 TB | 3.21 | 3.04 | 5.03 | 4.20 | 5.15 |
+| 052 | 282 GB | 363 GB | 5.53 | 6.86 | 7.61 | 12.0 | 14.0 |
+| 094 | 38 GB | 0.8 GB | 3.04 | 3.05 | 5.04 | 3.08 | 5.08 |
+| 045 | 175 GB | 1.66 TB | **20.7** | 4.47 | 5.98 | **67.9** | 8.36 |
+| 083 | 59 TB | 192 GB | 3.01 | 3.01 | 5.01 | 3.03 | 5.02 |
+
+**For the paper.** On object pools, ReplicaVault is close to B1 and cheaper than B3, except in churn pools. In 045, objects are deleted within minutes of creation; ReplicaVault keeps each one for the window, while B1 and B3 never capture them. This is the cost side of ReplicaVault's recovery point of 0 for deletes, which B1 and B3 cannot offer for such objects at all. It is also the clearest case for per-pool windows.
+
+---
+
+## 5. Per-pool fixed windows (the recommendation for the system)
+
+Vlad's decision 2, option (a). Script: `sim/scripts/s7_perpool.py`; result: `sim/results/s7/perpool-alibaba-warm.json`.
+
+**Setup.**
+- Alibaba `warm`, E = 60, symmetric windows, each volume its own pool.
+- Every volume's vault is averaged over the same steady days 22–31, the period S5 uses. The sums equal S5's fixed-window fleet vaults.
+- Live data averages 27.5 TB over those days.
+- **The policy:** every pool keeps 14 d, except pools whose own 14-day cost exceeds X × live; those get a short window.
+
+| Policy | Pools with the short window | Their share of live | Their share of the fixed 14-d vault | Fleet vault | Fleet cost ÷ live |
+|---|---|---|---|---|---|
+| 14 d for all | — | — | — | 280 TB | 13.18 |
+| 7 d for all | — | — | — | 141 TB | 8.11 |
+| 1 d for all | — | — | — | 20.5 TB | 3.74 |
+| 14 d; 1 d where own cost > 15 | 262 | 29 % | 78 % | 77 TB | 5.78 |
+| 14 d; 1 d where own cost > 10 | 434 | 35 % | 84 % | 63 TB | 5.27 |
+| **14 d; 1 d where own cost > 7** | 567 | 50 % | 91 % | 43 TB | **4.57** |
+| 14 d; 1 d where own cost > 5 | 677 | 70 % | 98 % | 25 TB | 3.92 |
+| 14 d; 7 d where own cost > 7 | 567 | 50 % | 91 % | 153 TB | 8.57 |
+
+**For the paper.**
+- A per-pool window lets an operator keep the detection delay (14 d) for quiet data at close to the cost of a short window. Half of the live data keeps 14 days at 4.6 × fleet-wide, against 13.2 × for 14 days everywhere.
+- **The price is stated plainly:** the heavy-churn pools are then protected for 1 day only. An attack on them detected later is lost.
+- The threshold X = 7 is B3's floor, the cost of a second cluster as built, so no pool that keeps 14 days pays more than that floor. Some heavy pools exceed it even at 1 d (volume 225: 7.6 ×).
+- **Sizing rule:** read each pool's retained bytes per day from RC §9's counters, and set the pool's window to the longest that fits its capacity budget.
+
+---
+
+## 6. Dynamic windows
+
+**Recommendation: dynamic windows do not pay off for the system as built (per-pool counters).** The system uses per-pool fixed windows (§5). Rule (b) with per-image counters is reported as a simulation result, and per-image counters as future work.
+
+### 6.1 Rules evaluated
+
+`MODEL.md` §10; Alibaba; pools of 1, 10 and 50 volumes; 1,000 attacks per kind; detection at 4 d (Sophos, *2025 Active Adversary Report*, ransomware median) and 14 d (Mandiant, *M-Trends 2026*, global median for 2025).
+
+- **(a) Thresholds** on the destroyed fraction over 7 or 30 days, each crossing doubling the window (P5 §4.6; RC §9). **Dominated by fixed windows.**
+  - Normal Alibaba traffic alone retains several times the live data per week. The median volume's peak 7-day fraction is 215 % in `warm`.
+  - So the rule extends 50–100 % of pools without an attack.
+  - Its best point (`upper`, N = 1) saves 13 % against a fixed 14-day window.
+- **(b) Relative to the pool's own history.** The window jumps to 14 d when the last w hours' destruction exceeds k × the pool's trailing median over L days (floor 0.1 % of live).
+- **(b′) By kind.**
+  - A delete signal over 7 days, against θ of live.
+  - Optionally plus rule (b) on overwrites.
+
+### 6.2 The recommended parameter set, as a simulation result
+
+Rule (b), per image: base window 1 h, k = 30, w = 1 h, L = 7 d (L = 3 d gives the same results).
+
+| Pools of 1 volume (per-image counters) | `warm` | `upper` |
+|---|---|---|
+| catch, full encryption | 0.82 | 0.98 |
+| catch, image deletion | 0.80 | 0.99 |
+| catch, intermittent 10 % | 0.24 | 0.92 |
+| catch, drip 0.5–10 %/day | 0.09 | 0.04 |
+| pools extended without an attack | 8.9 % | 7.5 % |
+| extensions per pool per 30 days | 0.11 | 0.09 |
+| fleet vault (share of fixed 14 d) | 33 TB (12 %) | 31 TB (10 %) |
+
+- Catch rates are the same at d = 4 d and d = 14 d: the rule jumps straight to the 14-day cap at the trigger.
+- With a 1-day base, the vault rises to 16–18 %, and drips are caught 11–15 % of the time, from the base window alone.
+
+**Dilution, in the same configuration:**
+
+| Pool size | Full encryption caught (`warm` / `upper`) | Pools extended without an attack |
+|---|---|---|
+| 1 | 0.82 / 0.98 | 8.9 % / 7.5 % |
+| 10 | 0.16 / 0.64 | 7.0 % / 3.0 % |
+| 50 | 0.02 / 0.07 | 0 % / 0 % |
+
+At N = 10 in `warm`, the catch rate is about the false-extension share: those catches are mostly pools that were extended anyway, not detections. In `upper`, some detection survives at N = 10 (0.64 at 3 % false extensions).
+
+**Rule (b′):**
+- Image deletion is caught every time at N = 1, and 58 / 32 / 20 % at N = 10 for θ = 1 / 5 / 20 % (`warm`).
+- **Its zero false extensions on Alibaba hold only because the trace has no deletes.** By known sizes, four of the seven IBM study buckets delete more than 20 % of their live data within 7 days (058 72 %, 002 6.4 ×, 052 9.0 ×, 045 67 ×); with imputed sizes, all seven do. So on object pools, a delete signal would extend most pools.
+
+**Paragraph for the paper.** A window that grows when a pool's destruction rate jumps relative to its own recent history catches sudden destruction cheaply, but only when the pool is a single image. On Alibaba, per image, it catches 82–98 % of full encryptions and 80–99 % of image deletions 14 days later, at 10–12 % of the capacity of a fixed 14-day window, while extending the window of 8–9 % of volumes that are never attacked. Slow destruction does not spike, so it is never caught; it needs a fixed window as long as the detection delay. In pools of ten or more images, one image's attack falls within the pool's normal variation.
+
+### 6.3 Future work: per-image counters (sketch, not built)
+
+- RC §9 hook 3 keeps durable per-pool deletion counters per vault hour and kind, in `rvctl_counters`.
+- Per-image counters would key the same counts by object-name prefix as well. For RBD this is the image's data prefix, `rbd_data.<image id>`.
+- They would be stored as additional omap keys in the meta collection, with no change to the on-disk format of existing records.
+- Rule (b) then reads a per-image series in place of the pool's. The extension can still be applied per pool (all images of the attacked image's pool), or per image if the window policy is extended to prefixes.
+- **Cost:** one omap key per (image, hour, kind) with destruction on each retaining OSD. **Not modeled:** the counter's own metadata cost.
+
+---
+
+## 7. Expected directions (`MODEL.md` §8, fixed before running)
+
+Outputs: `sim/results/s3/directions-*.txt`, from `sim/scripts/check_directions.py`.
+
+| # | Prediction | Outcome |
+|---|---|---|
+| 1 | B1 history = 3/2 × RV at I = E, H = T + E (by construction) | **Held, exactly** (1.500000000000 at all 12 matched points) |
+| 2 | Asymmetric/symmetric ≈ 62.5 % | **Held:** 0.623–0.628 |
+| 3 | B3 ≥ 7 × as built (5 × ideal); RV < B3 at every T ≤ 7 d | **Held,** but the stated reason was wrong: vault ≤ live does not hold (5.8 × at T = 7 d). RV still wins, because B3's history grows with the same overwrites |
+| 4 | RV and B1 overwrite RP uniform on [0, E); B3 ≥ B1 plus lag | **Held** |
+| 5 | Bytes non-increasing in E; records ≈ 1/E; at T = 1 h, vault grows with E for E ≥ 6 h | **Partly held:** records fall × 7.6 from 1 to 60 min, not × 60 (most objects are idle in most short epochs) |
+| 6 | Lost legitimate bytes: B3 ≥ RV at E = I | **Held** |
+| 7 | Top 10 % of volumes hold ≥ 50 % of history | **Held:** 92 % (Alibaba), 77 % (Tencent) |
+| 8 | B3's primary-side snapshots are non-zero, below B1 | **Held** |
+| 9 | Objects: `rgw` costs RV less than `rados` | **Failed** for IBM 058 and 083 (19.5 TB against 14.5 TB of vault for 058 at T = 1 d). RGW sends each replaced version's tails to GC, and ReplicaVault retains each one, once per PUT. Confirmed in the source (`MODEL.md` §11) |
+
+Tencent's "failures" of directions 2 and 8 at T ≥ 7 d are outside the trace's range (9 days; nothing expires before the end). Tencent is used for T ≤ 1 d only.
+
+---
+
+## 8. Limits of every number
+
+- **Nothing is validated against the cluster yet** (§3). The 10 % agreement target is untested.
+- **Metadata is excluded.** m_rec = 0, so ReplicaVault's costs are data bytes only. At E = 1 min and T = 14 d, Alibaba holds about 900 M live records: if a record cost even 100 B of metadata, that would be 90 GB, small against a vault of hundreds of TB. RocksDB amplification is unknown.
+- **The pre-trace state is unknown:** every block-trace cost is bracketed by `lower` and `upper`. The two can differ by 2 × (Alibaba RV: 8.6 against 4.1). `warm` is a convention, not a measurement.
+- **Two block traces from two providers,** 2018 and 2020, with no discards. Image deletes and discards appear only as injected attacks. Their rates in production are unknown, and they decide rule (b′)'s false extensions.
+- **Trace lengths.**
+  - Alibaba is 31 days. A 14-day window is in steady state for only 9–10 days of it.
+  - Tencent (9 days) supports T ≤ 1 d only.
+  - IBM (7 days) supports no steady state for T ≥ 7 d; its S4 windows past 7 d extrapolate.
+- **Object traces** contain only successful requests:
+  - a miss is unobservable, so S4(a) is a model;
+  - live bytes are a lower bound, so the cost ratios are upper bounds;
+  - 37 % of deletes are of unsized keys: the known-size numbers are lower bounds, and imputed sizes are given beside them.
+- **Attacks are synthetic** (S5): six shapes, injected uniformly at random. Real attackers may pace below any relative trigger, as the drips show.
+- **Detection delays** are medians of two vendor reports. Half of real incidents are detected later.
+- **Not modeled:** B3's per-image rbd-mirror concurrency (B3 sync lag may be understated) and CRUSH (per-OSD peaks are approximate).
+- **Per-pool windows (§5)** treat each volume as a pool and use the trace's own month to size windows. A real operator sizes from past counters, so the costs are those of a perfect forecast.
+
+---
+
+## 9. Reproducing
+
+**Tools.** C++ tools in `sim/tools/`, built with `-O3`:
+- `ibmstat` and `blkstat`: S1 statistics;
+- `blksplit`: per-volume split;
+- `blksim`: per-volume period counts;
+- `objsim`: object traces.
+
+**Post-processing and figures.** In `sim/scripts/`:
+- `blkpost.py` and `objpost.py`: systems, windows and incidents;
+- `s3_series.py`, `s3_pervol.py`, `check_directions.py`;
+- `s5_dynamic.py`;
+- `s7_perpool.py`;
+- `plots/fig_*.py`.
+
+**Tests.** In `sim/tests/` (brute-force references), all passing.
+
+**Run times on node0**, 40 threads:
+- Alibaba: split 2 h 12 min, `blksim` 9 min, `blkpost` 3–7 min per mode, S5 about 6–11 min per mode.
+- Tencent: split 3 h 26 min, `blksim` 1 h 22 min.
