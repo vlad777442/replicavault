@@ -12,8 +12,13 @@ scan alone cannot see an entry that vanished early.
       every OSD's `rv clock dump` (vault time, epoch), wall time, and every PG's acting
       set. Take one just before the destructive step (S0) and one just after (S1).
   rv-early.py expect --pool NAME --kind delete|record|retired --names FILE
-                     --s0 S0.json --s1 S1.json [--policy FILE] [--nspace NS] --out EXP.json
+                     --s0 S0.json --s1 S1.json [--policy FILE] [--nspace NS]
+                     [--holders OSD:ROLE[,OSD:ROLE...]] --out EXP.json
       FILE: a wl.py manifest (its items) or a JSON list of object names (not for retired).
+      --holders names the holders instead of the acting set's retention policy, for entries
+      made by a known OSD on a path the policy does not place (E1 campaign 2): role "stray"
+      (an OSD's stray removal: T2, or T1 when the OSD was marked lost, so lo uses the shorter
+      and hi the longer) or "recovery" (a recovery delete: T1). Matched as vault entries.
       Per expected entry: its holder OSDs, roles, and the deadline bracket per holder in
       vault ns:  lo = vt_S0 + W(role),  hi = vt_S1 + W(role)  (records: also at least
       one epoch past the S0 vault time, the two-epoch hold from the epoch start).
@@ -143,9 +148,19 @@ def holders(acting, primary, policy):
 
 def window(pol, pool_id, kind, role):
     t1, t2, _ = windows(pol, pool_id)
-    if kind == "retired":
+    if kind == "retired" or role == "recovery":
         return t1
     return max(t1 if "primary" in role else 0, t2 if "retainer" in role else 0)
+
+
+def window_bounds(pol, pool_id, kind, role):
+    """(window for lo, window for hi): one window, except a stray entry's, which is T2 or T1
+    (rv.stray_lost) depending on the OSD's lost mark relative to the PG's last update."""
+    if role == "stray":
+        t1, t2, _ = windows(pol, pool_id)
+        return min(t1, t2), max(t1, t2)
+    w = window(pol, pool_id, kind, role)
+    return w, w
 
 
 def cmd_expect(a):
@@ -176,16 +191,20 @@ def cmd_expect(a):
         else:
             pg = t
         act = s0["acting"][pg]
-        hs = [(o, "retired") for o in act["acting"]] if a.kind == "retired" else \
-            holders(act["acting"], act["primary"], retain)
+        if a.holders:
+            hs = [(int(x.split(":")[0]), x.split(":")[1]) for x in a.holders.split(",")]
+        elif a.kind == "retired":
+            hs = [(o, "retired") for o in act["acting"]]
+        else:
+            hs = holders(act["acting"], act["primary"], retain)
         per = {}
         for osd, role in hs:
             c0, c1 = s0["clocks"].get(str(osd), {}), s1["clocks"].get(str(osd), {})
             if "vt_ns" not in c0 or "vt_ns" not in c1:
                 per[str(osd)] = {"role": role, "error": "no vault clock in a stamp"}
                 continue
-            w = window(pol, pid, a.kind, role)
-            lo, hi = c0["vt_ns"] + w * NS, c1["vt_ns"] + w * NS
+            w, w_hi = window_bounds(pol, pid, a.kind, role)
+            lo, hi = c0["vt_ns"] + w * NS, c1["vt_ns"] + w_hi * NS
             if a.kind == "record":   # never before epoch start + 2 epochs >= vt_S0 + 1 epoch
                 es = c0.get("epoch_seconds", 0)
                 lo, hi = max(lo, c0["vt_ns"] + es * NS), max(hi, c1["vt_ns"] + 2 * es * NS)
@@ -196,7 +215,7 @@ def cmd_expect(a):
         entries.append({"kind": a.kind, "pool": pid, "nspace": a.nspace,
                         "name": t if typ == "obj" else None, "pgid": pg, "holders": per})
     save({"fsid": s0["fsid"], "pool": a.pool, "pool_id": pid, "kind": a.kind,
-          "retain_policy": retain, "policy_file": a.policy,
+          "retain_policy": retain, "holders_given": a.holders, "policy_file": a.policy,
           "policy_text": open(a.policy).read(), "s0": a.s0, "s1": a.s1,
           "incident_wall": [s0["wall_start"], s1["wall_end"]], "entries": entries}, a.out)
     hold = {}
@@ -436,6 +455,7 @@ def main():
     p.add_argument("--s1", required=True)
     p.add_argument("--policy", default=POLICY)
     p.add_argument("--retain-policy", default="both", choices=["both", "primary", "replica", "all"])
+    p.add_argument("--holders", help="OSD:ROLE[,...] instead of the policy's holders (roles: stray, recovery)")
     p.add_argument("--out", required=True)
     p.set_defaults(f=cmd_expect)
     p = sp.add_parser("run")

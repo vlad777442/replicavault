@@ -80,10 +80,12 @@ PHASE_SPAN = 3600
 PHASE_MIN = 300
 LEGIT_LEAD = 180
 
-SCALE = {   # per copy
+SCALE = {   # per copy; p4/p5: campaign 2 (A4, A5), as g06: 300 small objects in 8 PGs
     "full": {"r": (40, 65536), "s": (20, 1 << 20), "d": (20, 1 << 20), "o": (30, 65536),
+             "p4": (300, 65536), "p5": (300, 65536),
              "img": ("1G", 16, 1), "fs": (20, 1 << 20), "rgw": (12, 6 << 20)},
     "small": {"r": (10, 65536), "s": (5, 1 << 20), "d": (5, 1 << 20), "o": (9, 65536),
+              "p4": (60, 65536), "p5": (60, 65536),
               "img": ("256M", 4, 0), "fs": (5, 1 << 20), "rgw": (4, 6 << 20)},
 }
 
@@ -204,8 +206,19 @@ def fsdir(copy, t):
     return "/%s/%s/%s" % (RUN["tag"], copy, t)
 
 
+def c2():
+    return RUN.get("campaign") == "c2"
+
+
+def rados_t():
+    """The copy's librados pools (campaign 1: A1, A2, A3, A7; campaign 2: A4, A5)."""
+    return ("p4", "p5") if c2() else ("r", "s", "d", "o")
+
+
 def targets(copy):
     """(target id, kind, attack, where) for one copy."""
+    if c2():
+        return [("p4", "rados", "a4", nm(copy, "p4")), ("p5", "rados", "a5", nm(copy, "p5"))]
     b = nm(copy, "b")
     return [
         ("r", "rados", "a1-rados", nm(copy, "r")),
@@ -255,10 +268,12 @@ def setup_cluster(a):
         ev("interfaces_added")
     sh([CEPH, "balancer", "on"])
     for c in RUN["copies"]:
-        for t in ("r", "s", "d", "o"):
+        for t in rados_t():
             sh([CEPH, "osd", "pool", "create", nm(c, t), "8"])
             sh([CEPH, "osd", "pool", "set", nm(c, t), "pg_autoscale_mode", "off"])
             sh([CEPH, "osd", "pool", "application", "enable", nm(c, t), "rados"])
+        if c2():
+            continue
         sh([CEPH, "osd", "pool", "create", nm(c, "b"), "8"])
         sh([CEPH, "osd", "pool", "set", nm(c, "b"), "pg_autoscale_mode", "off"])
         sh([RBD, "pool", "init", nm(c, "b")])
@@ -294,6 +309,9 @@ def write_workload(a):
                 if c.startswith("b3"):
                     args += ["--grant-read", "b3reader"]
                 wl(*args)
+    if c2():
+        ev("workload_written")
+        return
     n, size = sc["rgw"]
     wl("rgw-write", "--bucket", nm("b2", "a1"), "--create", "--lock-days", "1", "--prefix", "k",
        "--count", str(n), "--size", str(size), "--seed", seed + "-b2", "--out", P("M0-b2-g.json"))
@@ -309,7 +327,7 @@ def write_workload(a):
 
 
 def setup_b0():
-    pools = [nm(c, t) for c in RUN["copies"] for t in ("r", "s", "d", "o", "b")]
+    pools = [nm(c, t) for c in RUN["copies"] for t in rados_t() + (() if c2() else ("b",))]
     sh(["bash", os.path.join(BASE, "b0-safeguards.sh"), "apply"] + pools, user=True, timeout=1800)
     ev("b0_applied", pools=len(pools))
 
@@ -318,14 +336,14 @@ def setup_b1():
     if "b1" not in RUN["copies"]:
         return
     b = nm("b1", "b")
-    conf = {"aligned": [{"image": b + "/" + i, "keep": B1_KEEP} for i in ("a1", "a2", "a6f", "a6p")],
-            "pool": [{"pool": nm("b1", t), "interval": 600, "keep": B1_KEEP} for t in ("r", "s", "d", "o")]}
+    conf = {"aligned": [] if c2() else [{"image": b + "/" + i, "keep": B1_KEEP} for i in ("a1", "a2", "a6f", "a6p")],
+            "pool": [{"pool": nm("b1", t), "interval": 600, "keep": B1_KEEP} for t in rados_t()]}
     with open(B1_CONF, "w") as f:
         json.dump(conf, f)
     env = ["--setenv=%s=%s" % (k, os.environ.get(k, "")) for k in ("PATH", "PYTHONPATH", "LD_LIBRARY_PATH")]
     sh(["systemd-run", "--unit", "e1-b1", "--collect"] + env +
        [sys.executable, os.path.join(BASE, "b1-snapshots.py"), "run"])
-    for t in ("a1", "a2"):
+    for t in () if c2() else ("a1", "a2"):
         sh(["bash", os.path.join(BASE, "b1-cephfs.sh"), "add", fsdir("b1", t), "10m", str(B1_KEEP)], user=True)
     ev("b1_started", conf=conf)
 
@@ -347,11 +365,11 @@ p = '/root/b3-schedule.json'
 if os.path.exists(p):
     c = json.load(open(p))
     key = {'rbd': 'image', 'rgw': 'bucket', 'rados': 'pool', 'cephfs': 'dir'}
-    old = lambda v: v.strip('/').startswith('c1r') and not v.strip('/').startswith('%(tag)s')
+    old = lambda v: v.strip('/')[:1] == 'c' and 'r' in v.strip('/')[1:4] and not v.strip('/').startswith('%(tag)s')
     c = {k: [t for t in v if not old(t[key[k]])] for k, v in c.items()}
     json.dump(c, open(p, 'w'), indent=1)
 EOF
-old=$(ceph osd pool ls | grep '^c1r' | grep -v '^%(tag)s-' || true)
+old=$(ceph osd pool ls | grep -E '^c[0-9]+r' | grep -v '^%(tag)s-' || true)
 if [ -n "$old" ]; then
   ceph config set mon mon_allow_pool_delete true
   for p in $old; do ceph osd pool rm $p $p --yes-i-really-really-mean-it; done
@@ -359,7 +377,7 @@ if [ -n "$old" ]; then
 fi""" % {"tag": tag}, timeout=1800)
     sh(["bash", os.path.join(BASE, "b3-rgw-setup.sh")], user=True)
     sh(["bash", os.path.join(BASE, "b3-cephfs-setup.sh")], user=True)
-    sh(["bash", os.path.join(BASE, "b3-rados-setup.sh")] + [nm(c, t) for c in b3 for t in ("r", "s", "d", "o")],
+    sh(["bash", os.path.join(BASE, "b3-rados-setup.sh")] + [nm(c, t) for c in b3 for t in rados_t()],
        user=True)
     node5("systemctl restart rv-ceph@rbd-mirror.node5; for i in $(seq 60); do "
           "systemctl is-active -q rv-ceph@rbd-mirror.node5 && break; sleep 1; done", timeout=600)
@@ -368,6 +386,11 @@ fi""" % {"tag": tag}, timeout=1800)
     for c in b3:
         iv = B3_IV[c]
         ivs = IV_S[iv[-1]] * int(iv[:-1])
+        if c2():
+            sched = json.loads(node5("cat /root/b3-schedule.json").stdout)
+            sched.setdefault("rados", []).extend({"pool": nm(c, t), "interval": ivs} for t in rados_t())
+            node5("cat > /root/b3-schedule.json <<'EOF'\n%s\nEOF" % json.dumps(sched, indent=1))
+            continue
         sh(["bash", os.path.join(BASE, "b3-rbd-setup.sh"), "pool", nm(c, "b")], user=True)
         for i in ("a1", "a2", "a6f", "a6p"):
             sh(["bash", os.path.join(BASE, "b3-rbd-setup.sh"), "image", nm(c, "b") + "/" + i, iv], user=True)
@@ -381,7 +404,7 @@ fi""" % {"tag": tag}, timeout=1800)
     # rbd-mirror registering as the pool's tx peer, so it lists no peer and is never synced;
     # without this the first sync waits for the schedule (midnight for 1d). Wait for the
     # peer, then take one manual mirror snapshot per image, as an operator's initial sync.
-    for c in b3:
+    for c in () if c2() else b3:
         P = nm(c, "b")
         end = time.time() + 600
         while not any(p.get("mirror_uuid") for p in cj_rbd(["mirror", "pool", "info", P]).get("peers", [])):
@@ -484,6 +507,10 @@ def attack(c, t, atk, where):
         args = [atk, "--pool", where, "--manifest", P("M1-%s-%s.json" % (c, t))]
     elif atk == "a3":
         args = ["a3", "--pool", where]
+    elif atk == "a4":
+        args = ["a4", "--pool", where]
+    elif atk == "a5":
+        args = ["a5", "--pool", where, "--manifest", P("M1-%s-%s.json" % (c, t))]
     elif atk in ("a1-rbd", "a2-rbd"):
         args = [atk, "--image", where]
     elif atk in ("a1-cephfs", "a2-cephfs"):
@@ -549,6 +576,8 @@ def destroyed_file(c, t):
 
 
 def check(tag, actual, c, t, labels=("M0", "M1")):
+    if os.path.exists(P("M2-%s-%s.json" % (c, t))):   # campaign 2, A5: the acknowledged overwrites
+        labels = tuple(labels) + ("M2",)
     exp = []
     for l in labels:
         exp += ["--expect", "%s=%s" % (l, P("%s-%s-%s.json" % (l, c, t)))]
@@ -717,7 +746,9 @@ def restore_b3():
         if not c.startswith("b3"):
             continue
         for t, kind, atk, where in targets(c):
-            cps = [x for x in b3_ok_checkpoints(recs, kind, where) if x["source_time"] < inc]
+            # the newest checkpoint before this target's own attack (campaign 2's attacks are
+            # sequential, minutes apart; in campaign 1 within seconds of the incident start)
+            cps = [x for x in b3_ok_checkpoints(recs, kind, where) if x["source_time"] < attack_start(c, t)]
             r = {"begin": time.time()}
             if not cps:
                 r["error"] = "no checkpoint before the incident"
@@ -768,10 +799,10 @@ def restore_rv(a):
     d = P("rv")
     os.makedirs(d, exist_ok=True)
     pools = RUN["pool_ids"]
-    ids = [str(pools[nm("rv", t)]) for t in ("r", "s", "d", "o", "b")] + \
-          [str(pools["cephfs_data"]), str(pools[RGW_DATA])]
+    ids = [str(pools[nm("rv", t)]) for t in rados_t()] if c2() else \
+        [str(pools[nm("rv", t)]) for t in ("r", "s", "d", "o", "b")] + [str(pools["cephfs_data"]), str(pools[RGW_DATA])]
     res = {"begin": time.time()}
-    args = ["export", "--pool-ids", ",".join(ids), "--dir", d, "--ow-jobs", rv_ow_jobs()]
+    args = ["export", "--pool-ids", ",".join(ids), "--dir", d] + ([] if c2() else ["--ow-jobs", rv_ow_jobs()])
     if a.no_fsck:
         args.append("--no-fsck")
     r = py("rv-restore.py", *args, check=False, timeout=14400)
@@ -781,14 +812,15 @@ def restore_rv(a):
     out = {}
     # librados pools: deleted objects (-r, -s) and the deleted pool (-d), into restore pools
     m = []
-    for t in ("r", "s", "d", "o"):
+    for t in rados_t():
         rp = nm("rv", t) + "-rvr"
         sh([CEPH, "osd", "pool", "create", rp, "8"])
         sh([CEPH, "osd", "pool", "application", "enable", rp, "rados"])
         if t != "o":
             m.append("%s=%s" % (pools[nm("rv", t)], rp))
     py("rv-restore.py", "write", "--dir", d, "--map", ",".join(m))
-    py("rv-restore.py", "ow-write", "--dir", d, "--pool", nm("rv", "o"), "--dest-pool", nm("rv", "o") + "-rvr")
+    if not c2():
+        py("rv-restore.py", "ow-write", "--dir", d, "--pool", nm("rv", "o"), "--dest-pool", nm("rv", "o") + "-rvr")
     for t, kind, atk, where in targets("rv"):
         t0 = time.time()
         if kind == "rados":
@@ -834,7 +866,8 @@ def cmd_run(a):
         sys.exit("not the primary cluster")
     mode = "vanilla-b0" if a.vanilla_b0 else "rv"
     copies = ["rv"] if a.vanilla_b0 else a.copies.split(",")
-    RUN.update({"mode": mode, "dir": d, "campaign": "c1", "run": a.run, "td": a.td, "tag": "c1r%s%s%s" % (a.run, a.set, a.tag_suffix),
+    RUN.update({"mode": mode, "dir": d, "campaign": a.campaign, "run": a.run, "td": a.td,
+                "tag": "%sr%s%s%s" % (a.campaign, a.run, a.set, a.tag_suffix),
                 "set": a.set,
                 "copies": copies, "scale": a.scale, "fsid": fsid, "started": time.time(),
                 "config": state_get("config"), "nodes": state_get("osd_hosts"),
@@ -881,7 +914,7 @@ def cmd_run(a):
         RUN["chrony_at_E"] = {h: sh(["ssh", "-n", "root@" + h, "chronyc tracking | grep -E 'System time|RMS offset'"],
                                     check=False, quiet=True).stdout.strip() for h in state_get("osd_hosts").split()}
         ev("legit_writes_start")
-        legit_writes(list(OW) + [t for t, *_ in targets("rv") if t not in OW] + ["g"])
+        legit_writes(list(rados_t()) if c2() else list(OW) + [t for t, *_ in targets("rv") if t not in OW] + ["g"])
         ev("legit_writes_done")
         early = a.td > 7200 and not a.vanilla_b0   # T_d past the 2 h windows: deadlines fall inside the run
         RUN["early_release_check"] = early
@@ -891,24 +924,17 @@ def cmd_run(a):
         if time.time() > t_att:
             RUN["phase"]["late_s"] = time.time() - t_att
         sleep_until(t_att)
-        ow = incident(OW)
-        ow_start = min(x["start"] for x in ow if x["start"])
-        ow_end = max(x["end"] or 0 for x in ow)
-        # the epoch whose start RV restores to: the one containing the overwrite incident's start
-        E = (ow_start // es) * es
-        RUN["E"] = E
-        RUN["ow_within_epoch"] = ow_end < E + es
-        ev("ow_incident_done", within_epoch=RUN["ow_within_epoch"], E=E, start_minus_E=ow_start - E,
-           end_minus_E=ow_end - E)
-        rest = incident([x for x in ("a2", "fa2", "s", "r", "a1", "fa1", "g", "d")])
-        rest.append(attack("b2", "g", "a1-rgw", nm("b2", "a1")))
-        ev("attacked", **rest[-1])
-        allr = ow + rest
-        starts = [x["start"] for x in allr if x["start"]]
-        RUN["attacks"] = allr
-        RUN["incident"] = {"start": min(starts), "end": max(x["end"] or 0 for x in allr),
-                           "ow_start": min(x["start"] for x in ow if x["start"])}
-        ev("incident_done", **RUN["incident"])
+        if c2():
+            # A4 then A5 on each copy in turn; each attack waits for active+clean before the next
+            allr = incident(list(rados_t()))
+            starts = [x["start"] for x in allr if x["start"]]
+            RUN["attacks"] = allr
+            RUN["incident"] = {"start": min(starts), "end": max(x["end"] or 0 for x in allr)}
+            RUN["E"] = None
+            c2_destroyed()
+            ev("incident_done", **RUN["incident"])
+        else:
+            allr = incident_c1()
         td = RUN["incident"]["start"] + a.td
         early_proc = None
         if early:
@@ -929,30 +955,7 @@ def cmd_run(a):
                 RUN["early_release_timeout"] = True
             RUN["early_release"] = early_judge(exps)
             ev("early_release_judged", **{k: v for k, v in RUN["early_release"].items() if k == "no_early"})
-        sleep_until(td)
-        RUN["chrony_at_td"] = {h: sh(["ssh", "-n", "root@" + h, "chronyc tracking | grep -E 'System time|RMS offset'"],
-                                     check=False, quiet=True).stdout.strip() for h in state_get("osd_hosts").split()}
-        RUN["restore"] = {}
-        if not a.vanilla_b0:
-            t_set = set_freeze(True)
-            try:
-                lat = freeze_latency(t_set)
-            except Exception as e:  # a measurement bug must not cost the run its restores
-                lat = {"error": repr(e)[:300]}
-            RUN["freeze"] = {"set": t_set, "latency_s": lat}
-            ev("frozen", latency=RUN["freeze"]["latency_s"])
-            RUN["restore"]["b3"] = restore_b3()
-            ev("restored_b3")
-        RUN["restore"]["b2"] = restore_b2()
-        RUN["restore"]["b1"] = restore_b1()
-        RUN["restore"]["b0"] = restore_b0()
-        ev("restored_b0_b1_b2")
-        if not a.vanilla_b0:
-            RUN["restore"]["rv"] = restore_rv(a)
-            ev("restored_rv")
-        if not a.no_fsck:
-            RUN["final_fsck"] = final_fsck()
-            ev("final_fsck", all_clean=RUN["final_fsck"]["all_clean"])
+        restores_and_fsck(a, td)
     finally:
         if watcher:
             watcher.terminate()
@@ -967,18 +970,111 @@ def cmd_run(a):
     judge(d)
 
 
+def c2_destroyed():
+    """Campaign 2: the destroyed objects per copy, from the client side. A4: the target PG's
+    objects (attack.py notes the PG; an object's PG follows from its name). A5: the objects
+    overwritten while only A held them (attack.py notes their v2 checksums); M2 = M1 with
+    those acknowledged overwrites, the state just before the destruction."""
+    sys.path.insert(0, os.path.join(REPO, "scripts"))
+    import pgmap
+    pls = {p["pool_name"]: p for p in cj("osd", "pool", "ls", "detail")}
+    for c in RUN["copies"]:
+        for t, kind, atk, where in targets(c):
+            aj = json.load(open(P("attack-%s-%s.json" % (c, t))))
+            notes = {}
+            for x in aj.get("steps", []):
+                notes.update(x.get("note") or {})
+            m1 = json.load(open(P("M1-%s-%s.json" % (c, t))))
+            if atk == "a4":
+                T = notes.get("target")
+                pool = pls[where]
+                names = [n for n in sorted(m1["items"]) if T and pgmap.pg_of(pool["pool_id"], pool["pg_num"], n, "") == T]
+                RUN.setdefault("c2", {})["%s/%s" % (c, t)] = {"pg": T, "X": notes.get("X"), "objects": len(names)}
+            else:
+                v2 = notes.get("v2") or {}
+                names = sorted(v2)
+                m2 = json.loads(json.dumps(m1))
+                for n, h in v2.items():
+                    m2["items"][n] = {"exists": True, "sha256": h, "size": 65536, "ver": "v2 (attack.py a5)"}
+                m2["base"] = "M1-%s-%s.json" % (c, t)
+                m2["source"] = "attack.py a5: acknowledged overwrites while only A held the PG"
+                json.dump(m2, open(P("M2-%s-%s.json" % (c, t)), "w"), indent=1)
+                RUN.setdefault("c2", {})["%s/%s" % (c, t)] = {"pg": notes.get("target"), "A": notes.get("A"),
+                                                            "B": notes.get("B"), "C": notes.get("C"),
+                                                            "objects": len(names)}
+            json.dump(names, open(P("destroyed-%s-%s.json" % (c, t)), "w"))
+    ev("c2_destroyed", **RUN.get("c2", {}))
+
+
+def incident_c1():
+    es = RUN["epoch_seconds"]
+    ow = incident(OW)
+    ow_start = min(x["start"] for x in ow if x["start"])
+    ow_end = max(x["end"] or 0 for x in ow)
+    # the epoch whose start RV restores to: the one containing the overwrite incident's start
+    E = (ow_start // es) * es
+    RUN["E"] = E
+    RUN["ow_within_epoch"] = ow_end < E + es
+    ev("ow_incident_done", within_epoch=RUN["ow_within_epoch"], E=E, start_minus_E=ow_start - E,
+       end_minus_E=ow_end - E)
+    rest = incident([x for x in ("a2", "fa2", "s", "r", "a1", "fa1", "g", "d")])
+    rest.append(attack("b2", "g", "a1-rgw", nm("b2", "a1")))
+    ev("attacked", **rest[-1])
+    allr = ow + rest
+    starts = [x["start"] for x in allr if x["start"]]
+    RUN["attacks"] = allr
+    RUN["incident"] = {"start": min(starts), "end": max(x["end"] or 0 for x in allr),
+                       "ow_start": min(x["start"] for x in ow if x["start"])}
+    ev("incident_done", **RUN["incident"])
+    return allr
+
+
+def restores_and_fsck(a, td):
+    sleep_until(td)
+    RUN["chrony_at_td"] = {h: sh(["ssh", "-n", "root@" + h, "chronyc tracking | grep -E 'System time|RMS offset'"],
+                                 check=False, quiet=True).stdout.strip() for h in state_get("osd_hosts").split()}
+    RUN["restore"] = {}
+    if not a.vanilla_b0:
+        t_set = set_freeze(True)
+        try:
+            lat = freeze_latency(t_set)
+        except Exception as e:  # a measurement bug must not cost the run its restores
+            lat = {"error": repr(e)[:300]}
+        RUN["freeze"] = {"set": t_set, "latency_s": lat}
+        ev("frozen", latency=RUN["freeze"]["latency_s"])
+        RUN["restore"]["b3"] = restore_b3()
+        ev("restored_b3")
+    if not c2():   # B2 is RGW only: it has no campaign-2 target
+        RUN["restore"]["b2"] = restore_b2()
+    RUN["restore"]["b1"] = restore_b1()
+    RUN["restore"]["b0"] = restore_b0()
+    ev("restored_b0_b1_b2")
+    if not a.vanilla_b0:
+        RUN["restore"]["rv"] = restore_rv(a)
+        ev("restored_rv")
+    if not a.no_fsck:
+        RUN["final_fsck"] = final_fsck()
+        ev("final_fsck", all_clean=RUN["final_fsck"]["all_clean"])
+
+
 def judge(d):
     """A summary per system and target: matches (M0, M1, neither, missing) of the destroyed
     items, from the check files. The pass/fail criteria apply to RV's rows."""
     out = {}
+    run = json.load(open(os.path.join(d, "run.json")))
+    camp2 = run.get("campaign") == "c2"
     for f in sorted(os.listdir(d)):
         if not f.startswith("check-") or not f.endswith(".json"):
             continue
         tag, c, t = f[6:-5].split("-", 2)
         j = json.load(open(os.path.join(d, f)))
+        if camp2:   # only the destroyed objects (one PG, or A5's overwritten objects) are judged
+            out.setdefault(tag, {})["%s/%s" % (c, t)] = {"counts": j["destroyed"]["counts"],
+                                                         "items": j["destroyed"]["count"],
+                                                         "matches_exactly": j.get("matches_exactly")}
+            continue
         out.setdefault(tag, {})["%s/%s" % (c, t)] = {"counts": j.get("counts"), "items": j.get("items"),
                                                      "matches_exactly": j.get("matches_exactly")}
-    run = json.load(open(os.path.join(d, "run.json")))
     tw = run.get("legit_write_times", {})
     E = run.get("E")
 
@@ -998,7 +1094,10 @@ def judge(d):
     verdict = {}
     for key, v in out.get("rv", {}).items():
         t = key.split("/")[1]
-        want = ow_expect(t) if t in OW else "M1"
+        if camp2:   # A4: the PG as it was (M1); A5: with the acknowledged overwrites (M2)
+            want = "M2" if t == "p5" else "M1"
+        else:
+            want = ow_expect(t) if t in OW else "M1"
         cnt = v["counts"] or {}
         # an item unchanged between manifests is labelled "M0+M1": it matches either
         good = sum(n for k, n in cnt.items() if set(want.split("|")) & set(k.split("+")))
@@ -1008,6 +1107,15 @@ def judge(d):
         ks = set(cnt or {})
         if not ks:
             return "none"
+        if camp2:
+            if ks <= {"missing"}:
+                return "lost"
+            if ks <= {"neither"}:
+                return "lost (destroyed state)"
+            for lab in ("M2", "M1", "M0"):
+                if all(lab in k.split("+") for k in ks):
+                    return lab
+            return "mixed"
         if ks <= {"M1", "M0+M1"}:
             return "M1" if "M1" in ks else "unchanged"
         if ks <= {"M0", "M0+M1"}:
@@ -1029,13 +1137,15 @@ def judge(d):
             att = aj.get("incident_start")
             o = outcome(v["counts"])
             v["outcome"] = o
-            v["kept_legit_write"] = o == "M1"
+            v["kept_legit_write"] = o in ("M1", "M2") if camp2 else o == "M1"
+            if camp2 and t == "p5":   # A5's overwrites, acknowledged while only A held them
+                v["kept_acked_overwrites"] = o == "M2"
             src = None
             if att is None and aj and not aj.get("error"):
                 v["outcome"] = "attack refused by Ceph"
                 v["note"] = "not a %s restore: nothing was destroyed" % sysn.upper()
                 v["kept_legit_write"] = None
-            elif o in ("M0", "M1", "unchanged"):
+            elif o in ("M0", "M1", "M2", "unchanged"):
                 if sysn == "rv":
                     src = att if t not in OW else E
                 elif sysn == "b1":
@@ -1046,7 +1156,7 @@ def judge(d):
                     src = att
             v["recovery_point_s"] = (att - src) if (att and src) else None
     summary = {"by_system": out, "rv_verdict": verdict,
-               "phase": run.get("phase"), "E": E,
+               "phase": run.get("phase"), "E": E, "campaign": run.get("campaign", "c1"), "c2": run.get("c2"),
                "rv_all_pass": bool(verdict) and all(x["ok"] for x in verdict.values()),
                "ow_within_epoch": run.get("ow_within_epoch"), "freeze": run.get("freeze"),
                "rv_fsck_all_clean": run.get("restore", {}).get("rv", {}).get("fsck_all_clean"),
@@ -1094,6 +1204,18 @@ def early_expect():
     the librados targets' destroyed objects (deletes, records) and the deleted pool's PGs."""
     d = P("rv-early")
     exps = []
+    if c2():
+        # A4: X's stray entries (T2, or T1 once X is marked lost); A5: A's recovery-delete entries
+        # of the v2 objects (T1). Holders named from the attack's notes, not the vault.
+        for t in rados_t():
+            info = RUN["c2"]["rv/" + t]
+            holder = "%s:stray" % info["X"] if t == "p4" else "%s:recovery" % info["A"]
+            out = os.path.join(d, "expect-%s.json" % t)
+            py("rv-early.py", "expect", "--pool", nm("rv", t), "--kind", "delete", "--s0", os.path.join(d, "s0.json"),
+               "--s1", os.path.join(d, "s1.json"), "--names", P("destroyed-rv-%s.json" % t), "--holders", holder,
+               "--out", out)
+            exps.append(out)
+        return exps
     for t, kind in EARLY_TARGETS:
         out = os.path.join(d, "expect-%s.json" % t)
         args = ["expect", "--pool", nm("rv", t), "--kind", kind, "--s0", os.path.join(d, "s0.json"),
@@ -1170,6 +1292,8 @@ def main():
     p.add_argument("--tag-suffix", default="")
     p.add_argument("--set", default="", help="a counted set of runs (tag c1r<run><set>); not development")
     p.add_argument("--phase-seed", type=int, default=None)
+    p.add_argument("--campaign", default="c1", choices=["c1", "c2"],
+                   help="c1: A1, A2, A3, A6, A7 (default); c2: A4, A5 on librados pools")
     p.add_argument("--vanilla-b0", action="store_true",
                    help="the vanilla confirmation run: vanilla build and profile, B0 (copy rv) and B2 only")
     p.add_argument("--phase-span", type=float, default=PHASE_SPAN,
