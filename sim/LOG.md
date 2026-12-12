@@ -263,3 +263,15 @@ All of these are rule (b) with k = 30 and w = 1 h; L = 3 d and L = 7 d perform t
   - Per-pool fixed windows on Alibaba, each volume its own pool, days 22–31 (S5's capacity period). The sums equal S5's fixed vaults.
   - **Results:** 14 d everywhere costs 13.2 × live. 14 d, but 1 d where a pool's own 14-day cost exceeds 7 ×, costs 4.6 ×. That gives 567 pools (50 % of live) 1 d only.
 - **Correction to the previous entry:** "six of the seven IBM buckets delete more than 20 % of their live data within 7 days" was wrong. By known sizes it is four of seven (058, 002, 052, 045); with imputed sizes, all seven. The report uses the corrected statement.
+
+## 2026-12-12: per-pool windows, `upper` bracket
+
+- `s7_perpool.py` takes a mode argument, using S5's definitions:
+  - `upper`: live = device capacity, retained = `uniq`;
+  - `warm`'s output is unchanged, byte for byte;
+  - `upper`'s fixed-window sums equal S5's (295.0 TB at 14 d).
+- **Result:** `sim/results/s7/perpool-alibaba-upper.json`.
+  - 14 d everywhere costs 5.28 × capacity, already below B3's floor of 7.
+  - With X = 7, 48 pools (9 % of capacity, 79 % of the 14-day vault) get 1 d, and the fleet costs 3.62 ×.
+  - The `warm` figures are 13.18 ×, 567 pools (50 % of live) and 4.57 ×.
+- `SIM_REPORT.md` §0 item 4 and §5 now give both modes.

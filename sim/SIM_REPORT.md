@@ -11,7 +11,7 @@ Sources: `sim/TRACES.md` (traces), `sim/MODEL.md` (model; §-numbers below are M
 1. **ReplicaVault is the cheapest system at every matched recovery point, on both block traces.** Alibaba, 7-day window, epoch = snapshot interval = 60 min (`warm` mode): ReplicaVault costs 8.4 × live (6.4 × with the retainer's window at a quarter of the primary's), in-cluster snapshots (B1) 11.0 ×, and a second cluster (B3) 16.4 × as built (10.4 × ideal). The ordering holds in all three bounding modes (§4.1).
 2. **But retention on these block workloads is expensive in absolute terms.** 94 % of Alibaba's block writes overwrite data, and the fleet writes 21 TB/day onto about 24 TB of live data. A 7-day window holds about 140 TB of vault, 5.8 × live; a 1-day window holds 0.85 × live (§4.2).
 3. **A few volumes set the fleet's cost.** The top 10 % of Alibaba volumes hold 92 % of the vault, and seven volumes hold 48 %. Tencent is less skewed (top 10 %: 77 %) (§4.1, §5).
-4. **The system's answer is per-pool fixed windows** (Vlad's decision, option (a)). On Alibaba, a 14-day window for every volume costs 13.2 × live. Giving a 1-day window to the volumes whose own 14-day cost exceeds 7 × cuts the fleet to 4.6 ×. Those volumes are 57 % of volumes and 50 % of live data, and they lose protection beyond one day (§5).
+4. **The system's answer is per-pool fixed windows** (Vlad's decision, option (a)). On Alibaba, a 14-day window for every volume costs 13.2 × live (`warm`) to 5.3 × (`upper`). Giving a 1-day window to the volumes whose own 14-day cost exceeds 7 × cuts the fleet to 4.6 × (`warm`) to 3.6 × (`upper`). Those volumes lose protection beyond one day. They are 50 % of live data in `warm`, and 9 % of capacity in `upper` (§5).
 5. **Dynamic windows do not pay off for the system as built.** The threshold rule of P5 §4.6 is dominated by fixed windows. A rule relative to each pool's own history (rule (b)) catches 82–98 % of full encryptions and 80–99 % of image deletions at 10–12 % of a fixed 14-day window's capacity. It extends about 8–9 % of unattacked pools, but only when each pool is a single RBD image. With 10 or more images per pool, the attack is diluted below the pool's own variation, and catch rate ≈ false-extension rate. Slow drips are never caught. Rule (b) per image is reported as a simulation result, and per-image counters as future work. No Ceph change is made in this phase (§6).
 6. **On object storage, deleted objects are mostly never wanted again, and churn pools are where ReplicaVault loses on cost.** In IBM trace 045, nearly every object is deleted within an hour of its PUT; ReplicaVault keeps them all (20.7 × live at T = 1 d), while snapshots never capture them. RGW's per-PUT tail retention makes large, frequently rewritten objects cost like versioning (direction 9 failed, confirmed in the source, §2.3) (§4.4, §7).
 
@@ -208,29 +208,38 @@ Files:
 
 ## 5. Per-pool fixed windows (the recommendation for the system)
 
-Vlad's decision 2, option (a). Script: `sim/scripts/s7_perpool.py`; result: `sim/results/s7/perpool-alibaba-warm.json`.
+Vlad's decision 2, option (a). Script: `sim/scripts/s7_perpool.py`; results: `sim/results/s7/perpool-alibaba-{warm,upper}.json`.
 
 **Setup.**
-- Alibaba `warm`, E = 60, symmetric windows, each volume its own pool.
-- Every volume's vault is averaged over the same steady days 22–31, the period S5 uses. The sums equal S5's fixed-window fleet vaults.
-- Live data averages 27.5 TB over those days.
+- Alibaba, E = 60, symmetric windows, each volume its own pool.
+- Every volume's vault is averaged over the same steady days 22–31, the period S5 uses. The sums equal S5's fixed-window fleet vaults in both modes.
+- Two modes, bracketing the unknown pre-trace contents (S5's definitions):
+  - `warm`: live data = blocks written since the trace start, 27.5 TB over those days;
+  - `upper`: live data = device capacity, 129.5 TB.
 - **The policy:** every pool keeps 14 d, except pools whose own 14-day cost exceeds X × live; those get a short window.
+- A pool's cost depends on the mode's denominator, so the same X selects different pools in each mode.
 
-| Policy | Pools with the short window | Their share of live | Their share of the fixed 14-d vault | Fleet vault | Fleet cost ÷ live |
-|---|---|---|---|---|---|
-| 14 d for all | — | — | — | 280 TB | 13.18 |
-| 7 d for all | — | — | — | 141 TB | 8.11 |
-| 1 d for all | — | — | — | 20.5 TB | 3.74 |
-| 14 d; 1 d where own cost > 15 | 262 | 29 % | 78 % | 77 TB | 5.78 |
-| 14 d; 1 d where own cost > 10 | 434 | 35 % | 84 % | 63 TB | 5.27 |
-| **14 d; 1 d where own cost > 7** | 567 | 50 % | 91 % | 43 TB | **4.57** |
-| 14 d; 1 d where own cost > 5 | 677 | 70 % | 98 % | 25 TB | 3.92 |
-| 14 d; 7 d where own cost > 7 | 567 | 50 % | 91 % | 153 TB | 8.57 |
+| Policy | `warm`: pools short (share of live) | `warm`: fleet vault, cost | `upper`: pools short (share of capacity) | `upper`: fleet vault, cost |
+|---|---|---|---|---|
+| 14 d for all | — | 280 TB, 13.18 × | — | 295 TB, 5.28 × |
+| 7 d for all | — | 141 TB, 8.11 × | — | 146 TB, 4.13 × |
+| 1 d for all | — | 20.5 TB, 3.74 × | — | 21.1 TB, 3.16 × |
+| 14 d; 1 d where own cost > 15 | 262 (29 %) | 77 TB, 5.78 × | 29 (6 %) | 115 TB, 3.89 × |
+| 14 d; 1 d where own cost > 10 | 434 (35 %) | 63 TB, 5.27 × | 38 (8 %) | 88 TB, 3.68 × |
+| **14 d; 1 d where own cost > 7** | 567 (50 %) | **43 TB, 4.57 ×** | 48 (9 %) | **80 TB, 3.62 ×** |
+| 14 d; 1 d where own cost > 5 | 677 (70 %) | 25 TB, 3.92 × | 106 (18 %) | 55 TB, 3.42 × |
+| 14 d; 7 d where own cost > 7 | 567 (50 %) | 153 TB, 8.57 × | 48 (9 %) | 180 TB, 4.39 × |
 
 **For the paper.**
-- A per-pool window lets an operator keep the detection delay (14 d) for quiet data at close to the cost of a short window. Half of the live data keeps 14 days at 4.6 × fleet-wide, against 13.2 × for 14 days everywhere.
+- **A per-pool window lets an operator keep the detection delay (14 d) for quiet data at close to the cost of a short window.**
+  - With X = 7, the fleet costs 4.6 × (`warm`) to 3.6 × (`upper`), against 13.2 × to 5.3 × for 14 days everywhere.
+  - The pools that keep 14 days hold 50 % (`warm`) to 91 % (`upper`) of the live data.
+- **The bracket is wide, and it decides how much per-pool windows matter.**
+  - In `warm`, 14 days everywhere costs nearly twice B3's floor. Shortening the heavy half is what makes ReplicaVault the cheaper choice.
+  - In `upper`, 14 days everywhere already costs 5.3 ×, below B3's floor of 7 ×. Only 48 pools, 9 % of capacity, cross X = 7, and they hold 79 % of the 14-day vault.
+  - In both modes, a few pools hold most of the vault.
 - **The price is stated plainly:** the heavy-churn pools are then protected for 1 day only. An attack on them detected later is lost.
-- The threshold X = 7 is B3's floor, the cost of a second cluster as built, so no pool that keeps 14 days pays more than that floor. Some heavy pools exceed it even at 1 d (volume 225: 7.6 ×).
+- **X = 7 is B3's floor,** the cost of a second cluster as built, so no pool that keeps 14 days pays more than that floor. Some heavy pools exceed it even at 1 d (volume 225: 7.6 × in `warm`).
 - **Sizing rule:** read each pool's retained bytes per day from RC §9's counters, and set the pool's window to the longest that fits its capacity budget.
 
 ---
