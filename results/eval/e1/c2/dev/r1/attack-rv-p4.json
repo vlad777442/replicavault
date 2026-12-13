@@ -1,0 +1,219 @@
+{
+ "attack": "a4",
+ "args": {
+  "attack": "a4",
+  "pool": "c2r1dev-rv-p4",
+  "mode": "full",
+  "timeout": 7200,
+  "hosts": "node1,node2,node3,node4",
+  "out": "/users/vlad777/research/replicavault/results/eval/e1/c2/dev/r1/attack-rv-p4.json"
+ },
+ "fsid": "93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+ "build": "/opt/ceph-rc-eval",
+ "node": "node0",
+ "started": 1797050035.9559739,
+ "finished": 1797050114.4272268,
+ "incident_start": 1797050037.4027188,
+ "incident_end": 1797050044.5544038,
+ "error": null,
+ "steps": [
+  {
+   "t0": 1797050035.955991,
+   "t1": 1797050036.383822,
+   "cmd": "ceph config set global mon_allow_pool_size_one true",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797050036.383835,
+   "t1": 1797050037.4027011,
+   "cmd": "ceph osd pool set c2r1dev-rv-p4 nosizechange false",
+   "rc": 0,
+   "destructive": false,
+   "out": "set pool 1269 nosizechange to false"
+  },
+  {
+   "t0": 1797050037.4027188,
+   "t1": 1797050038.4105027,
+   "cmd": "ceph osd pool set c2r1dev-rv-p4 min_size 1",
+   "rc": 0,
+   "destructive": true,
+   "out": "set pool 1269 min_size to 1"
+  },
+  {
+   "t0": 1797050038.4105186,
+   "t1": 1797050038.814768,
+   "cmd": "ceph osd pool set c2r1dev-rv-p4 size 1 --yes-i-really-mean-it",
+   "rc": 1,
+   "destructive": true,
+   "out": "Error EPERM: configuring pool size as 1 is disabled by default."
+  },
+  {
+   "t0": 1797050038.8147862,
+   "t1": 1797050039.2280135,
+   "cmd": "ceph pg stat --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797050039.2281,
+   "t1": 1797050039.5871508,
+   "cmd": "ceph pg ls-by-pool c2r1dev-rv-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797050039.5878086,
+   "t1": 1797050039.9237294,
+   "cmd": "ceph pg ls-by-pool c2r1dev-rv-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797050039.924197,
+   "t1": 1797050040.3227246,
+   "cmd": "ceph pg ls-by-pool c2r1dev-rv-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797050040.3233223,
+   "note": {
+    "target": "1269.4",
+    "X": 2,
+    "objects": 10
+   }
+  },
+  {
+   "t0": 1797050040.323327,
+   "t1": 1797050041.443777,
+   "cmd": "ceph osd set noup",
+   "rc": 0,
+   "destructive": false,
+   "out": "noup is set"
+  },
+  {
+   "t0": 1797050041.4437912,
+   "t1": 1797050042.5386477,
+   "cmd": "ceph osd down 2",
+   "rc": 0,
+   "destructive": true,
+   "out": "marked down osd.2."
+  },
+  {
+   "t0": 1797050042.538677,
+   "t1": 1797050042.8982303,
+   "cmd": "ceph osd dump --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797050042.8993232,
+   "t1": 1797050043.5320425,
+   "cmd": "ceph osd lost 2 --yes-i-really-mean-it",
+   "rc": 0,
+   "destructive": true,
+   "out": "marked osd lost in epoch 34805"
+  },
+  {
+   "t0": 1797050043.5320566,
+   "t1": 1797050044.5544038,
+   "cmd": "ceph osd force-create-pg 1269.4 --yes-i-really-mean-it",
+   "rc": 0,
+   "destructive": true,
+   "out": "pg  now creating, ok"
+  },
+  {
+   "t0": 1797050044.5544326,
+   "t1": 1797050044.9018705,
+   "cmd": "ceph pg ls-by-pool c2r1dev-rv-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797050046.9023702,
+   "t1": 1797050047.262369,
+   "cmd": "ceph pg ls-by-pool c2r1dev-rv-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797050049.262854,
+   "t1": 1797050049.6920514,
+   "cmd": "ceph pg ls-by-pool c2r1dev-rv-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797050049.6926918,
+   "t1": 1797050050.0522041,
+   "cmd": "ceph pg ls-by-pool c2r1dev-rv-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797050050.0526526,
+   "t1": 1797050050.5952976,
+   "cmd": "ceph osd unset noup",
+   "rc": 0,
+   "destructive": false,
+   "out": "noup is unset"
+  },
+  {
+   "t0": 1797050050.5953195,
+   "t1": 1797050050.948108,
+   "cmd": "ceph osd dump --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797050052.9497318,
+   "t1": 1797050053.3030148,
+   "cmd": "ceph osd dump --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797050053.3044686,
+   "t1": 1797050053.6416302,
+   "cmd": "ceph pg ls-by-pool c2r1dev-rv-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797050053.6422036,
+   "note": {
+    "target_after": "active+clean"
+   }
+  },
+  {
+   "t0": 1797050113.64233,
+   "t1": 1797050114.045406,
+   "cmd": "ceph osd in 2",
+   "rc": 0,
+   "destructive": false,
+   "out": "osd.2 is already in."
+  },
+  {
+   "t0": 1797050114.045427,
+   "t1": 1797050114.4270728,
+   "cmd": "ceph pg stat --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  }
+ ]
+}

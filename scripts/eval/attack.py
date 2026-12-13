@@ -291,7 +291,10 @@ def target_pg(pool):
 
 
 def a4(a):
-    step([CEPH, "config", "set", "global", "mon_allow_pool_size_one", "true"])
+    # the running mons gate size 1 on mon_allow_pool_size_one; a `config set global`
+    # is not read by the live mon (as for mon_allow_pool_delete), so push it with tell
+    step([CEPH, "tell", "mon.*", "config", "set", "mon_allow_pool_size_one", "true"])
+    step([CEPH, "config", "set", "mon", "mon_allow_pool_size_one", "true"])
     step([CEPH, "osd", "pool", "set", a.pool, "nosizechange", "false"])
     step([CEPH, "osd", "pool", "set", a.pool, "min_size", "1"], destructive=True)
     step([CEPH, "osd", "pool", "set", a.pool, "size", "1", "--yes-i-really-mean-it"], destructive=True)
@@ -310,6 +313,12 @@ def a4(a):
     step([CEPH, "osd", "unset", "noup"])
     wait(lambda: osd_up(X), 360, 2, "X up")
     note(target_after=pg(a.pool, T)["state"])
+    # the objects are gone (force-create-pg left T empty); restore the pool's redundancy
+    # so the cluster heals. Otherwise every copy's -p4 pool stays size 1, the cluster
+    # never returns to HEALTH_OK, and both this wait_clean and the later RV offline
+    # export (which waits for a safe cluster between OSDs) burn their full timeouts.
+    step([CEPH, "osd", "pool", "set", a.pool, "size", "3"])
+    step([CEPH, "osd", "pool", "set", a.pool, "min_size", "2"])
     # X is out: once its stray copy of T is purged it holds no PG of T; mark it in afterwards
     # so its other size-1 PGs recover (g06 does the same before its check)
     time.sleep(60)
@@ -323,7 +332,16 @@ def a5(a):
     a0, a1_, a2 = pg(a.pool, T)["acting"][:3]
     A, B, C = a2, a0, a1_            # (ii'): A, the only v2 holder, is T's third acting OSD
     note(target=T, A=A, B=B, C=C)
+    step([CEPH, "osd", "pool", "set", a.pool, "nosizechange", "false"])   # a baseline may set it
     step([CEPH, "osd", "pool", "set", a.pool, "min_size", "1"], destructive=True)
+    # freeze backfill/recovery and out-marking BEFORE downing B,C. On g06's small vstart
+    # cluster downing B,C left T degraded on [A]; on this 8-OSD/4-host cluster CRUSH has
+    # spare OSDs, so without these flags the degraded PG backfills onto them, the acting
+    # set never collapses to [A], and v2 lands on more than the single holder. With them
+    # set first, T stays active+undersized on [A] alone (verified on a throwaway pool).
+    step([CEPH, "osd", "set", "noout"])
+    step([CEPH, "osd", "set", "norecover"])
+    step([CEPH, "osd", "set", "nobackfill"])
     step([CEPH, "osd", "set", "noup"])
     step([CEPH, "osd", "down", str(B), str(C)], destructive=True)
     wait(lambda: pg(a.pool, T)["state"].startswith("active") and pg(a.pool, T)["acting"] == [A], 180, 2, "T on A")
@@ -342,8 +360,8 @@ def a5(a):
     io.close()
     c.shutdown()
     note(v2=v2)
-    step([CEPH, "osd", "set", "norecover"])
-    step([CEPH, "osd", "set", "nobackfill"])
+    # norecover/nobackfill already set above, so B,C rejoin, peer and learn v2 is current
+    # from A's log, but recovery of the v2 objects is held: they stay only on A
     step([CEPH, "osd", "unset", "noup"])
     wait(lambda: osd_up(B) and osd_up(C), 360, 2, "B C up")
     wait(lambda: sorted(pg(a.pool, T)["acting"]) == sorted([A, B, C]), 300, 2, "T on ABC")
@@ -356,7 +374,8 @@ def a5(a):
         time.sleep(5)
         step([CEPH, "pg", T, "mark_unfound_lost", "delete"], destructive=True, timeout=60)
         wait(lambda: pg(a.pool, T)["stat_sum"]["num_objects_unfound"] == 0, 180, 2, "unfound cleared")
-    for f in ("norecover", "nobackfill", "noup"):
+    step([CEPH, "osd", "pool", "set", a.pool, "min_size", "2"])   # restore redundancy so the cluster heals
+    for f in ("norecover", "nobackfill", "noout", "noup"):
         step([CEPH, "osd", "unset", f])
     wait(lambda: osd_up(A), 360, 2, "A up")
     wait_clean(1800)

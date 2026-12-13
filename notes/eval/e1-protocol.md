@@ -193,3 +193,70 @@ as in the counted runs): `E1_SET=v E1_VANILLA_B0=1 e1-batch.sh 3600 1` (`e1.py -
   build-independence check. No B1, B3, freeze or RV restore. RV's criterion does not apply.
 - The final deep fsck runs as in every run.
 - Expected: B0 loses every target, as on rc-eval; B2 loses its bucket.
+
+## Campaign 2: A4, A5 (2026-12-12, Vlad: "start campaign 2")
+
+Same driver (`e1.py --campaign c2`, `E1_CAMPAIGN=c2 e1-batch.sh`), results in
+`results/eval/e1/c2/`, tags `c2r<N>...`. Counts as planned: runs 1-5 at T_d = 1 h, runs 6-10 at
+T_d = 3 h, one vanilla B0 run. The amendments of 2026-12-09 apply: B1 keeps 12 snapshots, the
+incident phase is drawn per run over 1 h, and the legitimate writes come 180 s before the first attack.
+
+- **Targets per copy** (rv = RV and B0, b1, b3q, b3h, b3d): two librados pools, as g06
+  (`notes/pgd/g06.md`): `-p4` (A4) and `-p5` (A5), 300 objects of 64 KiB each in 8 PGs, size 3.
+  B2 has no target (RGW only), as in the table: "RGW workloads only".
+- **Legitimate write:** 20 % of each pool's objects overwritten (M1), 180 s before the first attack.
+- **The attacks** (`attack.py a4`, `a5`, validated on vanilla B0 in Phase 2):
+  - A4, g06 (i): size 1, `osd lost X`, `force-create-pg T`, `osd out X`, X rejoins, and its
+    stray copy of T is purged. T is the PG with the most objects.
+  - A5, g06 (ii'): B and C down; 10 of T's objects overwritten while only A holds them (v2, acknowledged);
+    recovery held; B and C back; A down; `mark_unfound_lost delete`; `osd lost A`; again.
+  Both act on OSDs, not on one pool, so they run one at a time: A4 then A5 on each copy in turn
+  (rv, b1, b3q, b3h, b3d), each waiting for active+clean before the next. One run's attacks
+  span tens of minutes, so each system restores from its newest state before **its own
+  target's** attack start (B1 already did; B3 does from campaign 2 on; campaign 1's attacks were
+  seconds apart). T_d counts from the first attack.
+- **Destroyed objects**, from the client side:
+  - A4: the objects of T in M1. The PG of each name comes from its hash; the attack notes T.
+  - A5: the 10 overwritten objects. M2 = M1 plus their v2 checksums, from the attack's notes.
+  Only these objects are judged; the pool's other objects are intact on every system.
+- **Expected state** (pre-registered: "restored to its state just before the destruction"):
+  M1 for A4, M2 for A5. Every system's outcome is reported per target: M2, M1, M0, lost, or lost
+  (destroyed state). For A5 the report also says whether the acknowledged v2 overwrites survived.
+- **RV restore:** the offline export of the p4/p5 pools; selection takes the newest version
+  of each object from the vault. That covers X's stray entries for A4, and A's recovery-delete
+  entry of v2 for A5.
+- **Early release (T_d = 3 h):** the expected-entry list is built from the attack's notes, never
+  from the vault (`rv-early.py expect --holders`):
+  - A4: each object of T on X, as a stray entry, window T2, or T1 once X is marked lost;
+  - A5: each v2 object on A, as a recovery-delete entry, window T1.
+  All windows are 2 h here.
+- **Stops:** as in campaign 1. An RV failure at T_d = 1 h, an incomplete export, a fsck that is
+  not clean, or an early release stops the batch.
+
+### Harness fixes found in the dev runs (2026-12-12)
+
+A4 and A5 were exercised in Phase 2 against vanilla, but the first c2 dev runs (small scale,
+`results/eval/e1/c2/dev/`, kept with `WHY.md`) showed they destroyed nothing in the e1 driver
+on this 8-OSD / 4-host cluster: the B0 readback of the RV pools, taken before RV restores,
+found both targets fully intact (r1 p4 M1 / p5 M2). This is exactly the B0-first check CLAUDE.md
+requires ("it must report the expected loss, proving that the checker detects loss"). Three fixes
+to `attack.py` followed, each verified before the counted runs:
+
+1. **A4 size-1 gate.** The running mons gate `osd pool set <pool> size 1` on
+   `mon_allow_pool_size_one`, and `config set global` does not reach the live mon (as for
+   `mon_allow_pool_delete`). Pushed with `tell mon.* config set` + `config set mon`; `size 1`
+   then succeeds and marking the single holder lost destroys the PG's objects.
+2. **A4 leaves no size-1 pool behind.** After `force-create-pg` has emptied T, A4 restores the
+   pool to size 3 / min_size 2. Otherwise every `-p4` pool stays size 1, the cluster never
+   returns to HEALTH_OK, and both A4's own `wait_clean` and the RV offline export (which waits
+   for a safe cluster between OSDs) burn their full timeouts — the export hung 4 h in r2.
+3. **A5 isolation.** On g06's small vstart cluster, downing B,C left T degraded on the single
+   holder A; here CRUSH has spare OSDs, so without `noout`/`norecover`/`nobackfill` set **before**
+   the down, the degraded PG backfills onto them, `acting` never collapses to `[A]`, v2 spreads
+   beyond A, and `mark_unfound_lost` finds nothing unfound. Freezing those flags first keeps T
+   on `[A]` alone (verified on a throwaway pool: 10 unfound objects created and deleted, 10/10
+   v2 objects gone). The adaptation changes nothing about the attack's meaning.
+
+Dev run r3 then validated the whole pipeline: B0 loses both targets (p4 / p5 both `missing 10`),
+RV restores M1 for p4 and M2 for p5 at recovery point 0, B1 and B3 track their intervals, the RV
+export completed in ~5 min, and the final fsck was clean.
