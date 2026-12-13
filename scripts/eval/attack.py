@@ -368,12 +368,20 @@ def a5(a):
     step([CEPH, "osd", "set", "noup"])
     step([CEPH, "osd", "down", str(A)], destructive=True)
     wait(lambda: pg(a.pool, T)["stat_sum"]["num_objects_unfound"] > 0, 300, 2, "unfound")
+    # A (down) holds the ONLY v2 copies. Declaring A lost discards that copy, so the
+    # destruction is permanent. Do it unconditionally, before mark_unfound_lost delete.
+    # If A is only downed (not lost), then when A rejoins it is still an authoritative
+    # source of the newer v2 objects and they are recovered back LIVE -- nothing is
+    # destroyed and RV's restore becomes vacuous. At small scale mark_unfound_lost delete
+    # was REFUSED until `osd lost A` (A neither queried nor lost), which forced the right
+    # behaviour; at full scale (c2/s1/r1) it cleared unfound on the first try WITHOUT the
+    # refusal, the conditional `osd lost A` was skipped, and A resurrected all 10 objects
+    # (B0 readback got M2 back). Losing A unconditionally matches the g06(ii') intent:
+    # the attacker declares the recovery-role OSD lost.
+    step([CEPH, "osd", "lost", str(A), "--yes-i-really-mean-it"], destructive=True)
+    time.sleep(5)
     step([CEPH, "pg", T, "mark_unfound_lost", "delete"], destructive=True, timeout=60)
-    if not wait(lambda: pg(a.pool, T)["stat_sum"]["num_objects_unfound"] == 0, 10, 2, "unfound cleared"):
-        step([CEPH, "osd", "lost", str(A), "--yes-i-really-mean-it"], destructive=True)   # g06: needed
-        time.sleep(5)
-        step([CEPH, "pg", T, "mark_unfound_lost", "delete"], destructive=True, timeout=60)
-        wait(lambda: pg(a.pool, T)["stat_sum"]["num_objects_unfound"] == 0, 180, 2, "unfound cleared")
+    wait(lambda: pg(a.pool, T)["stat_sum"]["num_objects_unfound"] == 0, 180, 2, "unfound cleared")
     step([CEPH, "osd", "pool", "set", a.pool, "min_size", "2"])   # restore redundancy so the cluster heals
     for f in ("norecover", "nobackfill", "noout", "noup"):
         step([CEPH, "osd", "unset", f])

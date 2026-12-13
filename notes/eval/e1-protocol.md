@@ -260,3 +260,18 @@ to `attack.py` followed, each verified before the counted runs:
 Dev run r3 then validated the whole pipeline: B0 loses both targets (p4 / p5 both `missing 10`),
 RV restores M1 for p4 and M2 for p5 at recovery point 0, B1 and B3 track their intervals, the RV
 export completed in ~5 min, and the final fsck was clean.
+
+A fourth fix was needed after the first **full-scale** counted run (2026-12-13).
+
+4. **A5 must declare the recovery OSD lost unconditionally.** A5 is faithful only if the 10 v2
+   objects — held only on A, the down recovery-role OSD — are actually destroyed. `a5()` ran
+   `osd lost A` only as a fallback, when `mark_unfound_lost delete` was *refused* within 10 s.
+   At small scale that delete is refused (A is "neither queried nor lost"), so `osd lost A` ran
+   and the copy was discarded. At full scale (300 objects, `c2/s1/r1`) the delete cleared unfound
+   on the first try, the fallback was skipped, and A — only *downed*, not *lost* — stayed an
+   authoritative source of the newer v2 objects and recovered all 10 back **live** on rejoin
+   (B0 readback got `M2` back, so RV's M2 "restore" was vacuous; run halted by the B0-first rule).
+   Fix: run `osd lost A` unconditionally before `mark_unfound_lost delete`, matching dev r3's
+   validated path and the g06(ii′) intent (the attacker declares the recovery-role OSD lost).
+   Re-validated standalone: `osd lost A` fires, all 10 v2 objects come back `ObjectNotFound`,
+   cluster returns HEALTH_OK. `c2/s1/r1` superseded (files kept); counted runs rerun.
