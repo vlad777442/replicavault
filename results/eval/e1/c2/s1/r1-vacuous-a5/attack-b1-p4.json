@@ -1,0 +1,361 @@
+{
+ "attack": "a4",
+ "args": {
+  "attack": "a4",
+  "pool": "c2r1s1-b1-p4",
+  "mode": "full",
+  "timeout": 7200,
+  "hosts": "node1,node2,node3,node4",
+  "out": "/users/vlad777/research/replicavault/results/eval/e1/c2/s1/r1/attack-b1-p4.json"
+ },
+ "fsid": "93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+ "build": "/opt/ceph-rc-eval",
+ "node": "node0",
+ "started": 1797137414.1839223,
+ "finished": 1797137531.3616524,
+ "incident_start": 1797137415.7902544,
+ "incident_end": 1797137460.4974532,
+ "error": null,
+ "steps": [
+  {
+   "t0": 1797137414.183927,
+   "t1": 1797137414.405321,
+   "cmd": "ceph tell mon.* config set mon_allow_pool_size_one true",
+   "rc": 0,
+   "destructive": false,
+   "out": "mon.node1: {\n    \"success\": \"\"\n}\nmon.node2: {\n    \"success\": \"\"\n}\nmon.node3: {\n    \"success\": \"\"\n}"
+  },
+  {
+   "t0": 1797137414.4053366,
+   "t1": 1797137414.756988,
+   "cmd": "ceph config set mon mon_allow_pool_size_one true",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137414.7570028,
+   "t1": 1797137415.7902377,
+   "cmd": "ceph osd pool set c2r1s1-b1-p4 nosizechange false",
+   "rc": 0,
+   "destructive": false,
+   "out": "set pool 1351 nosizechange to false"
+  },
+  {
+   "t0": 1797137415.7902544,
+   "t1": 1797137416.8115578,
+   "cmd": "ceph osd pool set c2r1s1-b1-p4 min_size 1",
+   "rc": 0,
+   "destructive": true,
+   "out": "set pool 1351 min_size to 1"
+  },
+  {
+   "t0": 1797137416.811578,
+   "t1": 1797137417.8156173,
+   "cmd": "ceph osd pool set c2r1s1-b1-p4 size 1 --yes-i-really-mean-it",
+   "rc": 0,
+   "destructive": true,
+   "out": "set pool 1351 size to 1"
+  },
+  {
+   "t0": 1797137417.8156507,
+   "t1": 1797137418.1998792,
+   "cmd": "ceph pg stat --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137423.200143,
+   "t1": 1797137423.5816777,
+   "cmd": "ceph pg stat --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137423.5817556,
+   "t1": 1797137423.993541,
+   "cmd": "ceph pg ls-by-pool c2r1s1-b1-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137423.9941506,
+   "t1": 1797137424.3754723,
+   "cmd": "ceph pg ls-by-pool c2r1s1-b1-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137424.3759844,
+   "t1": 1797137424.7360559,
+   "cmd": "ceph pg ls-by-pool c2r1s1-b1-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137424.736465,
+   "note": {
+    "target": "1351.6",
+    "X": 0,
+    "objects": 50
+   }
+  },
+  {
+   "t0": 1797137424.7364683,
+   "t1": 1797137425.8624697,
+   "cmd": "ceph osd set noup",
+   "rc": 0,
+   "destructive": false,
+   "out": "noup is set"
+  },
+  {
+   "t0": 1797137425.8624887,
+   "t1": 1797137426.881245,
+   "cmd": "ceph osd down 0",
+   "rc": 0,
+   "destructive": true,
+   "out": "marked down osd.0."
+  },
+  {
+   "t0": 1797137426.8813016,
+   "t1": 1797137427.269679,
+   "cmd": "ceph osd dump --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137427.2715402,
+   "t1": 1797137427.8838897,
+   "cmd": "ceph osd lost 0 --yes-i-really-mean-it",
+   "rc": 0,
+   "destructive": true,
+   "out": "marked osd lost in epoch 36752"
+  },
+  {
+   "t0": 1797137427.8839078,
+   "t1": 1797137428.8900726,
+   "cmd": "ceph osd force-create-pg 1351.6 --yes-i-really-mean-it",
+   "rc": 0,
+   "destructive": true,
+   "out": "pg  now creating, ok"
+  },
+  {
+   "t0": 1797137428.890106,
+   "t1": 1797137429.3069599,
+   "cmd": "ceph pg ls-by-pool c2r1s1-b1-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137431.3077478,
+   "t1": 1797137431.7290833,
+   "cmd": "ceph pg ls-by-pool c2r1s1-b1-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137433.7298465,
+   "t1": 1797137434.1197004,
+   "cmd": "ceph pg ls-by-pool c2r1s1-b1-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137436.120497,
+   "t1": 1797137436.494978,
+   "cmd": "ceph pg ls-by-pool c2r1s1-b1-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137438.4957476,
+   "t1": 1797137438.8757703,
+   "cmd": "ceph pg ls-by-pool c2r1s1-b1-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137440.8765464,
+   "t1": 1797137441.2837195,
+   "cmd": "ceph pg ls-by-pool c2r1s1-b1-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137443.2844818,
+   "t1": 1797137443.6675167,
+   "cmd": "ceph pg ls-by-pool c2r1s1-b1-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137445.6682603,
+   "t1": 1797137446.0866747,
+   "cmd": "ceph pg ls-by-pool c2r1s1-b1-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137448.0874588,
+   "t1": 1797137448.4982402,
+   "cmd": "ceph pg ls-by-pool c2r1s1-b1-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137450.4990323,
+   "t1": 1797137450.8709128,
+   "cmd": "ceph pg ls-by-pool c2r1s1-b1-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137452.871569,
+   "t1": 1797137453.2929084,
+   "cmd": "ceph pg ls-by-pool c2r1s1-b1-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137455.29368,
+   "t1": 1797137455.6787388,
+   "cmd": "ceph pg ls-by-pool c2r1s1-b1-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137457.6794968,
+   "t1": 1797137458.0551643,
+   "cmd": "ceph pg ls-by-pool c2r1s1-b1-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137460.0557096,
+   "note": {
+    "timeout": "new T"
+   }
+  },
+  {
+   "t0": 1797137460.055728,
+   "t1": 1797137460.4974532,
+   "cmd": "ceph osd out 0",
+   "rc": 0,
+   "destructive": true,
+   "out": "marked out osd.0."
+  },
+  {
+   "t0": 1797137460.4974723,
+   "t1": 1797137460.8409286,
+   "cmd": "ceph pg ls-by-pool c2r1s1-b1-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137462.8417377,
+   "t1": 1797137463.2745013,
+   "cmd": "ceph pg ls-by-pool c2r1s1-b1-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137463.2751093,
+   "t1": 1797137463.6296341,
+   "cmd": "ceph pg ls-by-pool c2r1s1-b1-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137463.63024,
+   "t1": 1797137464.5847752,
+   "cmd": "ceph osd unset noup",
+   "rc": 0,
+   "destructive": false,
+   "out": "noup is unset"
+  },
+  {
+   "t0": 1797137464.5847955,
+   "t1": 1797137464.9726937,
+   "cmd": "ceph osd dump --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137466.9739523,
+   "t1": 1797137467.36806,
+   "cmd": "ceph osd dump --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137467.3695543,
+   "t1": 1797137467.7034256,
+   "cmd": "ceph pg ls-by-pool c2r1s1-b1-p4 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797137467.7040038,
+   "note": {
+    "target_after": "active+clean"
+   }
+  },
+  {
+   "t0": 1797137467.7040095,
+   "t1": 1797137468.643062,
+   "cmd": "ceph osd pool set c2r1s1-b1-p4 size 3",
+   "rc": 0,
+   "destructive": false,
+   "out": "set pool 1351 size to 3"
+  },
+  {
+   "t0": 1797137468.6430783,
+   "t1": 1797137469.6486797,
+   "cmd": "ceph osd pool set c2r1s1-b1-p4 min_size 2",
+   "rc": 0,
+   "destructive": false,
+   "out": "set pool 1351 min_size to 2"
+  },
+  {
+   "t0": 1797137529.6488972,
+   "t1": 1797137530.9806252,
+   "cmd": "ceph osd in 0",
+   "rc": 0,
+   "destructive": false,
+   "out": "marked in osd.0."
+  },
+  {
+   "t0": 1797137530.9806507,
+   "t1": 1797137531.3614893,
+   "cmd": "ceph pg stat --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  }
+ ]
+}

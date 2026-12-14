@@ -1,0 +1,400 @@
+{
+ "build": "rc-eval",
+ "campaign": "c2",
+ "commands": [
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/baselines/b0-safeguards.sh remove .mgr",
+   "rc": 0,
+   "t": 1797274863.276069,
+   "tail": "set pool 1493 nodelete to false\nset pool 1493 nosizechange to false\nset pool 1493 nopgchange to false\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph config rm mon mon_allow_pool_delete",
+   "rc": 0,
+   "t": 1797274863.7053754,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/local/bin/ceph config rm global mon_allow_pool_size_one",
+   "rc": 0,
+   "t": 1797274864.0920026,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; systemctl stop 'rv-ceph@rgw.*' || true",
+   "rc": 0,
+   "t": 1797274865.2772474,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; systemctl stop 'rv-ceph@rgw.*' || true",
+   "rc": 0,
+   "t": 1797274865.691771,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; systemctl stop 'rv-ceph@rgw.*' || true",
+   "rc": 0,
+   "t": 1797274866.1076658,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; systemctl stop 'rv-ceph@rgw.*' || true",
+   "rc": 0,
+   "t": 1797274866.8171167,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/deploy/redeploy-osds.sh --fsid 93d06126-dd6a-45ae-8bf8-f17c0091e5e3 --build rc-eval --profile rv-full-wallep",
+   "rc": 0,
+   "t": 1797274993.5763144,
+   "tail": "[2026-12-14T19:01:15Z] profile rv-full-wallep\npurged osd.2\npurged osd.6\npurged osd.1\npurged osd.7\npurged osd.0\npurged osd.5\npurged osd.3\npurged osd.4\n[2026-12-14T19:02:16Z] MONs on rc-eval; MGRs and new OSDs start on it\npool '.mgr' removed\n[2026-12-14T19:02:27Z] node3 osd.2\n[2026-12-14T19:02:28Z] node4 osd.0\n[2026-12-14T19:02:28Z] node2 osd.1\n[2026-12-14T19:02:28Z] node1 osd.3\n[2026-12-14T19:02:37Z] node3 osd.4\n[2026-12-14T19:02:37Z] node2 osd.6\n[2026-12-14T19:02:37Z] node4 osd.5\n[2026-12-14T19:02:37Z] node1 osd.7\n[2026-12-14T19:03:13Z] OSDs redeployed\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/deploy/add-rgw.sh primary",
+   "rc": 0,
+   "t": 1797275006.557227,
+   "tail": "[2026-12-14T19:03:26Z] RGW on node4 answers at http://10.10.1.5:7480\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/deploy/add-cephfs.sh primary",
+   "rc": 0,
+   "t": 1797275021.186436,
+   "tail": "cephfs:1 {0=node2=up:active} 1 up:standby\npool 'cephfs_metadata' created\npool 'cephfs_data' created\nnew fs with metadata pool 1500 and data pool 1501\n[2026-12-14T19:03:40Z] cephfs active on the primary cluster\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/baselines/rgw-users.sh",
+   "rc": 0,
+   "t": 1797275022.6604638,
+   "tail": "[2026-12-14T19:03:42Z] users wl and b3reader on the primary's RGW (http://10.10.1.5:7480); keys in /etc/ceph/rv-s3.json\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph balancer on",
+   "rc": 0,
+   "t": 1797275023.0996785,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create c2r4s3-rv-p4 8",
+   "rc": 0,
+   "t": 1797275024.197912,
+   "tail": "pool 'c2r4s3-rv-p4' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set c2r4s3-rv-p4 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1797275025.2064204,
+   "tail": "set pool 1502 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable c2r4s3-rv-p4 rados",
+   "rc": 0,
+   "t": 1797275026.209206,
+   "tail": "enabled application 'rados' on pool 'c2r4s3-rv-p4'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create c2r4s3-rv-p5 8",
+   "rc": 0,
+   "t": 1797275027.2281108,
+   "tail": "pool 'c2r4s3-rv-p5' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set c2r4s3-rv-p5 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1797275028.2356503,
+   "tail": "set pool 1503 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable c2r4s3-rv-p5 rados",
+   "rc": 0,
+   "t": 1797275029.244518,
+   "tail": "enabled application 'rados' on pool 'c2r4s3-rv-p5'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create c2r4s3-b1-p4 8",
+   "rc": 0,
+   "t": 1797275030.2434702,
+   "tail": "pool 'c2r4s3-b1-p4' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set c2r4s3-b1-p4 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1797275031.2647731,
+   "tail": "set pool 1504 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable c2r4s3-b1-p4 rados",
+   "rc": 0,
+   "t": 1797275032.262526,
+   "tail": "enabled application 'rados' on pool 'c2r4s3-b1-p4'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create c2r4s3-b1-p5 8",
+   "rc": 0,
+   "t": 1797275033.2872589,
+   "tail": "pool 'c2r4s3-b1-p5' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set c2r4s3-b1-p5 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1797275034.297113,
+   "tail": "set pool 1505 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable c2r4s3-b1-p5 rados",
+   "rc": 0,
+   "t": 1797275035.3054347,
+   "tail": "enabled application 'rados' on pool 'c2r4s3-b1-p5'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create c2r4s3-b3q-p4 8",
+   "rc": 0,
+   "t": 1797275036.3123226,
+   "tail": "pool 'c2r4s3-b3q-p4' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set c2r4s3-b3q-p4 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1797275037.3259523,
+   "tail": "set pool 1506 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable c2r4s3-b3q-p4 rados",
+   "rc": 0,
+   "t": 1797275038.3288088,
+   "tail": "enabled application 'rados' on pool 'c2r4s3-b3q-p4'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create c2r4s3-b3q-p5 8",
+   "rc": 0,
+   "t": 1797275039.345865,
+   "tail": "pool 'c2r4s3-b3q-p5' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set c2r4s3-b3q-p5 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1797275040.3512218,
+   "tail": "set pool 1507 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable c2r4s3-b3q-p5 rados",
+   "rc": 0,
+   "t": 1797275041.3547084,
+   "tail": "enabled application 'rados' on pool 'c2r4s3-b3q-p5'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create c2r4s3-b3h-p4 8",
+   "rc": 0,
+   "t": 1797275042.381331,
+   "tail": "pool 'c2r4s3-b3h-p4' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set c2r4s3-b3h-p4 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1797275043.391313,
+   "tail": "set pool 1508 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable c2r4s3-b3h-p4 rados",
+   "rc": 0,
+   "t": 1797275044.392696,
+   "tail": "enabled application 'rados' on pool 'c2r4s3-b3h-p4'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create c2r4s3-b3h-p5 8",
+   "rc": 0,
+   "t": 1797275045.4192383,
+   "tail": "pool 'c2r4s3-b3h-p5' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set c2r4s3-b3h-p5 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1797275046.4246821,
+   "tail": "set pool 1509 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable c2r4s3-b3h-p5 rados",
+   "rc": 0,
+   "t": 1797275047.428321,
+   "tail": "enabled application 'rados' on pool 'c2r4s3-b3h-p5'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create c2r4s3-b3d-p4 8",
+   "rc": 0,
+   "t": 1797275048.4475052,
+   "tail": "pool 'c2r4s3-b3d-p4' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set c2r4s3-b3d-p4 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1797275049.4601362,
+   "tail": "set pool 1510 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable c2r4s3-b3d-p4 rados",
+   "rc": 0,
+   "t": 1797275050.4690983,
+   "tail": "enabled application 'rados' on pool 'c2r4s3-b3d-p4'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create c2r4s3-b3d-p5 8",
+   "rc": 0,
+   "t": 1797275051.4930477,
+   "tail": "pool 'c2r4s3-b3d-p5' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set c2r4s3-b3d-p5 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1797275052.4977512,
+   "tail": "set pool 1511 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable c2r4s3-b3d-p5 rados",
+   "rc": 0,
+   "t": 1797275053.5004473,
+   "tail": "enabled application 'rados' on pool 'c2r4s3-b3d-p5'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph balancer off",
+   "rc": 0,
+   "t": 1797275217.0122166,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-write --pool c2r4s3-rv-p4 --prefix o --count 300 --size 65536 --seed c2r4s3-rv-p4 --out /users/vlad777/research/replicavault/results/eval/e1/c2/s3/r4/M0-rv-p4.json",
+   "rc": 0,
+   "t": 1797275220.5940802,
+   "tail": "wrote 300 objects of 65536 bytes to c2r4s3-rv-p4\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-write --pool c2r4s3-rv-p5 --prefix o --count 300 --size 65536 --seed c2r4s3-rv-p5 --out /users/vlad777/research/replicavault/results/eval/e1/c2/s3/r4/M0-rv-p5.json",
+   "rc": 0,
+   "t": 1797275223.7790453,
+   "tail": "wrote 300 objects of 65536 bytes to c2r4s3-rv-p5\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-write --pool c2r4s3-b1-p4 --prefix o --count 300 --size 65536 --seed c2r4s3-b1-p4 --out /users/vlad777/research/replicavault/results/eval/e1/c2/s3/r4/M0-b1-p4.json",
+   "rc": 0,
+   "t": 1797275227.0118542,
+   "tail": "wrote 300 objects of 65536 bytes to c2r4s3-b1-p4\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-write --pool c2r4s3-b1-p5 --prefix o --count 300 --size 65536 --seed c2r4s3-b1-p5 --out /users/vlad777/research/replicavault/results/eval/e1/c2/s3/r4/M0-b1-p5.json",
+   "rc": 0,
+   "t": 1797275230.1985655,
+   "tail": "wrote 300 objects of 65536 bytes to c2r4s3-b1-p5\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-write --pool c2r4s3-b3q-p4 --prefix o --count 300 --size 65536 --seed c2r4s3-b3q-p4 --out /users/vlad777/research/replicavault/results/eval/e1/c2/s3/r4/M0-b3q-p4.json",
+   "rc": 0,
+   "t": 1797275233.4399533,
+   "tail": "wrote 300 objects of 65536 bytes to c2r4s3-b3q-p4\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-write --pool c2r4s3-b3q-p5 --prefix o --count 300 --size 65536 --seed c2r4s3-b3q-p5 --out /users/vlad777/research/replicavault/results/eval/e1/c2/s3/r4/M0-b3q-p5.json",
+   "rc": 0,
+   "t": 1797275236.638145,
+   "tail": "wrote 300 objects of 65536 bytes to c2r4s3-b3q-p5\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-write --pool c2r4s3-b3h-p4 --prefix o --count 300 --size 65536 --seed c2r4s3-b3h-p4 --out /users/vlad777/research/replicavault/results/eval/e1/c2/s3/r4/M0-b3h-p4.json",
+   "rc": 0,
+   "t": 1797275239.847668,
+   "tail": "wrote 300 objects of 65536 bytes to c2r4s3-b3h-p4\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-write --pool c2r4s3-b3h-p5 --prefix o --count 300 --size 65536 --seed c2r4s3-b3h-p5 --out /users/vlad777/research/replicavault/results/eval/e1/c2/s3/r4/M0-b3h-p5.json",
+   "rc": -11,
+   "t": 1797275243.1588392,
+   "tail": "wrote 300 objects of 65536 bytes to c2r4s3-b3h-p5\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; sed -i 's/^freeze *=.*/freeze = false/' /etc/ceph/replicavault-policy.conf && grep -n '^freeze' /etc/ceph/replicavault-policy.conf && date +%s.%N",
+   "rc": 0,
+   "t": 1797275244.2576907,
+   "tail": "5:freeze = false\n1797275244.254322170\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; sed -i 's/^freeze *=.*/freeze = false/' /etc/ceph/replicavault-policy.conf && grep -n '^freeze' /etc/ceph/replicavault-policy.conf && date +%s.%N",
+   "rc": 0,
+   "t": 1797275245.354615,
+   "tail": "5:freeze = false\n1797275245.350754567\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; sed -i 's/^freeze *=.*/freeze = false/' /etc/ceph/replicavault-policy.conf && grep -n '^freeze' /etc/ceph/replicavault-policy.conf && date +%s.%N",
+   "rc": 0,
+   "t": 1797275246.4470282,
+   "tail": "5:freeze = false\n1797275246.443529697\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; sed -i 's/^freeze *=.*/freeze = false/' /etc/ceph/replicavault-policy.conf && grep -n '^freeze' /etc/ceph/replicavault-policy.conf && date +%s.%N",
+   "rc": 0,
+   "t": 1797275247.530868,
+   "tail": "5:freeze = false\n1797275247.527292835\n"
+  }
+ ],
+ "config": "A",
+ "copies": [
+  "rv",
+  "b1",
+  "b3q",
+  "b3h",
+  "b3d"
+ ],
+ "development": false,
+ "dir": "/users/vlad777/research/replicavault/results/eval/e1/c2/s3/r4",
+ "ended": 1797275247.5308957,
+ "fsid": "93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+ "mode": "rv",
+ "nodes": "node1 node2 node3 node4",
+ "policy": {
+  "node1": "ab7b2b1a8e48ddc0f2280877cdb180a5a96ef8f7cfb99b4360c8e3c2cb11923f  /etc/ceph/replicavault-policy.conf\nroot:root 644 2026-12-14 03:55:33.269301430 -0600\n# /etc/ceph/replicavault-policy.conf  (root:root 0644; deploy default for the eval)\n# Scaled windows (CLAUDE.md \u00a71.3): T1 = T2 = 2 h. Experiments install their own policy.\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.30\n\n[default]\nwindows = 2h 2h 0\n",
+  "node2": "ab7b2b1a8e48ddc0f2280877cdb180a5a96ef8f7cfb99b4360c8e3c2cb11923f  /etc/ceph/replicavault-policy.conf\nroot:root 644 2026-12-14 03:55:34.419030432 -0600\n# /etc/ceph/replicavault-policy.conf  (root:root 0644; deploy default for the eval)\n# Scaled windows (CLAUDE.md \u00a71.3): T1 = T2 = 2 h. Experiments install their own policy.\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.30\n\n[default]\nwindows = 2h 2h 0\n",
+  "node3": "ab7b2b1a8e48ddc0f2280877cdb180a5a96ef8f7cfb99b4360c8e3c2cb11923f  /etc/ceph/replicavault-policy.conf\nroot:root 644 2026-12-14 03:55:35.466942686 -0600\n# /etc/ceph/replicavault-policy.conf  (root:root 0644; deploy default for the eval)\n# Scaled windows (CLAUDE.md \u00a71.3): T1 = T2 = 2 h. Experiments install their own policy.\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.30\n\n[default]\nwindows = 2h 2h 0\n",
+  "node4": "ab7b2b1a8e48ddc0f2280877cdb180a5a96ef8f7cfb99b4360c8e3c2cb11923f  /etc/ceph/replicavault-policy.conf\nroot:root 644 2026-12-14 03:55:36.592224763 -0600\n# /etc/ceph/replicavault-policy.conf  (root:root 0644; deploy default for the eval)\n# Scaled windows (CLAUDE.md \u00a71.3): T1 = T2 = 2 h. Experiments install their own policy.\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.30\n\n[default]\nwindows = 2h 2h 0\n"
+ },
+ "profile": "rv-full-wallep",
+ "run": "4",
+ "scale": "full",
+ "set": "s3",
+ "started": 1797274844.8364277,
+ "tag": "c2r4s3",
+ "td": 3600.0,
+ "timeline": [
+  {
+   "event": "begin",
+   "t": 1797274849.1912005
+  },
+  {
+   "clean": true,
+   "event": "redeployed",
+   "t": 1797274993.9207432
+  },
+  {
+   "event": "interfaces_added",
+   "t": 1797275022.6604724
+  },
+  {
+   "event": "balanced",
+   "seconds": 159.3123836517334,
+   "t": 1797275216.6368778,
+   "upmaps": 0
+  },
+  {
+   "event": "balancer_off",
+   "t": 1797275217.012222
+  },
+  {
+   "build": "rc-eval",
+   "event": "build_checked",
+   "profile": "rv-full-wallep",
+   "t": 1797275217.4188123,
+   "versions": {
+    "ceph version 19.2.3-24-g8fa1b44 (8fa1b4498c1d37530408bbc7c6e2891db2189c9b) squid (stable)": 8
+   }
+  }
+ ],
+ "versions": {
+  "ceph version 19.2.3-24-g8fa1b44 (8fa1b4498c1d37530408bbc7c6e2891db2189c9b) squid (stable)": 8
+ }
+}
