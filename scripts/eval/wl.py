@@ -143,9 +143,34 @@ def load(path):
 
 
 def connect():
+    """A connected cluster handle that is shut down cleanly at exit: every ioctx it opened
+    is closed, then the handle. Without this, Python finalized while librados threads were
+    still running, and rados-write segfaulted (SIGSEGV in safe_timer) after its manifest
+    was saved (c2/s3/r4, first attempt)."""
+    import atexit
     import rados
-    c = rados.Rados(conffile=CONF)
+
+    class Cluster(rados.Rados):
+        def open_ioctx(self, *a, **kw):
+            io = super().open_ioctx(*a, **kw)
+            self._ioctxs.append(io)
+            return io
+
+    c = Cluster(conffile=CONF)
+    c._ioctxs = []
     c.connect()
+
+    def _shutdown():
+        for io in reversed(c._ioctxs):
+            try:
+                io.close()
+            except Exception:
+                pass
+        try:
+            c.shutdown()
+        except Exception:
+            pass
+    atexit.register(_shutdown)
     return c
 
 
