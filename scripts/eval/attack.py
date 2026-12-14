@@ -277,12 +277,23 @@ def osd_up(o):
     return any(x["osd"] == o and x["up"] == 1 for x in cj("osd", "dump")["osds"])
 
 
+def settled(state):
+    """A PG state that is safe to treat as clean: active and clean (in Ceph, clean already
+    means every replica present and up == acting). Extra flags such as +scrubbing,
+    +snaptrim_error or +inconsistent do not block: c2/s2/r4 had one fully replicated
+    active+clean+snaptrim_error PG on a B1 pool, and an exact 'active+clean' test burned
+    every per-OSD wait (8 x 30 min) until the RV export timed out. Degraded, undersized,
+    peering, remapped, backfilling or stale PGs still block."""
+    p = state.split("+")
+    return "active" in p and "clean" in p and "stale" not in p
+
+
 def wait_clean(timeout):
     def clean():
         s = cj("pg", "stat")
         tot = s["num_pgs"] if "num_pgs" in s else s["pg_summary"]["num_pgs"]
         by = s.get("num_pg_by_state") or s["pg_summary"]["num_pg_by_state"]
-        return sum(x["num"] for x in by if x["name"] == "active+clean") == tot
+        return sum(x["num"] for x in by if settled(x["name"])) == tot
     return wait(clean, timeout, 5, "clean")
 
 

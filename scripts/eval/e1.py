@@ -151,13 +151,24 @@ def state_get(k):
             return line.strip().split("=", 1)[1]
 
 
+def settled(state):
+    """A PG state that is safe to treat as clean: active and clean (in Ceph, clean already
+    means every replica present and up == acting). Extra flags such as +scrubbing,
+    +snaptrim_error or +inconsistent do not block: c2/s2/r4 had one fully replicated
+    active+clean+snaptrim_error PG on a B1 pool, and an exact 'active+clean' test burned
+    every per-OSD wait (8 x 30 min) until the RV export timed out. Degraded, undersized,
+    peering, remapped, backfilling or stale PGs still block."""
+    p = state.split("+")
+    return "active" in p and "clean" in p and "stale" not in p
+
+
 def wait_clean(timeout=1800):
     end = time.time() + timeout
     while time.time() < end:
         st = cj("pg", "stat")
         states = st.get("pg_summary", st).get("num_pg_by_state", [])
         n = sum(s["num"] for s in states)
-        if n and n == sum(s["num"] for s in states if s["name"] == "active+clean"):
+        if n and n == sum(s["num"] for s in states if settled(s["name"])):
             return True
         time.sleep(3)
     return False
@@ -1026,7 +1037,25 @@ def incident_c1():
     RUN["incident"] = {"start": min(starts), "end": max(x["end"] or 0 for x in allr),
                        "ow_start": min(x["start"] for x in ow if x["start"])}
     ev("incident_done", **RUN["incident"])
+    pg_flags("incident_done")
     return allr
+
+
+def pg_flags(where):
+    """Record every PG that is not exactly active+clean (and the health summary), so that a
+    run that proceeds past a settled-but-flagged PG (see settled()) says so in run.json."""
+    try:
+        d = cj("pg", "ls")
+        stats = d.get("pg_stats", d) if isinstance(d, dict) else d
+        names = {p["pool_id"]: p["pool_name"] for p in cj("osd", "pool", "ls", "detail")}
+        odd = [{"pgid": p["pgid"], "pool": names.get(int(p["pgid"].split(".")[0])), "state": p["state"]}
+               for p in stats if p["state"] != "active+clean"]
+        health = cj("health").get("status")
+    except Exception as e:  # recording must never cost the run
+        odd, health = [{"error": repr(e)[:300]}], None
+    RUN.setdefault("pg_flags", []).append({"at": where, "time": time.time(), "health": health, "pgs": odd})
+    if odd or health != "HEALTH_OK":
+        ev("pg_flags", at=where, health=health, pgs=odd[:20])
 
 
 def restores_and_fsck(a, td):
@@ -1049,12 +1078,14 @@ def restores_and_fsck(a, td):
     RUN["restore"]["b1"] = restore_b1()
     RUN["restore"]["b0"] = restore_b0()
     ev("restored_b0_b1_b2")
+    pg_flags("before_rv_export")
     if not a.vanilla_b0:
         RUN["restore"]["rv"] = restore_rv(a)
         ev("restored_rv")
     if not a.no_fsck:
         RUN["final_fsck"] = final_fsck()
         ev("final_fsck", all_clean=RUN["final_fsck"]["all_clean"])
+    pg_flags("after_final_fsck")
 
 
 def judge(d):

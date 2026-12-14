@@ -231,13 +231,24 @@ def host_of(osd):
     return cj("osd", "find", str(osd))["host"]
 
 
+def settled(state):
+    """A PG state that is safe to treat as clean: active and clean (in Ceph, clean already
+    means every replica present and up == acting). Extra flags such as +scrubbing,
+    +snaptrim_error or +inconsistent do not block: c2/s2/r4 had one fully replicated
+    active+clean+snaptrim_error PG on a B1 pool, and an exact 'active+clean' test burned
+    every per-OSD wait (8 x 30 min) until the RV export timed out. Degraded, undersized,
+    peering, remapped, backfilling or stale PGs still block."""
+    p = state.split("+")
+    return "active" in p and "clean" in p and "stale" not in p
+
+
 def wait_clean(timeout=900):
     t_end = time.time() + timeout
     while time.time() < t_end:
         s = cj("pg", "stat")
         n = s.get("num_pgs") or s.get("pg_summary", {}).get("num_pgs")
         by = s.get("num_pg_by_state") or s.get("pg_summary", {}).get("num_pg_by_state", [])
-        clean = sum(x["num"] for x in by if x["name"] == "active+clean")
+        clean = sum(x["num"] for x in by if settled(x["name"]))
         if n and clean == n:
             return True
         time.sleep(3)
