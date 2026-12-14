@@ -276,7 +276,7 @@ A fourth fix was needed after the first **full-scale** counted run (2026-12-13).
    Re-validated standalone: `osd lost A` fires, all 10 v2 objects come back `ObjectNotFound`,
    cluster returns HEALTH_OK. `c2/s1/r1` superseded (files kept); counted runs rerun.
 
-## Campaign 3: A8 (DRAFT 2026-12-14, for Vlad's approval; no counted run before it)
+## Campaign 3: A8 (2026-12-14, approved by Vlad: "yes" to copies rv only, MON values left set, vanilla OSDs restarted)
 
 Same driver (`e1.py --campaign c3`, `E1_CAMPAIGN=c3 e1-batch.sh`), results in
 `results/eval/e1/c3/`, tags `c3r<N>...`. Counts as planned: runs 1-5 at T_d = 1 h (the driver
