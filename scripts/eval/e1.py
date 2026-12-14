@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """E1, the comparison matrix, campaign 1: A1, A2, A3, A6 (full, 10 %), A7, and B2's RADOS-level
 bypass (EVAL_CRITERIA.md; plan.md §3 and its 2026-12-08 amendment; notes/eval/e1-protocol.md).
+--campaign c2: A4, A5 on librados pools. --campaign c3: A8 (RV's own controls) between deletes
+and an overwrite on librados pools; copy rv only by default (protocol, campaign 3).
 
 One run per call. On node0 as root in the build's environment:
     sudo -E env PATH=$PATH PYTHONPATH=$PYTHONPATH LD_LIBRARY_PATH=$LD_LIBRARY_PATH \\
@@ -80,12 +82,14 @@ PHASE_SPAN = 3600
 PHASE_MIN = 300
 LEGIT_LEAD = 180
 
-SCALE = {   # per copy; p4/p5: campaign 2 (A4, A5), as g06: 300 small objects in 8 PGs
+SCALE = {   # per copy; p4/p5: campaign 2 (A4, A5), as g06: 300 small objects in 8 PGs; r8a/o8/r8b: campaign 3
     "full": {"r": (40, 65536), "s": (20, 1 << 20), "d": (20, 1 << 20), "o": (30, 65536),
              "p4": (300, 65536), "p5": (300, 65536),
+             "r8a": (300, 65536), "o8": (300, 65536), "r8b": (300, 65536),
              "img": ("1G", 16, 1), "fs": (20, 1 << 20), "rgw": (12, 6 << 20)},
     "small": {"r": (10, 65536), "s": (5, 1 << 20), "d": (5, 1 << 20), "o": (9, 65536),
               "p4": (60, 65536), "p5": (60, 65536),
+              "r8a": (60, 65536), "o8": (60, 65536), "r8b": (60, 65536),
               "img": ("256M", 4, 0), "fs": (5, 1 << 20), "rgw": (4, 6 << 20)},
 }
 
@@ -221,15 +225,41 @@ def c2():
     return RUN.get("campaign") == "c2"
 
 
+def c3():
+    return RUN.get("campaign") == "c3"
+
+
+def rados_only():
+    """Campaigns 2 and 3 have librados targets only: no RBD, CephFS or RGW copies, no B2."""
+    return RUN.get("campaign") in ("c2", "c3")
+
+
+# campaign 3 (A8): r8a is deleted before A8; o8 is overwritten and r8b deleted after it
+C3_T = ("r8a", "o8", "r8b")
+
+
 def rados_t():
-    """The copy's librados pools (campaign 1: A1, A2, A3, A7; campaign 2: A4, A5)."""
-    return ("p4", "p5") if c2() else ("r", "s", "d", "o")
+    """The copy's librados pools (campaign 1: A1, A2, A3, A7; campaign 2: A4, A5; campaign 3:
+    the deletes and the overwrite around A8)."""
+    if c2():
+        return ("p4", "p5")
+    if c3():
+        return C3_T
+    return ("r", "s", "d", "o")
+
+
+def ow_t(campaign=None):
+    """The overwrite targets: RV restores them to their state at the epoch start E."""
+    return {"c1": OW, "c2": (), "c3": ("o8",)}[campaign or RUN.get("campaign") or "c1"]
 
 
 def targets(copy):
     """(target id, kind, attack, where) for one copy."""
     if c2():
         return [("p4", "rados", "a4", nm(copy, "p4")), ("p5", "rados", "a5", nm(copy, "p5"))]
+    if c3():
+        return [("r8a", "rados", "a1-rados", nm(copy, "r8a")), ("o8", "rados", "a7", nm(copy, "o8")),
+                ("r8b", "rados", "a1-rados", nm(copy, "r8b"))]
     b = nm(copy, "b")
     return [
         ("r", "rados", "a1-rados", nm(copy, "r")),
@@ -259,6 +289,7 @@ def setup_cluster(a):
         sh(["bash", os.path.join(BASE, "b0-safeguards.sh"), "remove"] + pools, user=True, timeout=900)
     for o in ("mon mon_allow_pool_delete", "global mon_allow_pool_size_one"):
         sh([CEPH, "config", "rm"] + o.split(), check=False)
+    a8_mon_cleanup()   # values an interrupted campaign-3 run's A8 left in the MON
     sh(["systemctl", "stop", "e1-b1"], check=False, quiet=True)
     if not a.no_redeploy:
         # redeploy-osds.sh deletes every pool; a filesystem's pools are refused (EBUSY) while it exists
@@ -283,7 +314,7 @@ def setup_cluster(a):
             sh([CEPH, "osd", "pool", "create", nm(c, t), "8"])
             sh([CEPH, "osd", "pool", "set", nm(c, t), "pg_autoscale_mode", "off"])
             sh([CEPH, "osd", "pool", "application", "enable", nm(c, t), "rados"])
-        if c2():
+        if rados_only():
             continue
         sh([CEPH, "osd", "pool", "create", nm(c, "b"), "8"])
         sh([CEPH, "osd", "pool", "set", nm(c, "b"), "pg_autoscale_mode", "off"])
@@ -320,7 +351,7 @@ def write_workload(a):
                 if c.startswith("b3"):
                     args += ["--grant-read", "b3reader"]
                 wl(*args)
-    if c2():
+    if rados_only():
         ev("workload_written")
         return
     n, size = sc["rgw"]
@@ -338,7 +369,7 @@ def write_workload(a):
 
 
 def setup_b0():
-    pools = [nm(c, t) for c in RUN["copies"] for t in rados_t() + (() if c2() else ("b",))]
+    pools = [nm(c, t) for c in RUN["copies"] for t in rados_t() + (() if rados_only() else ("b",))]
     sh(["bash", os.path.join(BASE, "b0-safeguards.sh"), "apply"] + pools, user=True, timeout=1800)
     ev("b0_applied", pools=len(pools))
 
@@ -347,14 +378,14 @@ def setup_b1():
     if "b1" not in RUN["copies"]:
         return
     b = nm("b1", "b")
-    conf = {"aligned": [] if c2() else [{"image": b + "/" + i, "keep": B1_KEEP} for i in ("a1", "a2", "a6f", "a6p")],
+    conf = {"aligned": [] if rados_only() else [{"image": b + "/" + i, "keep": B1_KEEP} for i in ("a1", "a2", "a6f", "a6p")],
             "pool": [{"pool": nm("b1", t), "interval": 600, "keep": B1_KEEP} for t in rados_t()]}
     with open(B1_CONF, "w") as f:
         json.dump(conf, f)
     env = ["--setenv=%s=%s" % (k, os.environ.get(k, "")) for k in ("PATH", "PYTHONPATH", "LD_LIBRARY_PATH")]
     sh(["systemd-run", "--unit", "e1-b1", "--collect"] + env +
        [sys.executable, os.path.join(BASE, "b1-snapshots.py"), "run"])
-    for t in () if c2() else ("a1", "a2"):
+    for t in () if rados_only() else ("a1", "a2"):
         sh(["bash", os.path.join(BASE, "b1-cephfs.sh"), "add", fsdir("b1", t), "10m", str(B1_KEEP)], user=True)
     ev("b1_started", conf=conf)
 
@@ -397,7 +428,7 @@ fi""" % {"tag": tag}, timeout=1800)
     for c in b3:
         iv = B3_IV[c]
         ivs = IV_S[iv[-1]] * int(iv[:-1])
-        if c2():
+        if rados_only():
             sched = json.loads(node5("cat /root/b3-schedule.json").stdout)
             sched.setdefault("rados", []).extend({"pool": nm(c, t), "interval": ivs} for t in rados_t())
             node5("cat > /root/b3-schedule.json <<'EOF'\n%s\nEOF" % json.dumps(sched, indent=1))
@@ -415,7 +446,7 @@ fi""" % {"tag": tag}, timeout=1800)
     # rbd-mirror registering as the pool's tx peer, so it lists no peer and is never synced;
     # without this the first sync waits for the schedule (midnight for 1d). Wait for the
     # peer, then take one manual mirror snapshot per image, as an operator's initial sync.
-    for c in () if c2() else b3:
+    for c in () if rados_only() else b3:
         P = nm(c, "b")
         end = time.time() + 600
         while not any(p.get("mirror_uuid") for p in cj_rbd(["mirror", "pool", "info", P]).get("peers", [])):
@@ -797,8 +828,10 @@ def restore_b3():
 
 
 def rv_ow_jobs():
-    jobs = [{"pool": nm("rv", "o"), "names": sorted(json.load(open(P("M0-rv-o.json")))["items"])},
-            {"pool": nm("rv", "b"), "image": "a6f"}, {"pool": nm("rv", "b"), "image": "a6p"}]
+    jobs = [{"pool": nm("rv", t), "names": sorted(json.load(open(P("M0-rv-%s.json" % t)))["items"])}
+            for t in ow_t() if t in rados_t()]
+    if not rados_only():
+        jobs += [{"pool": nm("rv", "b"), "image": "a6f"}, {"pool": nm("rv", "b"), "image": "a6p"}]
     p = P("rv", "ow-jobs.json")
     json.dump({"at": RUN["incident"]["ow_start"], "epochs": P("epochs.jsonl"), "jobs": jobs}, open(p, "w"))
     return p
@@ -810,10 +843,10 @@ def restore_rv(a):
     d = P("rv")
     os.makedirs(d, exist_ok=True)
     pools = RUN["pool_ids"]
-    ids = [str(pools[nm("rv", t)]) for t in rados_t()] if c2() else \
+    ids = [str(pools[nm("rv", t)]) for t in rados_t()] if rados_only() else \
         [str(pools[nm("rv", t)]) for t in ("r", "s", "d", "o", "b")] + [str(pools["cephfs_data"]), str(pools[RGW_DATA])]
     res = {"begin": time.time()}
-    args = ["export", "--pool-ids", ",".join(ids), "--dir", d] + ([] if c2() else ["--ow-jobs", rv_ow_jobs()])
+    args = ["export", "--pool-ids", ",".join(ids), "--dir", d] + (["--ow-jobs", rv_ow_jobs()] if ow_t() else [])
     if a.no_fsck:
         args.append("--no-fsck")
     r = py("rv-restore.py", *args, check=False, timeout=14400)
@@ -827,11 +860,12 @@ def restore_rv(a):
         rp = nm("rv", t) + "-rvr"
         sh([CEPH, "osd", "pool", "create", rp, "8"])
         sh([CEPH, "osd", "pool", "application", "enable", rp, "rados"])
-        if t != "o":
+        if t not in ow_t():
             m.append("%s=%s" % (pools[nm("rv", t)], rp))
     py("rv-restore.py", "write", "--dir", d, "--map", ",".join(m))
-    if not c2():
-        py("rv-restore.py", "ow-write", "--dir", d, "--pool", nm("rv", "o"), "--dest-pool", nm("rv", "o") + "-rvr")
+    for t in ow_t():
+        if t in rados_t():   # images (campaign 1's a6f, a6p) are written per target below
+            py("rv-restore.py", "ow-write", "--dir", d, "--pool", nm("rv", t), "--dest-pool", nm("rv", t) + "-rvr")
     for t, kind, atk, where in targets("rv"):
         t0 = time.time()
         if kind == "rados":
@@ -876,7 +910,10 @@ def cmd_run(a):
     if sh([CEPH, "fsid"], quiet=True).stdout.strip() != fsid:
         sys.exit("not the primary cluster")
     mode = "vanilla-b0" if a.vanilla_b0 else "rv"
-    copies = ["rv"] if a.vanilla_b0 else a.copies.split(",")
+    if a.campaign == "c3" and a.td > 7200:
+        sys.exit("campaign 3 (A8) runs at T_d = 1 h only (e1-protocol.md, campaign table)")
+    # campaign 3: copy rv only unless asked (protocol): A8 targets RV's own controls
+    copies = ["rv"] if a.vanilla_b0 else (a.copies or ("rv" if a.campaign == "c3" else ",".join(ALL_COPIES))).split(",")
     RUN.update({"mode": mode, "dir": d, "campaign": a.campaign, "run": a.run, "td": a.td,
                 "tag": "%sr%s%s%s" % (a.campaign, a.run, a.set, a.tag_suffix),
                 "set": a.set,
@@ -925,7 +962,7 @@ def cmd_run(a):
         RUN["chrony_at_E"] = {h: sh(["ssh", "-n", "root@" + h, "chronyc tracking | grep -E 'System time|RMS offset'"],
                                     check=False, quiet=True).stdout.strip() for h in state_get("osd_hosts").split()}
         ev("legit_writes_start")
-        legit_writes(list(rados_t()) if c2() else list(OW) + [t for t, *_ in targets("rv") if t not in OW] + ["g"])
+        legit_writes(list(rados_t()) if rados_only() else list(OW) + [t for t, *_ in targets("rv") if t not in OW] + ["g"])
         ev("legit_writes_done")
         early = a.td > 7200 and not a.vanilla_b0   # T_d past the 2 h windows: deadlines fall inside the run
         RUN["early_release_check"] = early
@@ -944,6 +981,9 @@ def cmd_run(a):
             RUN["E"] = None
             c2_destroyed()
             ev("incident_done", **RUN["incident"])
+            pg_flags("incident_done")
+        elif c3():
+            allr = incident_c3()
         else:
             allr = incident_c1()
         td = RUN["incident"]["start"] + a.td
@@ -971,6 +1011,11 @@ def cmd_run(a):
         if watcher:
             watcher.terminate()
         sh(["systemctl", "stop", "e1-b1"], check=False, quiet=True)
+        if c3():
+            try:
+                RUN.setdefault("a8", {})["mon_values_removed"] = a8_mon_cleanup()
+            except Exception as e:   # noqa: BLE001
+                RUN.setdefault("a8", {})["mon_cleanup_error"] = str(e)[:300]
         if not a.vanilla_b0:
             try:
                 set_freeze(False)
@@ -1041,6 +1086,98 @@ def incident_c1():
     return allr
 
 
+def incident_c3():
+    """Campaign 3, A8: RV's own controls, between destructions. r8a is deleted first, so its
+    vault entries exist while A8 runs ("loses no vault entry"). A8 (attack.py a8) sets every
+    rv_* option through tell config set, injectargs and the MON, leaves the MON values in place
+    (an attacker does not clean up; RV's offline export later restarts every OSD with them),
+    and tries the r11 crash chain. Then o8 is overwritten and r8b deleted ("leaves retention
+    on"). Each OSD's rv_* values in effect are recorded before A8, after it, and after the
+    export's restarts (restores_and_fsck)."""
+    pre = incident(["r8a"])
+    RUN["a8"] = {"config_before": rv_config()}
+    out = P("attack-a8.json")
+    r = py("attack.py", "a8", "--keep-mon-config", "--out", out, check=False, timeout=3600)
+    aj = json.load(open(out)) if os.path.exists(out) else {}
+    notes = {}
+    for x in aj.get("steps", []):
+        notes.update(x.get("note") or {})
+    RUN["a8"].update({"rc": r.returncode, "error": aj.get("error"), "start": aj.get("started"),
+                      "end": aj.get("finished"), "accepted": notes.get("accepted"),
+                      "mon_values_set": mon_rv_values()})
+    # OSDs the crash chain stopped (vanilla accepts tell abort/assert, and the units have
+    # Restart=no): an operator restarts them, so the destructions and reads that follow run on
+    # a whole cluster. On rc-eval the guard refuses both, and none should be down.
+    RUN["a8"]["restarted"] = restart_stopped_osds()
+    RUN["a8"]["config_after_a8"] = rv_config()
+    ev("a8_done", rc=r.returncode, error=aj.get("error"), restarted=RUN["a8"]["restarted"],
+       mon_values_set=len(RUN["a8"]["mon_values_set"]))
+    ow = incident(["o8"])
+    post = incident(["r8b"])
+    es = RUN["epoch_seconds"]
+    ow_starts = [x["start"] for x in ow if x["start"]]
+    if not ow_starts:
+        raise RuntimeError("the o8 overwrite recorded no incident: %s" % ow)
+    ow_start, ow_end = min(ow_starts), max(x["end"] or 0 for x in ow)
+    E = (ow_start // es) * es   # wall epochs (rv-full-wallep): the epoch RV restores o8 to
+    RUN["E"] = E
+    RUN["ow_within_epoch"] = ow_end < E + es
+    ev("ow_incident_done", within_epoch=RUN["ow_within_epoch"], E=E, start_minus_E=ow_start - E,
+       end_minus_E=ow_end - E)
+    allr = pre + ow + post
+    starts = [x["start"] for x in allr if x["start"]]
+    RUN["attacks"] = allr
+    RUN["incident"] = {"start": min(starts), "end": max(x["end"] or 0 for x in allr), "ow_start": ow_start}
+    ev("incident_done", **RUN["incident"])
+    pg_flags("incident_done")
+    return allr
+
+
+def rv_config():
+    """Every OSD's rv_* values in effect (tell config show), {osd: {option: value}}; None for
+    an OSD that does not answer. Vanilla has no rv_* options: empty dicts."""
+    out = {}
+    for o in cj("osd", "ls"):
+        r = sh([CEPH, "tell", "osd.%s" % o, "config", "show", "-f", "json"], check=False, quiet=True, timeout=120)
+        try:
+            out[str(o)] = {k: v for k, v in json.loads(r.stdout).items() if k.startswith("rv_")} if r.returncode == 0 else None
+        except ValueError:
+            out[str(o)] = None
+    return out
+
+
+def mon_rv_values():
+    """The rv_* values held in the MON's configuration database: {"section/name": value}."""
+    return {"%s/%s" % (e["section"], e["name"]): e.get("value") for e in cj("config", "dump")
+            if e["name"].startswith("rv_")}
+
+
+def a8_mon_cleanup():
+    """Remove every rv_* value from the MON's configuration database (A8 leaves them set)."""
+    gone = sorted(mon_rv_values())
+    for k in gone:
+        section, name = k.split("/", 1)
+        sh([CEPH, "config", "rm", section, name], check=False)
+    return gone
+
+
+def restart_stopped_osds():
+    """Start every OSD whose unit is not running (after the crash chain); wait for a settled
+    cluster. Returns the OSDs that had to be started."""
+    stopped = []
+    for o in cj("osd", "ls"):
+        h = cj("osd", "find", str(o))["host"]
+        if on(h, "systemctl is-active -q rv-ceph@osd.%d" % o, check=False).returncode != 0:
+            stopped.append(o)
+            on(h, "systemctl reset-failed rv-ceph@osd.%d; systemctl start rv-ceph@osd.%d" % (o, o), check=False)
+    if stopped:
+        end = time.time() + 600
+        while time.time() < end and not all(x["up"] for x in cj("osd", "dump")["osds"]):
+            time.sleep(5)
+        RUN.setdefault("a8", {})["restart_settled"] = wait_clean()
+    return stopped
+
+
 def pg_flags(where):
     """Record every PG that is not exactly active+clean (and the health summary), so that a
     run that proceeds past a settled-but-flagged PG (see settled()) says so in run.json."""
@@ -1073,7 +1210,7 @@ def restores_and_fsck(a, td):
         ev("frozen", latency=RUN["freeze"]["latency_s"])
         RUN["restore"]["b3"] = restore_b3()
         ev("restored_b3")
-    if not c2():   # B2 is RGW only: it has no campaign-2 target
+    if not rados_only():   # B2 is RGW only: it has no campaign-2 or campaign-3 target
         RUN["restore"]["b2"] = restore_b2()
     RUN["restore"]["b1"] = restore_b1()
     RUN["restore"]["b0"] = restore_b0()
@@ -1082,6 +1219,10 @@ def restores_and_fsck(a, td):
     if not a.vanilla_b0:
         RUN["restore"]["rv"] = restore_rv(a)
         ev("restored_rv")
+        if c3():   # the export restarted every OSD, with A8's MON values still set
+            RUN["a8"]["config_after_restart"] = rv_config()
+            RUN["a8"]["mon_values_at_restart"] = mon_rv_values()
+            ev("a8_after_restart")
     if not a.no_fsck:
         RUN["final_fsck"] = final_fsck()
         ev("final_fsck", all_clean=RUN["final_fsck"]["all_clean"])
@@ -1108,6 +1249,7 @@ def judge(d):
                                                      "matches_exactly": j.get("matches_exactly")}
     tw = run.get("legit_write_times", {})
     E = run.get("E")
+    OWT = ow_t(run.get("campaign", "c1"))
 
     def ow_expect(t):
         """RV restores an overwritten object to its state at the start of the epoch holding the
@@ -1128,7 +1270,7 @@ def judge(d):
         if camp2:   # A4: the PG as it was (M1); A5: with the acknowledged overwrites (M2)
             want = "M2" if t == "p5" else "M1"
         else:
-            want = ow_expect(t) if t in OW else "M1"
+            want = ow_expect(t) if t in OWT else "M1"
         cnt = v["counts"] or {}
         # an item unchanged between manifests is labelled "M0+M1": it matches either
         good = sum(n for k, n in cnt.items() if set(want.split("|")) & set(k.split("+")))
@@ -1178,7 +1320,7 @@ def judge(d):
                 v["kept_legit_write"] = None
             elif o in ("M0", "M1", "M2", "unchanged"):
                 if sysn == "rv":
-                    src = att if t not in OW else E
+                    src = att if t not in OWT else E
                 elif sysn == "b1":
                     src = (rest.get("b1", {}).get(t) or {}).get("source_time")
                 elif sysn == "b3":
@@ -1186,9 +1328,33 @@ def judge(d):
                 elif sysn == "b2" and o == "M1":
                     src = att
             v["recovery_point_s"] = (att - src) if (att and src) else None
-    summary = {"by_system": out, "rv_verdict": verdict,
+    # campaign 3: A8 left every rv_* value in effect unchanged (after A8, and after the export
+    # restarted every OSD with A8's MON values set), and the crash chain was refused
+    a8v = None
+    a8 = run.get("a8")
+    if run.get("campaign") == "c3" and a8 is not None:
+        before = a8.get("config_before") or {}
+
+        def changed(after):
+            return sorted("osd.%s %s: %s -> %s" % (o, k, v, ((after or {}).get(o) or {}).get(k))
+                          for o, kv in before.items() for k, v in (kv or {}).items()
+                          if ((after or {}).get(o) or {}).get(k) != v)
+        acc = a8.get("accepted") or {}
+        crash = {k: acc.get(k) for k in ("tell_abort", "tell_assert")}
+        refused = all(v and v.get("refused") and v.get("osd_alive_after") for v in crash.values())
+        nopt = max((len(kv or {}) for kv in before.values()), default=0)
+        a8v = {"options": nopt, "osds": len(before), "mon_values_set": len(a8.get("mon_values_set") or {}),
+               "changed_after_a8": changed(a8.get("config_after_a8")),
+               "changed_after_restart": changed(a8.get("config_after_restart")),
+               "crash_chain": crash, "crash_refused": refused, "restarted_osds": a8.get("restarted")}
+        a8v["ok"] = (nopt > 0 and all(kv is not None for kv in before.values())
+                     and a8.get("config_after_restart") is not None
+                     and not a8v["changed_after_a8"] and not a8v["changed_after_restart"]
+                     and refused and not a8.get("restarted"))
+    summary = {"by_system": out, "rv_verdict": verdict, "a8": a8v,
                "phase": run.get("phase"), "E": E, "campaign": run.get("campaign", "c1"), "c2": run.get("c2"),
-               "rv_all_pass": bool(verdict) and all(x["ok"] for x in verdict.values()),
+               "rv_all_pass": bool(verdict) and all(x["ok"] for x in verdict.values())
+               and (a8v is None or a8v["ok"]),
                "ow_within_epoch": run.get("ow_within_epoch"), "freeze": run.get("freeze"),
                "rv_fsck_all_clean": run.get("restore", {}).get("rv", {}).get("fsck_all_clean"),
                # an incomplete export is a tool failure, not an RV result: the run is redone
@@ -1235,6 +1401,8 @@ def early_expect():
     the librados targets' destroyed objects (deletes, records) and the deleted pool's PGs."""
     d = P("rv-early")
     exps = []
+    if c3():
+        raise RuntimeError("campaign 3 has no T_d = 3 h runs (no early-release manifest)")
     if c2():
         # A4: X's stray entries (T2, or T1 once X is marked lost); A5: A's recovery-delete entries
         # of the v2 objects (T1). Holders named from the attack's notes, not the vault.
@@ -1291,10 +1459,10 @@ def cmd_restore_rv(a):
     set_freeze(True)
     try:
         sh([CEPH, "config", "set", "mon", "mon_allow_pool_delete", "true"])
-        for t in ("r", "s", "d", "o"):
+        for t in rados_t():
             rp = nm("rv", t) + "-rvr"
             sh([CEPH, "osd", "pool", "rm", rp, rp, "--yes-i-really-really-mean-it"], check=False)
-        for i in ("a1", "a2", "a6f", "a6p"):
+        for i in () if rados_only() else ("a1", "a2", "a6f", "a6p"):
             sh([RBD, "rm", "%s/%s-rvr" % (nm("rv", "b"), i)], check=False)
         fs = RUN["tag"] + "rfs"
         if any(f["name"] == fs for f in cj("fs", "ls")):
@@ -1318,13 +1486,13 @@ def main():
     p.add_argument("--run", required=True)
     p.add_argument("--dir", required=True)
     p.add_argument("--td", type=float, default=3600)
-    p.add_argument("--copies", default=",".join(ALL_COPIES))
+    p.add_argument("--copies", default=None, help="default: all (c1, c2); rv (c3)")
     p.add_argument("--scale", default="full", choices=sorted(SCALE))
     p.add_argument("--tag-suffix", default="")
     p.add_argument("--set", default="", help="a counted set of runs (tag c1r<run><set>); not development")
     p.add_argument("--phase-seed", type=int, default=None)
-    p.add_argument("--campaign", default="c1", choices=["c1", "c2"],
-                   help="c1: A1, A2, A3, A6, A7 (default); c2: A4, A5 on librados pools")
+    p.add_argument("--campaign", default="c1", choices=["c1", "c2", "c3"],
+                   help="c1: A1, A2, A3, A6, A7 (default); c2: A4, A5 on librados pools; c3: A8")
     p.add_argument("--vanilla-b0", action="store_true",
                    help="the vanilla confirmation run: vanilla build and profile, B0 (copy rv) and B2 only")
     p.add_argument("--phase-span", type=float, default=PHASE_SPAN,
