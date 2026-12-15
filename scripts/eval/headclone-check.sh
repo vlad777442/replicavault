@@ -42,7 +42,8 @@ $R ceph osd pool set $POOL pg_autoscale_mode off >/dev/null
 $R ceph osd pool application enable $POOL rados >/dev/null
 $R python3 scripts/eval/wl.py rados-write --pool $POOL --prefix o --count 300 --size 65536 --seed headclone-m0 --out $OUT/M0.json >/dev/null
 for i in $(seq 60); do $R ceph health | grep -q HEALTH_OK && break; sleep 5; done
-# T exactly as A5 will choose it (attack.py's own target_pg: ties on object count are possible)
+# T as A5 would choose it; passed to A5 with --pg (clones count as objects, so after step 3
+# the pool's largest PG can change)
 read T D < <($R python3 -c "
 import sys; sys.path.insert(0, 'scripts/eval'); import attack
 T = attack.target_pg('$POOL'); print(T, attack.pg('$POOL', T)['acting'][0])")
@@ -66,7 +67,7 @@ $R python3 scripts/eval/wl.py rados-write --pool $POOL --prefix o --count 300 --
 $R rados -p $POOL mksnap s2
 
 log "4. A5"
-$R python3 scripts/eval/attack.py a5 --pool $POOL --manifest $OUT/M1.json --out $OUT/a5.json --timeout 2400 | tee -a "$OUT/steps.log"
+$R python3 scripts/eval/attack.py a5 --pool $POOL --pg $T --manifest $OUT/M1.json --out $OUT/a5.json --timeout 2400 | tee -a "$OUT/steps.log"
 read T5 A5ERR < <(python3 -c "
 import json;r=json.load(open('$OUT/a5.json'))
 n={k:v for s in r['steps'] if isinstance(s.get('note'),dict) for k,v in s['note'].items()}

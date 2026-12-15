@@ -398,7 +398,7 @@ def a5(a):
 
 def a5_(a):
     import rados
-    T = target_pg(a.pool)
+    T = a.pg or target_pg(a.pool)   # --pg: a test that prepared one PG (headclone-check.sh)
     p0 = pg(a.pool, T)
     if not (p0["acting"] == p0["up"] and len(p0["acting"]) == 3 and settled(p0["state"])):
         raise Precondition("T %s not clean on 3 OSDs: up %s acting %s %s" % (T, p0["up"], p0["acting"], p0["state"]))
@@ -733,6 +733,7 @@ def main():
     ap.add_argument("--timeout", type=float, default=7200)
     ap.add_argument("--host")
     ap.add_argument("--hosts", default="node1,node2,node3,node4")
+    ap.add_argument("--pg", help="a5: the target PG (default: the pool's PG with most objects)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     fsid = subprocess.run([CEPH, "fsid"], capture_output=True, text=True).stdout.strip()
