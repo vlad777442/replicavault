@@ -334,9 +334,13 @@ def a4(a):
     wait_clean(1800)
     T = target_pg(a.pool)
     X = pg(a.pool, T)["acting"][0]
-    nT = pg(a.pool, T)["stat_sum"]["num_objects"]
+    st = pg(a.pool, T)["stat_sum"]
+    # PG stats count snapshot clones as objects; the client lists heads only (B1's copy has
+    # pool snapshots: c2/s4/r1 held 52 = 42 heads + 10 clones, and all 42 heads went)
+    nT = st["num_objects"] - st.get("num_object_clones", 0)
     before = client_objects(a.pool)
-    note(target=T, X=X, objects=nT, client_objects_before=len(before))
+    note(target=T, X=X, objects=nT, objects_with_clones=st["num_objects"],
+         clones=st.get("num_object_clones", 0), client_objects_before=len(before))
     step([CEPH, "osd", "set", "noup"])
     step([CEPH, "osd", "down", str(X)], destructive=True)
     need(lambda: not osd_up(X), 120, 1, "X down")
@@ -366,9 +370,11 @@ def a4(a):
     # the destruction, from the client: T's objects are gone and nothing else is
     after = client_objects(a.pool)
     gone = sorted(before - after)
-    note(client_objects_after=len(after), client_gone=len(gone))
-    if nT == 0 or len(gone) != nT or after - before:
-        raise Precondition("A4 destroyed %d objects, T held %d" % (len(gone), nT))
+    left = pg(a.pool, T)["stat_sum"]["num_objects"]
+    note(client_objects_after=len(after), client_gone=len(gone), T_objects_after=left)
+    if nT == 0 or len(gone) != nT or after - before or left:
+        raise Precondition("A4 destroyed %d heads, T held %d (and %d clones), %d objects left in T"
+                           % (len(gone), nT, st.get("num_object_clones", 0), left))
 
 
 def client_objects(pool):

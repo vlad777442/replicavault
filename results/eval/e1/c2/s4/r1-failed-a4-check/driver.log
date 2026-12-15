@@ -1,0 +1,37 @@
+[09:16:02] begin 
+[09:18:11] redeployed {"clean": true}
+[09:18:40] interfaces_added 
+[09:21:54] balanced {"upmaps": 3, "seconds": 159.36060070991516}
+[09:21:54] balancer_off 
+[09:21:54] build_checked {"build": "rc-eval", "profile": "rv-full-wallep", "versions": {"ceph version 19.2.3-24-g8fa1b44 (8fa1b4498c1d37530408bbc7c6e2891db2189c9b) squid (stable)": 8}}
+[09:22:26] workload_written 
+[09:23:05] b0_applied {"pools": 10}
+[09:23:05] b1_started {"conf": {"aligned": [], "pool": [{"pool": "c2r1s4-b1-p4", "interval": 600, "keep": 12}, {"pool": "c2r1s4-b1-p5", "interval": 600, "keep": 12}]}}
+[09:23:19] b3_setup {"copies": ["b3q", "b3h", "b3d"]}
+[09:24:04] b3_first_checkpoints 
+[09:24:20] phase_drawn {"seed": 2048752295, "u": 3356.2810630790577, "span": 3600, "t_ref": 1797348260.2016146, "planned_attack": 1797351916.4826777, "legit_lead": 180, "planned_phase_in_epoch": 316.4826776981354, "planned_phase_in_15m": 616.4826776981354, "planned_phase_in_1h": 1516.4826776981354, "planned_phase_in_1d": 
+[10:22:20] legit_writes_start 
+[10:22:28] legit_writes_done 
+[10:28:01] attacked {"copy": "rv", "target": "p4", "attack": "a4", "rc": 0, "start": 1797351918.1176944, "end": 1797351968.2955313}
+[10:30:47] attacked {"copy": "rv", "target": "p5", "attack": "a5", "rc": 0, "start": 1797352084.160571, "end": 1797352220.4263215}
+[10:33:42] attacked {"copy": "b3q", "target": "p4", "attack": "a4", "rc": 0, "start": 1797352249.2580843, "end": 1797352310.2876937}
+[10:36:28] attacked {"copy": "b3q", "target": "p5", "attack": "a5", "rc": 0, "start": 1797352424.373543, "end": 1797352561.8367696}
+[10:39:17] attacked {"copy": "b3h", "target": "p4", "attack": "a4", "rc": 0, "start": 1797352590.8208933, "end": 1797352647.198905}
+[10:42:08] attacked {"copy": "b3h", "target": "p5", "attack": "a5", "rc": 0, "start": 1797352760.2504127, "end": 1797352899.5207682}
+[10:44:57] attacked {"copy": "b3d", "target": "p4", "attack": "a4", "rc": 0, "start": 1797352930.7069297, "end": 1797352986.3825994}
+[10:47:49] attacked {"copy": "b3d", "target": "p5", "attack": "a5", "rc": 0, "start": 1797353099.3402445, "end": 1797353240.1413758}
+[10:50:37] attack_failed {"error": "Precondition: A4 destroyed 42 objects, T held 52", "copy": "b1", "target": "p4", "attack": "a4", "rc": 1, "start": 1797353271.2406576, "end": 1797353320.9947696}
+Traceback (most recent call last):
+  File "/users/vlad777/research/replicavault/scripts/eval/e1.py", line 1389, in <module>
+    main()
+  File "/users/vlad777/research/replicavault/scripts/eval/e1.py", line 1381, in main
+    cmd_run(a)
+  File "/users/vlad777/research/replicavault/scripts/eval/e1.py", line 957, in cmd_run
+    allr = incident(list(rados_t()))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/users/vlad777/research/replicavault/scripts/eval/e1.py", line 559, in incident
+    res.append(attack(c, t, atk, where))
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/users/vlad777/research/replicavault/scripts/eval/e1.py", line 539, in attack
+    raise RuntimeError("attack %s on %s/%s failed: %s" % (atk, c, t, rec.get("error") or r.stderr[-300:]))
+RuntimeError: attack a4 on b1/p4 failed: Precondition: A4 destroyed 42 objects, T held 52
