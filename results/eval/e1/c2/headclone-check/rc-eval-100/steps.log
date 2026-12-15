@@ -1,0 +1,32 @@
+[06:10:34] fsid 93d06126-dd6a-45ae-8bf8-f17c0091e5e3 build /opt/ceph-rc-eval osd versions ['ceph version 19.2.3-24-g8fa1b44 (8fa1b4498c1d37530408bbc7c6e2891db2189c9b) squid (stable)'] harness af0f399
+HEALTH_OK
+[06:10:35] 1. pool headclone: 8 PGs, size 3, 100 x 64 KiB (M0)
+[06:10:47] T=1559.1 D=osd.3 on node1; T {"state": "active+clean", "up": [3, 6, 2], "acting": [3, 6, 2]}
+[06:10:47] 2. stop osd.3 (it keeps its copy of T) and mark it out
+[06:11:05] T without D: {"state": "active+clean", "up": [7, 6, 2], "acting": [7, 6, 2]}
+[06:11:05] 3. snapshot s1, overwrite all (M1), snapshot s2
+[06:11:07] 4. A5
+{"attack": "a5", "incident_start": 1797315069.7484908, "incident_end": 1797315147.5754464, "error": null}
+[06:12:57] A5 target 1559.1 (expected 1559.1), error none; T {"state": "active+clean+inconsistent", "up": [7, 6, 2], "acting": [7, 6, 2]}
+[06:12:57] 5. osd.3 in and started
+[06:13:03] 6. watch 15 min
+[06:14:08] T {"state": "active+clean+remapped", "up": [6, 2], "acting": [6, 2, 7]} down [3]
+[06:15:13] T {"state": "active+clean+remapped", "up": [6, 2], "acting": [6, 2, 7]} down [3]
+[06:16:18] T {"state": "active+clean+remapped", "up": [6, 2], "acting": [6, 2, 7]} down [3]
+[06:17:23] T {"state": "active+clean+remapped", "up": [6, 2], "acting": [6, 2, 7]} down [3]
+[06:18:28] T {"state": "active+clean+remapped", "up": [6, 2], "acting": [6, 2, 7]} down [3]
+[06:19:33] T {"state": "active+clean+remapped", "up": [6, 2], "acting": [6, 2, 7]} down [3]
+[06:20:39] T {"state": "active+clean+remapped", "up": [6, 2], "acting": [6, 2, 7]} down [3]
+[06:21:43] T {"state": "active+clean+remapped", "up": [6, 2], "acting": [6, 2, 7]} down [3]
+[06:22:49] T {"state": "active+clean+remapped", "up": [6, 2], "acting": [6, 2, 7]} down [3]
+[06:23:54] T {"state": "active+clean", "up": [7, 6, 2], "acting": [7, 6, 2]} down [3]
+[06:24:59] T {"state": "active+clean", "up": [7, 6, 2], "acting": [7, 6, 2]} down [3]
+[06:26:04] T {"state": "active+clean", "up": [7, 6, 2], "acting": [7, 6, 2]} down [3]
+[06:27:09] T {"state": "active+clean", "up": [7, 6, 2], "acting": [7, 6, 2]} down [3]
+[06:28:14] T {"state": "active+clean", "up": [7, 6, 2], "acting": [7, 6, 2]} down [3]
+[06:29:19] T {"state": "active+clean", "up": [7, 6, 2], "acting": [7, 6, 2]} down [3]
+[06:29:19] abort scan (every OSD log, bytes written after step 5)
+[06:29:25] asserts: 2
+[06:29:26] D's role with missing objects: r=0 m=42
+RESULT {"count": 100, "d_primary_with_missing": true, "d_roles_with_missing": ["r=0 m=42"], "label": "rc-eval-100", "osd_versions": "['ceph version 19.2.3-24-g8fa1b44 (8fa1b4498c1d37530408bbc7c6e2891db2189c9b) squid (stable)']", "target": "1559.1", "D": 3, "a5_target": "1559.1", "a5_error": "none", "valid": true, "asserts": ["node1: /var/log/ceph/ceph-osd.3.log: ../src/osd/PrimaryLogPG.cc: 12425: FAILED ceph_assert(head_obc)", "node1: /var/log/ceph/ceph-osd.3.log: ../src/osd/PrimaryLogPG.cc: 12425: FAILED ceph_assert(head_obc)"], "head_obc_assert": true, "units_not_running": ["node1: unit: osd.3 failed"], "final": "06:29:19 T {\"state\": \"active+clean\", \"up\": [7, 6, 2], \"acting\": [7, 6, 2]} down [3]"}
+[06:29:26] done (cleanup is left to the next redeploy; nothing restarted)
