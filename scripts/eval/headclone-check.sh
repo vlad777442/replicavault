@@ -42,9 +42,11 @@ $R ceph osd pool set $POOL pg_autoscale_mode off >/dev/null
 $R ceph osd pool application enable $POOL rados >/dev/null
 $R python3 scripts/eval/wl.py rados-write --pool $POOL --prefix o --count 300 --size 65536 --seed headclone-m0 --out $OUT/M0.json >/dev/null
 for i in $(seq 60); do $R ceph health | grep -q HEALTH_OK && break; sleep 5; done
-read T D < <(j pg ls-by-pool $POOL | python3 -c '
-import json,sys; d=json.load(sys.stdin); d=d.get("pg_stats",d)
-p=max(d,key=lambda p:p["stat_sum"]["num_objects"]); print(p["pgid"], p["acting"][0])')
+# T exactly as A5 will choose it (attack.py's own target_pg: ties on object count are possible)
+read T D < <($R python3 -c "
+import sys; sys.path.insert(0, 'scripts/eval'); import attack
+T = attack.target_pg('$POOL'); print(T, attack.pg('$POOL', T)['acting'][0])")
+[ -n "$T" ] || { log "no target"; exit 1; }
 DH=$(host_of $D)
 log "T=$T D=osd.$D on $DH; T $(pgj $T)"
 
@@ -73,8 +75,11 @@ log "A5 target $T5 (expected $T), error $A5ERR; T $(pgj $T)"
 
 log "5. osd.$D in and started"
 $R ceph osd in $D
+# every OSD log's size now: the abort scan reads only what is written after this point
+for h in $(sed -n 's/^osd_hosts=//p' /etc/ceph/rv-eval.state); do
+  ssh -n -o BatchMode=yes root@$h 'for f in /var/log/ceph/ceph-osd.*.log; do echo "$f $(stat -c %s $f)"; done' | sed "s/^/$h /"
+done > "$OUT/log-offsets.txt"
 ssh -n -o BatchMode=yes root@$DH "systemctl reset-failed rv-ceph@osd.$D; systemctl start rv-ceph@osd.$D"
-T5S=$(date +%s)
 
 log "6. watch 15 min"
 for i in $(seq 90); do
@@ -86,16 +91,18 @@ for i in $(seq 90); do
 done
 timeout 60 $R ceph pg $T query -f json > "$OUT/pg-query-end.json" 2>&1 || true
 
-log "abort scan (every OSD host, OSD logs since step 5)"
-SINCE=$(date -d @$T5S +%Y-%m-%dT%H:%M:%S)
+log "abort scan (every OSD log, bytes written after step 5)"
 for h in $(sed -n 's/^osd_hosts=//p' /etc/ceph/rv-eval.state); do
-  ssh -n -o BatchMode=yes root@$h "for f in /var/log/ceph/ceph-osd.*.log; do
-      awk -v s='$SINCE' 'substr(\$0,1,19) >= s || substr(\$0,1,1) == \" \"' \$f | grep -E 'FAILED ceph_assert|Caught signal|recover_missing|replicavault: skip' | sed \"s|^|\$f: |\"; done
-    systemctl list-units --all --no-legend 'rv-ceph@osd.*' | grep -v ' active running' | sed 's/^/unit: /'" 2>/dev/null | sed "s/^/$h: /"
+  ids=$(j osd tree | python3 -c "import json,sys;t=json.load(sys.stdin)['nodes'];print(' '.join(str(c) for n in t if n['type']=='host' and n['name']=='$h' for c in n['children']))")
+  awk -v h=$h '$1==h{print $2" "$3}' "$OUT/log-offsets.txt" > "$OUT/.offs-$h"
+  ssh -o BatchMode=yes root@$h "
+    while read f off; do [ -n \"\$f\" ] && tail -c +\$((off+1)) \$f | grep -E 'FAILED ceph_assert|Caught signal|recover_missing|replicavault: skip' | sed \"s|^|\$f: |\"; done
+    for i in $ids; do systemctl is-active -q rv-ceph@osd.\$i || echo \"unit: osd.\$i \$(systemctl is-active rv-ceph@osd.\$i)\"; done" < "$OUT/.offs-$h" | sed "s/^/$h: /"
+  rm -f "$OUT/.offs-$h"
 done > "$OUT/abort-scan.txt"
-grep -c "FAILED ceph_assert" "$OUT/abort-scan.txt" | sed 's/^/asserts: /' | tee -a "$OUT/steps.log"
+log "asserts: $(grep -c 'FAILED ceph_assert' "$OUT/abort-scan.txt")"
 
-python3 - "$OUT" "$T" "$D" "$T5" "$A5ERR" "$LABEL" "$VER" <<'PY'
+python3 - "$OUT" "$T" "$D" "$T5" "$A5ERR" "$LABEL" "$VER" <<'EOP' 2>&1 | tee -a "$OUT/steps.log"
 import json, sys, os
 out, T, D, T5, err, label, ver = sys.argv[1:]
 scan = open(os.path.join(out, "abort-scan.txt")).read().splitlines()
@@ -107,5 +114,5 @@ res = {"label": label, "osd_versions": ver, "target": T, "D": int(D), "a5_target
        "units_not_running": [l for l in scan if "unit:" in l], "final": last}
 json.dump(res, open(os.path.join(out, "result.json"), "w"), indent=1)
 print("RESULT", json.dumps(res))
-PY
+EOP
 log "done (cleanup is left to the next redeploy; nothing restarted)"
