@@ -298,3 +298,14 @@ A fourth fix was needed after the first **full-scale** counted run (2026-12-13).
    and on an OSD abort in recovery of a B1 pool's headless clones (notes/log.md, 2026-12-14).
    To be finished after Vlad's decision. The counted set is then rerun from scratch as `s4`
    (runs 1-10 and the vanilla run); s2 and s3 are superseded, their files kept.
+6. **B1's copy is attacked last; every OSD must be up after the attacks (2026-12-15, Vlad: "yes").**
+   An OSD aborted during the A5 re-validation (`FAILED ceph_assert(head_obc)` in
+   `PrimaryLogPG::recover_missing`). `headclone-check` shows it is vanilla Ceph's: A5 on a pool
+   with snapshots (B1's copy) leaves headless clones, and an OSD that later returns as that PG's
+   primary with a log gap under `osd_async_recovery_min_cost` aborts, on vanilla and rc-eval alike
+   (`results/eval/e1/c2/headclone-check/README.md`). Later copies' A4 (osd out/in) can cause that
+   return within a run. So in campaign 2 the copies are attacked in the order rv, b3q, b3h, b3d,
+   **b1** (`attack_order()`); and `e1.py` stops the run if any OSD is down 180 s after the
+   attacks end (`osds_up`, also recorded before the RV export and after the final fsck). The
+   abort itself is reported as a finding on B1's row: A5 against in-cluster snapshots can later
+   take OSDs down on unmodified Ceph.

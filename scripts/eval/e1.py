@@ -540,9 +540,20 @@ def attack(c, t, atk, where):
     return res
 
 
+def attack_order():
+    """The copies in attack order. Campaign 2: B1's copy last (amendment 2026-12-15): A5 on its
+    snapshot pool leaves headless clones, and an OSD that later returns as that PG's primary
+    with a short log gap aborts in recover_missing, on vanilla Ceph too (headclone-check). Later
+    copies' A4 (osd out/in) can cause exactly that return, so nothing is attacked after B1."""
+    cs = list(RUN["copies"])
+    if c2() and "b1" in cs:
+        cs = [c for c in cs if c != "b1"] + ["b1"]
+    return cs
+
+
 def incident(ids):
     res = []
-    for c in RUN["copies"]:
+    for c in attack_order():
         for t, kind, atk, where in targets(c):
             if t in ids:
                 res.append(attack(c, t, atk, where))
@@ -950,8 +961,12 @@ def cmd_run(a):
             RUN["E"] = None
             c2_destroyed()
             ev("incident_done", **RUN["incident"])
+            pg_flags("incident_done")
         else:
             allr = incident_c1()
+        # every OSD must be up once the attacks are done: an OSD that aborted (2026-12-14) would
+        # otherwise distort every later cell of the run silently. Stop the run instead.
+        osds_up("incident_done", fatal=True)
         td = RUN["incident"]["start"] + a.td
         early_proc = None
         if early:
@@ -1047,6 +1062,22 @@ def incident_c1():
     return allr
 
 
+def osds_up(where, fatal=False, wait_s=180):
+    """Every OSD in the map up, within wait_s; recorded in run.json. fatal: raise if not."""
+    end = time.time() + wait_s
+    while True:
+        down = [o["osd"] for o in cj("osd", "dump")["osds"] if not o["up"]]
+        if not down or time.time() > end:
+            break
+        time.sleep(5)
+    RUN.setdefault("osds_up", []).append({"at": where, "time": time.time(), "down": down})
+    if down:
+        ev("osds_down", at=where, down=down)
+        if fatal:
+            raise RuntimeError("OSDs down at %s: %s (the run stops; see notes/log.md 2026-12-14)" % (where, down))
+    return not down
+
+
 def pg_flags(where):
     """Record every PG that is not exactly active+clean (and the health summary), so that a
     run that proceeds past a settled-but-flagged PG (see settled()) says so in run.json."""
@@ -1085,6 +1116,7 @@ def restores_and_fsck(a, td):
     RUN["restore"]["b0"] = restore_b0()
     ev("restored_b0_b1_b2")
     pg_flags("before_rv_export")
+    osds_up("before_rv_export")
     if not a.vanilla_b0:
         RUN["restore"]["rv"] = restore_rv(a)
         ev("restored_rv")
@@ -1092,6 +1124,7 @@ def restores_and_fsck(a, td):
         RUN["final_fsck"] = final_fsck()
         ev("final_fsck", all_clean=RUN["final_fsck"]["all_clean"])
     pg_flags("after_final_fsck")
+    osds_up("after_final_fsck")
 
 
 def judge(d):
