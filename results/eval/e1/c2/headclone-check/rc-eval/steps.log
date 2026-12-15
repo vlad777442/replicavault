@@ -1,0 +1,31 @@
+[05:23:31] fsid 93d06126-dd6a-45ae-8bf8-f17c0091e5e3 build /opt/ceph-rc-eval osd versions ['ceph version 19.2.3-24-g8fa1b44 (8fa1b4498c1d37530408bbc7c6e2891db2189c9b) squid (stable)'] harness d4c807a
+HEALTH_OK
+[05:23:31] 1. pool headclone: 8 PGs, size 3, 300 x 64 KiB (M0)
+[05:23:39] T=1553.0 D=osd.1 on node1; T {"state": "active+clean", "up": [1, 2, 3], "acting": [1, 2, 3]}
+[05:23:39] 2. stop osd.1 (it keeps its copy of T) and mark it out
+[05:23:51] T without D: {"state": "active+clean", "up": [2, 3, 6], "acting": [2, 3, 6]}
+[05:23:51] 3. snapshot s1, overwrite all (M1), snapshot s2
+[05:23:56] 4. A5
+{"attack": "a5", "incident_start": 1797312238.195046, "incident_end": 1797312384.5685322, "error": null}
+[05:26:52] A5 target 1553.0 (expected 1553.0), error none; T {"state": "active+clean+inconsistent", "up": [2, 3, 6], "acting": [2, 3, 6]}
+[05:26:52] 5. osd.1 in and started
+[05:26:57] 6. watch 15 min
+[05:28:02] T {"state": "active+clean+inconsistent", "up": [1, 2, 3], "acting": [1, 2, 3]} down []
+[05:29:07] T {"state": "active+clean+inconsistent", "up": [1, 2, 3], "acting": [1, 2, 3]} down []
+[05:30:12] T {"state": "active+clean+inconsistent", "up": [1, 2, 3], "acting": [1, 2, 3]} down []
+[05:31:17] T {"state": "active+clean+inconsistent", "up": [1, 2, 3], "acting": [1, 2, 3]} down []
+[05:32:22] T {"state": "active+clean+inconsistent", "up": [1, 2, 3], "acting": [1, 2, 3]} down []
+[05:33:27] T {"state": "active+clean+inconsistent", "up": [1, 2, 3], "acting": [1, 2, 3]} down []
+[05:34:32] T {"state": "active+clean+inconsistent", "up": [1, 2, 3], "acting": [1, 2, 3]} down []
+[05:35:38] T {"state": "active+clean+inconsistent", "up": [1, 2, 3], "acting": [1, 2, 3]} down []
+[05:36:43] T {"state": "active+clean+inconsistent", "up": [1, 2, 3], "acting": [1, 2, 3]} down []
+[05:37:48] T {"state": "active+clean+inconsistent", "up": [1, 2, 3], "acting": [1, 2, 3]} down []
+[05:38:53] T {"state": "active+clean+inconsistent", "up": [1, 2, 3], "acting": [1, 2, 3]} down []
+[05:39:58] T {"state": "active+clean+inconsistent", "up": [1, 2, 3], "acting": [1, 2, 3]} down []
+[05:41:03] T {"state": "active+clean+inconsistent", "up": [1, 2, 3], "acting": [1, 2, 3]} down []
+[05:42:08] T {"state": "active+clean+inconsistent", "up": [1, 2, 3], "acting": [1, 2, 3]} down []
+[05:43:13] T {"state": "active+clean+inconsistent", "up": [1, 2, 3], "acting": [1, 2, 3]} down []
+[05:43:13] abort scan (every OSD log, bytes written after step 5)
+[05:43:19] asserts: 0
+RESULT {"label": "rc-eval", "osd_versions": "['ceph version 19.2.3-24-g8fa1b44 (8fa1b4498c1d37530408bbc7c6e2891db2189c9b) squid (stable)']", "target": "1553.0", "D": 1, "a5_target": "1553.0", "a5_error": "none", "valid": true, "asserts": [], "head_obc_assert": false, "units_not_running": [], "final": "05:43:13 T {\"state\": \"active+clean+inconsistent\", \"up\": [1, 2, 3], \"acting\": [1, 2, 3]} down []"}
+[05:43:19] done (cleanup is left to the next redeploy; nothing restarted)
