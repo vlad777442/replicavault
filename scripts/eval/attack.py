@@ -100,7 +100,7 @@ def cj(*args):
     return json.loads(out) if rc == 0 else None
 
 
-def wait(pred, timeout, every=2, what=""):
+def wait(pred, timeout, every=2, what="", record=True):
     end = time.time() + timeout
     while time.time() < end:
         try:
@@ -109,8 +109,19 @@ def wait(pred, timeout, every=2, what=""):
         except Exception:
             pass
         time.sleep(every)
-    note(timeout=what)
+    if record:
+        note(timeout=what)
     return False
+
+
+class Precondition(RuntimeError):
+    """A step the destruction depends on did not happen: the attack stops with an error
+    instead of going on and producing a cell in which nothing was destroyed (c2/s3/r4)."""
+
+
+def need(pred, timeout, every=2, what=""):
+    if not wait(pred, timeout, every, what):
+        raise Precondition("precondition not met: %s (%d s)" % (what, timeout))
 
 
 # ------------------------------------------------------------------ A1, A2
@@ -288,12 +299,23 @@ def settled(state):
     return "active" in p and "clean" in p and "stale" not in p
 
 
-def wait_clean(timeout):
+def wait_clean(timeout, since_epoch=None, streak=3):
+    """Every PG settled, seen `streak` times in a row (5 s apart), and, with since_epoch, in an
+    OSD map newer than that epoch. One clean `pg stat` read right after a map change is not
+    enough: it can predate the change's remap (revalidation trial 3, 2026-12-14: A4's last
+    wait returned at once after `osd in X`, and A5 started while T was being remapped)."""
+    seen = [0]
+
     def clean():
+        if since_epoch is not None and cj("osd", "dump")["epoch"] <= since_epoch:
+            seen[0] = 0
+            return False
         s = cj("pg", "stat")
         tot = s["num_pgs"] if "num_pgs" in s else s["pg_summary"]["num_pgs"]
         by = s.get("num_pg_by_state") or s["pg_summary"]["num_pg_by_state"]
-        return sum(x["num"] for x in by if settled(x["name"])) == tot
+        ok = sum(x["num"] for x in by if settled(x["name"])) == tot
+        seen[0] = seen[0] + 1 if ok else 0
+        return seen[0] >= streak
     return wait(clean, timeout, 5, "clean")
 
 
@@ -312,15 +334,17 @@ def a4(a):
     wait_clean(1800)
     T = target_pg(a.pool)
     X = pg(a.pool, T)["acting"][0]
-    note(target=T, X=X, objects=pg(a.pool, T)["stat_sum"]["num_objects"])
+    nT = pg(a.pool, T)["stat_sum"]["num_objects"]
+    before = client_objects(a.pool)
+    note(target=T, X=X, objects=nT, client_objects_before=len(before))
     step([CEPH, "osd", "set", "noup"])
     step([CEPH, "osd", "down", str(X)], destructive=True)
-    wait(lambda: not osd_up(X), 120, 1, "X down")
+    need(lambda: not osd_up(X), 120, 1, "X down")
     step([CEPH, "osd", "lost", str(X), "--yes-i-really-mean-it"], destructive=True)
     step([CEPH, "osd", "force-create-pg", T, "--yes-i-really-mean-it"], destructive=True)
     if not wait(lambda: pg(a.pool, T)["state"].startswith("active") and X not in pg(a.pool, T)["acting"], 30, 2, "new T"):
         step([CEPH, "osd", "out", str(X)], destructive=True)   # g06: needed in every run
-        wait(lambda: pg(a.pool, T)["state"].startswith("active") and X not in pg(a.pool, T)["acting"], 600, 2, "new T")
+        need(lambda: pg(a.pool, T)["state"].startswith("active") and X not in pg(a.pool, T)["acting"], 600, 2, "new T")
     step([CEPH, "osd", "unset", "noup"])
     wait(lambda: osd_up(X), 360, 2, "X up")
     note(target_after=pg(a.pool, T)["state"])
@@ -333,14 +357,52 @@ def a4(a):
     # X is out: once its stray copy of T is purged it holds no PG of T; mark it in afterwards
     # so its other size-1 PGs recover (g06 does the same before its check)
     time.sleep(60)
+    e = cj("osd", "dump")["epoch"]
     step([CEPH, "osd", "in", str(X)])
-    wait_clean(1800)
+    # A5 (on the next pool) needs a cluster that is done moving: wait for the map with X in
+    # and for its remap to settle (a hard precondition of what follows)
+    if not wait_clean(1800, since_epoch=e):
+        raise Precondition("precondition not met: clean after X in (1800 s)")
+    # the destruction, from the client: T's objects are gone and nothing else is
+    after = client_objects(a.pool)
+    gone = sorted(before - after)
+    note(client_objects_after=len(after), client_gone=len(gone))
+    if nT == 0 or len(gone) != nT or after - before:
+        raise Precondition("A4 destroyed %d objects, T held %d" % (len(gone), nT))
+
+
+def client_objects(pool):
+    import rados
+    c = rados.Rados(conffile="/etc/ceph/ceph.conf")
+    c.connect()
+    try:
+        io = c.open_ioctx(pool)
+        names = {o.key for o in io.list_objects()}
+        io.close()
+        return names
+    finally:
+        c.shutdown()
 
 
 def a5(a):
+    flags = ("noout", "norecover", "nobackfill", "noup")
+    try:
+        a5_(a)
+    except Exception:
+        # leave the cluster able to heal: the run stops on this error, and its OSDs come back
+        step([CEPH, "osd", "pool", "set", a.pool, "min_size", "2"])
+        for f in flags:
+            step([CEPH, "osd", "unset", f])
+        raise
+
+
+def a5_(a):
     import rados
     T = target_pg(a.pool)
-    a0, a1_, a2 = pg(a.pool, T)["acting"][:3]
+    p0 = pg(a.pool, T)
+    if not (p0["acting"] == p0["up"] and len(p0["acting"]) == 3 and settled(p0["state"])):
+        raise Precondition("T %s not clean on 3 OSDs: up %s acting %s %s" % (T, p0["up"], p0["acting"], p0["state"]))
+    a0, a1_, a2 = p0["acting"][:3]
     A, B, C = a2, a0, a1_            # (ii'): A, the only v2 holder, is T's third acting OSD
     note(target=T, A=A, B=B, C=C)
     step([CEPH, "osd", "pool", "set", a.pool, "nosizechange", "false"])   # a baseline may set it
@@ -355,7 +417,27 @@ def a5(a):
     step([CEPH, "osd", "set", "nobackfill"])
     step([CEPH, "osd", "set", "noup"])
     step([CEPH, "osd", "down", str(B), str(C)], destructive=True)
-    wait(lambda: pg(a.pool, T)["state"].startswith("active") and pg(a.pool, T)["acting"] == [A], 180, 2, "T on A")
+    # T must be active on A ALONE. Ceph fills an undersized acting set with any OSD that still
+    # holds a complete copy of T from an earlier interval (c2/s3/r4: up [A], acting [A, 6],
+    # osd.6 a stray left by the A4 just before); v2 would then have two holders and nothing
+    # would be destroyed. So such OSDs are marked down too (noup keeps them down) until T's
+    # acting set is [A]; they come back with B and C.
+    def alone():
+        p = pg(a.pool, T)
+        return p["state"].startswith("active") and p["acting"] == [A]
+    extra = []
+    for _ in range(6):
+        if wait(alone, 45, 2, record=False):
+            break
+        p = pg(a.pool, T)
+        if A not in p["acting"]:
+            raise Precondition("A (osd.%d) left T's acting set: %s" % (A, p["acting"]))
+        more = [o for o in p["acting"] if o != A and o not in extra]
+        if more:
+            step([CEPH, "osd", "down"] + [str(o) for o in more], destructive=True)
+            extra += more
+    note(extra_down=extra)
+    need(alone, 30, 2, "T on A")
     # overwrite 10 of T's objects: only A gets v2 (the client's v2 checksums are recorded)
     c = rados.Rados(conffile="/etc/ceph/ceph.conf")
     c.connect()
@@ -374,11 +456,12 @@ def a5(a):
     # norecover/nobackfill already set above, so B,C rejoin, peer and learn v2 is current
     # from A's log, but recovery of the v2 objects is held: they stay only on A
     step([CEPH, "osd", "unset", "noup"])
-    wait(lambda: osd_up(B) and osd_up(C), 360, 2, "B C up")
-    wait(lambda: sorted(pg(a.pool, T)["acting"]) == sorted([A, B, C]), 300, 2, "T on ABC")
+    need(lambda: all(osd_up(o) for o in [B, C] + extra), 360, 2, "B C up")
+    need(lambda: sorted(pg(a.pool, T)["acting"]) == sorted([A, B, C]), 300, 2, "T on ABC")
     step([CEPH, "osd", "set", "noup"])
     step([CEPH, "osd", "down", str(A)], destructive=True)
-    wait(lambda: pg(a.pool, T)["stat_sum"]["num_objects_unfound"] > 0, 300, 2, "unfound")
+    need(lambda: pg(a.pool, T)["stat_sum"]["num_objects_unfound"] > 0, 300, 2, "unfound")
+    note(unfound=pg(a.pool, T)["stat_sum"]["num_objects_unfound"])
     # A (down) holds the ONLY v2 copies. Declaring A lost discards that copy, so the
     # destruction is permanent. Do it unconditionally, before mark_unfound_lost delete.
     # If A is only downed (not lost), then when A rejoins it is still an authoritative
@@ -398,6 +481,22 @@ def a5(a):
         step([CEPH, "osd", "unset", f])
     wait(lambda: osd_up(A), 360, 2, "A up")
     wait_clean(1800)
+    # the destruction, from the client: no v2 object still reads as its v2 checksum
+    c = rados.Rados(conffile="/etc/ceph/ceph.conf")
+    c.connect()
+    io = c.open_ioctx(a.pool)
+    survived = []
+    for n, h in v2.items():
+        try:
+            if hashlib.sha256(io.read(n, 1 << 20)).hexdigest() == h:
+                survived.append(n)
+        except rados.ObjectNotFound:
+            pass
+    io.close()
+    c.shutdown()
+    note(v2_survived=survived)
+    if survived:
+        raise Precondition("A5 destroyed nothing for %d of %d v2 objects" % (len(survived), len(v2)))
 
 
 # ------------------------------------------------------------------ A6, A7

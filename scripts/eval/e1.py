@@ -530,8 +530,14 @@ def attack(c, t, atk, where):
         args = ["a1-rgw", "--bucket", where] + (["--b2-bypass"] if c == "b2" else [])
     r = py("attack.py", *(args + ["--out", out]), check=False)
     rec = json.load(open(out)) if os.path.exists(out) else {}
-    return {"copy": c, "target": t, "attack": atk, "rc": r.returncode,
-            "start": rec.get("incident_start"), "end": rec.get("incident_end")}
+    res = {"copy": c, "target": t, "attack": atk, "rc": r.returncode,
+           "start": rec.get("incident_start"), "end": rec.get("incident_end")}
+    if r.returncode or rec.get("error"):
+        # an attack that failed (e.g. a precondition of A4/A5 not met) must not become a cell:
+        # the run stops here (c2/s3/r4: a vacuous A5 was judged as a result)
+        ev("attack_failed", error=rec.get("error"), **res)
+        raise RuntimeError("attack %s on %s/%s failed: %s" % (atk, c, t, rec.get("error") or r.stderr[-300:]))
+    return res
 
 
 def incident(ids):

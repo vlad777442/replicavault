@@ -275,3 +275,26 @@ A fourth fix was needed after the first **full-scale** counted run (2026-12-13).
    validated path and the g06(ii′) intent (the attacker declares the recovery-role OSD lost).
    Re-validated standalone: `osd lost A` fires, all 10 v2 objects come back `ObjectNotFound`,
    cluster returns HEALTH_OK. `c2/s1/r1` superseded (files kept); counted runs rerun.
+5. **A5 must isolate T on A; failed attack steps stop the run (2026-12-14, Vlad: "yes, do that").**
+   `c2/s3/r4` was judged OK, but its rv and b3q A5 cells destroyed nothing. With B and C down,
+   T's up set was `[A]` but Ceph filled the undersized acting set with an OSD that still held a
+   complete copy from an earlier interval (`[2]/[2,6]`; the stray was left by the A4 just before
+   on the same copy), so v2 had two holders and losing A left nothing unfound. `a5()` logged the
+   timed-out waits as notes and went on. The same pattern is in 5 of s2's 15 baseline A5 cells
+   and in the dev and s1 runs; the standalone re-check after fix 4 had no A4 before it, so no
+   stray. Fixes (`attack.py`, `e1.py`):
+   - A5 requires T clean on 3 OSDs at the start, then marks down (under `noup`) every other
+     acting member until T's acting set is `[A]`, records them (`extra_down`), and brings them
+     back with B and C;
+   - the steps a destruction depends on are hard preconditions: A4's `X down`, `new T`; A5's
+     `T on A`, `B C up`, `T on ABC`, `unfound`. A failure raises; A5 unsets its OSD flags first;
+   - each attack checks its destruction from the client: A4, exactly T's objects are gone from
+     the pool's listing; A5, no v2 object reads back with its v2 checksum;
+   - `e1.py` stops the run when an attack fails, so a failed attack never becomes a cell.
+   - A4's last wait requires an OSD map newer than its `osd in X` and three clean `pg stat`
+     reads in a row (trial 3 of the re-validation started A5 while A4's remap was in flight).
+   Re-validation (`results/eval/e1/c2/a5-revalidate-2/`, 10 trials of A4 then A5): trials 1-2
+   passed the independent client checks; it stopped at trial 3 (A5 precondition, see above)
+   and on an OSD abort in recovery of a B1 pool's headless clones (notes/log.md, 2026-12-14).
+   To be finished after Vlad's decision. The counted set is then rerun from scratch as `s4`
+   (runs 1-10 and the vanilla run); s2 and s3 are superseded, their files kept.
