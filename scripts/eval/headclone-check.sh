@@ -46,7 +46,12 @@ $R ceph osd pool create $POOL 8 >/dev/null
 $R ceph osd pool set $POOL pg_autoscale_mode off >/dev/null
 $R ceph osd pool application enable $POOL rados >/dev/null
 $R python3 scripts/eval/wl.py rados-write --pool $POOL --prefix o --count $COUNT --size 65536 --seed headclone-m0 --out $OUT/M0.json >/dev/null
-for i in $(seq 60); do $R ceph health | grep -q HEALTH_OK && break; sleep 5; done
+# PG stats lag the writes: wait until every PG is active+clean and the stats hold every object
+for i in $(seq 120); do
+  j pg ls-by-pool $POOL | python3 -c "import json,sys;d=json.load(sys.stdin);d=d.get('pg_stats',d)
+sys.exit(0 if all(p['state']=='active+clean' and p['acting'] for p in d) and sum(p['stat_sum']['num_objects'] for p in d)==$COUNT else 1)" && break
+  sleep 5
+done
 # T as A5 would choose it; passed to A5 with --pg (clones count as objects, so after step 3
 # the pool's largest PG can change)
 read T D < <($R python3 -c "
