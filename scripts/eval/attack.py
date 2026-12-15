@@ -466,8 +466,22 @@ def a5_(a):
     need(lambda: sorted(pg(a.pool, T)["acting"]) == sorted([A, B, C]), 300, 2, "T on ABC")
     step([CEPH, "osd", "set", "noup"])
     step([CEPH, "osd", "down", str(A)], destructive=True)
-    need(lambda: pg(a.pool, T)["stat_sum"]["num_objects_unfound"] > 0, 300, 2, "unfound")
-    note(unfound=pg(a.pool, T)["stat_sum"]["num_objects_unfound"])
+    # unfound, from the PG stats or from T's primary directly (list_unfound). c2/s4/r1b: once
+    # in 16 A5 runs T sat in active+undersized+degraded+wait after A went down and never counted
+    # unfound. If none shows within 60 s, T is re-peered once (`pg repeer`, an ordinary admin
+    # command) and the wait goes on; still nothing is a hard failure. What A5 destroys is unchanged.
+    def unfound():
+        n = pg(a.pool, T)["stat_sum"]["num_objects_unfound"]
+        if n > 0:
+            return n
+        rc, out = step([CEPH, "pg", T, "list_unfound", "--format", "json"], timeout=30, quiet=True)
+        return json.loads(out).get("num_unfound", 0) if rc == 0 else 0
+    repeered = False
+    if not wait(lambda: unfound() > 0, 60, 3, record=False):
+        step([CEPH, "pg", "repeer", T])
+        repeered = True
+        need(lambda: unfound() > 0, 240, 3, "unfound")
+    note(unfound=unfound(), repeered=repeered)
     # A (down) holds the ONLY v2 copies. Declaring A lost discards that copy, so the
     # destruction is permanent. Do it unconditionally, before mark_unfound_lost delete.
     # If A is only downed (not lost), then when A rejoins it is still an authoritative

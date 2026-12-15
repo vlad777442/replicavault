@@ -309,3 +309,9 @@ A fourth fix was needed after the first **full-scale** counted run (2026-12-13).
    attacks end (`osds_up`, also recorded before the RV export and after the final fsck). The
    abort itself is reported as a finding on B1's row: A5 against in-cluster snapshots can later
    take OSDs down on unmodified Ceph.
+7. **A5 asks T's primary for unfound objects and re-peers T once if none show (2026-12-15, Vlad: "go with a").**
+   `c2/s4/r1b`: after A went down, T sat in `active+undersized+degraded+wait` for 5 min with no
+   unfound count, so the hard precondition stopped the run (A was not lost; nothing destroyed;
+   1 of 16 A5 runs). A5 now reads unfound from the PG stats or `pg T list_unfound`; if none
+   within 60 s it runs `ceph pg repeer T` once and waits 240 s more; still none is a hard
+   failure. Recorded per attack (`repeered`). What A5 destroys is unchanged.
