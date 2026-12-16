@@ -1,0 +1,47 @@
+[03:05:22] begin 
+[03:09:33] redeployed {"clean": true}
+[03:10:07] interfaces_added 
+[03:13:21] balanced {"upmaps": 3, "seconds": 159.18549275398254}
+[03:13:21] balancer_off 
+[03:13:22] build_checked {"build": "rc-eval", "profile": "rv-full-wallep", "versions": {"ceph version 19.2.3-24-g8fa1b44 (8fa1b4498c1d37530408bbc7c6e2891db2189c9b) squid (stable)": 8}}
+[03:13:53] workload_written 
+[03:14:35] b0_applied {"pools": 10}
+[03:14:35] b1_started {"conf": {"aligned": [], "pool": [{"pool": "c2r6s4-b1-p4", "interval": 600, "keep": 12}, {"pool": "c2r6s4-b1-p5", "interval": 600, "keep": 12}]}}
+[03:14:49] b3_setup {"copies": ["b3q", "b3h", "b3d"]}
+[03:15:34] b3_first_checkpoints 
+[03:15:49] phase_drawn {"seed": 854559244, "u": 1246.7688567905984, "span": 3600, "t_ref": 1797412549.9729302, "planned_attack": 1797414096.741787, "legit_lead": 180, "planned_phase_in_epoch": 96.74178695678711, "planned_phase_in_15m": 696.7417869567871, "planned_phase_in_1h": 2496.741786956787, "planned_phase_in_1d": 348
+[03:38:41] legit_writes_start 
+[03:38:49] legit_writes_done 
+[03:44:16] attacked {"copy": "rv", "target": "p4", "attack": "a4", "rc": 0, "start": 1797414098.7248106, "end": 1797414148.7470222}
+[03:47:06] attacked {"copy": "rv", "target": "p5", "attack": "a5", "rc": 0, "start": 1797414258.8153763, "end": 1797414397.0186918}
+[03:49:55] attacked {"copy": "b3q", "target": "p4", "attack": "a4", "rc": 0, "start": 1797414428.0865722, "end": 1797414478.3721986}
+[03:52:44] attacked {"copy": "b3q", "target": "p5", "attack": "a5", "rc": 0, "start": 1797414597.200139, "end": 1797414737.6129785}
+[03:55:45] attacked {"copy": "b3h", "target": "p4", "attack": "a4", "rc": 0, "start": 1797414766.7126153, "end": 1797414823.2748501}
+[03:58:35] attacked {"copy": "b3h", "target": "p5", "attack": "a5", "rc": 0, "start": 1797414948.425372, "end": 1797415086.7324967}
+[04:01:22] attacked {"copy": "b3d", "target": "p4", "attack": "a4", "rc": 0, "start": 1797415117.7252057, "end": 1797415174.5569592}
+[04:04:17] attacked {"copy": "b3d", "target": "p5", "attack": "a5", "rc": 0, "start": 1797415284.5740733, "end": 1797415424.898549}
+[04:06:57] attacked {"copy": "b1", "target": "p4", "attack": "a4", "rc": 0, "start": 1797415458.9985454, "end": 1797415509.816255}
+[04:09:45] attacked {"copy": "b1", "target": "p5", "attack": "a5", "rc": 0, "start": 1797415619.6836782, "end": 1797415758.1417787}
+[04:09:45] c2_destroyed {"rv/p4": {"pg": "1761.6", "X": 3, "objects": 44}, "rv/p5": {"pg": "1762.6", "A": 2, "B": 1, "C": 5, "objects": 10}, "b1/p4": {"pg": "1763.6", "X": 7, "objects": 44}, "b1/p5": {"pg": "1764.6", "A": 0, "B": 2, "C": 6, "objects": 10}, "b3q/p4": {"pg": "1765.6", "X": 7, "objects": 44}, "b3q/p5": {"pg":
+[04:09:45] incident_done {"start": 1797414098.7248106, "end": 1797415758.1417787}
+[04:09:47] pg_flags {"at": "incident_done", "health": "HEALTH_ERR", "pgs": [{"pgid": "1764.6", "pool": "c2r6s4-b1-p5", "state": "active+clean+inconsistent"}]}
+[04:09:53] early_release_probes_started {"expects": 2}
+[04:09:53] waiting_td {"td": 1797424898.7248106}
+[06:22:56] early_release_judged {"no_early": true}
+[06:42:23] frozen {"latency": {"0": 10.693389654159546, "1": 12.263802528381348, "2": 28.47632670402527, "3": 26.243733644485474, "4": 10.26837158203125, "5": 19.51779556274414, "6": 7.0846107006073, "7": 22.227969646453857}}
+Traceback (most recent call last):
+  File "/users/vlad777/research/replicavault/scripts/eval/e1.py", line 1389, in <module>
+    main()
+  File "/users/vlad777/research/replicavault/scripts/eval/e1.py", line 1381, in main
+    cmd_run(a)
+  File "/users/vlad777/research/replicavault/scripts/eval/e1.py", line 990, in cmd_run
+    restores_and_fsck(a, td)
+  File "/users/vlad777/research/replicavault/scripts/eval/e1.py", line 1111, in restores_and_fsck
+    RUN["restore"]["b3"] = restore_b3()
+                           ^^^^^^^^^^^^
+  File "/users/vlad777/research/replicavault/scripts/eval/e1.py", line 795, in restore_b3
+    sh(["scp", "-q", "root@node5:%s.dump" % tmp, "/var/tmp/"])
+  File "/users/vlad777/research/replicavault/scripts/eval/e1.py", line 119, in sh
+    raise RuntimeError("%s: rc=%d %s" % (" ".join(cmd)[:200], r.returncode, (r.stdout + r.stderr)[-800:]))
+RuntimeError: sudo -u vlad777 -H scp -q root@node5:/var/tmp/e1-b3-c2r6s4-b3q-p4.dump /var/tmp/: rc=1 scp: write local "/var/tmp/e1-b3-c2r6s4-b3q-p4.dump": No space left on device
+
