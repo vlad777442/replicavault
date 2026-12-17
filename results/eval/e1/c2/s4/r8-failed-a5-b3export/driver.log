@@ -1,0 +1,32 @@
+[19:02:35] begin 
+[19:06:36] redeployed {"clean": true}
+[19:07:10] interfaces_added 
+[19:10:23] balanced {"upmaps": 0, "seconds": 159.12093544006348}
+[19:10:24] balancer_off 
+[19:10:24] build_checked {"build": "rc-eval", "profile": "rv-full-wallep", "versions": {"ceph version 19.2.3-24-g8fa1b44 (8fa1b4498c1d37530408bbc7c6e2891db2189c9b) squid (stable)": 8}}
+[19:10:56] workload_written 
+[19:11:40] b0_applied {"pools": 10}
+[19:11:40] b1_started {"conf": {"aligned": [], "pool": [{"pool": "c2r8s4-b1-p4", "interval": 600, "keep": 12}, {"pool": "c2r8s4-b1-p5", "interval": 600, "keep": 12}]}}
+[19:11:54] b3_setup {"copies": ["b3q", "b3h", "b3d"]}
+[19:12:39] b3_first_checkpoints 
+[19:12:55] phase_drawn {"seed": 4148354079, "u": 1758.4082277160876, "span": 3600, "t_ref": 1797469975.3317168, "planned_attack": 1797472033.7399445, "legit_lead": 180, "planned_phase_in_epoch": 433.7399444580078, "planned_phase_in_15m": 133.7399444580078, "planned_phase_in_1h": 2833.739944458008, "planned_phase_in_1d": 6
+[19:44:18] legit_writes_start 
+[19:44:26] legit_writes_done 
+[19:50:08] attacked {"copy": "rv", "target": "p4", "attack": "a4", "rc": 0, "start": 1797472035.3770096, "end": 1797472085.7258}
+[19:53:09] attacked {"copy": "rv", "target": "p5", "attack": "a5", "rc": 0, "start": 1797472210.7063355, "end": 1797472357.0228653}
+[19:55:55] attacked {"copy": "b3q", "target": "p4", "attack": "a4", "rc": 0, "start": 1797472391.0550187, "end": 1797472441.6459208}
+[20:03:13] attack_failed {"error": "Precondition: precondition not met: unfound (240 s)", "copy": "b3q", "target": "p5", "attack": "a5", "rc": 1, "start": 1797472557.7749379, "end": 1797472685.905774}
+Traceback (most recent call last):
+  File "/users/vlad777/research/replicavault/scripts/eval/e1.py", line 1389, in <module>
+    main()
+  File "/users/vlad777/research/replicavault/scripts/eval/e1.py", line 1381, in main
+    cmd_run(a)
+  File "/users/vlad777/research/replicavault/scripts/eval/e1.py", line 957, in cmd_run
+    allr = incident(list(rados_t()))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/users/vlad777/research/replicavault/scripts/eval/e1.py", line 559, in incident
+    res.append(attack(c, t, atk, where))
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/users/vlad777/research/replicavault/scripts/eval/e1.py", line 539, in attack
+    raise RuntimeError("attack %s on %s/%s failed: %s" % (atk, c, t, rec.get("error") or r.stderr[-300:]))
+RuntimeError: attack a5 on b3q/p5 failed: Precondition: precondition not met: unfound (240 s)

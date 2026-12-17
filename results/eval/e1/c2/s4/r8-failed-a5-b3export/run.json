@@ -1,0 +1,865 @@
+{
+ "b3_first_checkpoints_at": 1797469959.882636,
+ "build": "rc-eval",
+ "campaign": "c2",
+ "chrony_at_E": {
+  "node1": "System time     : 0.000038929 seconds slow of NTP time\nRMS offset      : 0.000009479 seconds",
+  "node2": "System time     : 0.000032189 seconds slow of NTP time\nRMS offset      : 0.000008952 seconds",
+  "node3": "System time     : 0.000000435 seconds slow of NTP time\nRMS offset      : 0.000010422 seconds",
+  "node4": "System time     : 0.000019980 seconds slow of NTP time\nRMS offset      : 0.000009797 seconds"
+ },
+ "commands": [
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/baselines/b0-safeguards.sh remove .mgr .rgw.root default.rgw.log default.rgw.control default.rgw.meta cephfs_metadata cephfs_data c2r7s4-rv-p4 c2r7s4-rv-p5 c2r7s4-b1-p4 c2r7s4-b1-p5 c2r7s4-b3q-p4 c2r7s4-b3q-p5 c2r7s4-b3h-p4 c2",
+   "rc": 0,
+   "t": 1797469443.7216284,
+   "tail": "5 nodelete to false\nset pool 1815 nosizechange to false\nset pool 1815 nopgchange to false\nset pool 1816 nodelete to false\nset pool 1816 nosizechange to false\nset pool 1816 nopgchange to false\nset pool 1817 nodelete to false\nset pool 1817 nosizechange to false\nset pool 1817 nopgchange to false\nset pool 1818 nodelete to false\nset pool 1818 nosizechange to false\nset pool 1818 nopgchange to false\nset pool 1819 nodelete to false\nset pool 1819 nosizechange to false\nset pool 1819 nopgchange to false\nset pool 1820 nodelete to false\nset pool 1820 nosizechange to false\nset pool 1820 nopgchange to false\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph config rm mon mon_allow_pool_delete",
+   "rc": 0,
+   "t": 1797469444.1439815,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/local/bin/ceph config rm global mon_allow_pool_size_one",
+   "rc": 0,
+   "t": 1797469444.5021288,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/local/bin/ceph fs fail cephfs",
+   "rc": 0,
+   "t": 1797469445.4203706,
+   "tail": "cephfs marked not joinable; MDS cannot join the cluster. All MDS ranks marked failed.\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph fs rm cephfs --yes-i-really-mean-it",
+   "rc": 0,
+   "t": 1797469446.4810977,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; systemctl stop 'rv-ceph@rgw.*' || true",
+   "rc": 0,
+   "t": 1797469447.1757402,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; systemctl stop 'rv-ceph@rgw.*' || true",
+   "rc": 0,
+   "t": 1797469447.5986452,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; systemctl stop 'rv-ceph@rgw.*' || true",
+   "rc": 0,
+   "t": 1797469448.0179317,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; systemctl stop 'rv-ceph@rgw.*' || true",
+   "rc": 0,
+   "t": 1797469454.769163,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/deploy/redeploy-osds.sh --fsid 93d06126-dd6a-45ae-8bf8-f17c0091e5e3 --build rc-eval --profile rv-full-wallep",
+   "rc": 0,
+   "t": 1797469595.939368,
+   "tail": "s4-b3d-p5' removed\npool 'c2r7s4-b3q-p4-b3r' removed\npool 'c2r7s4-b3q-p5-b3r' removed\npool 'c2r7s4-b3h-p4-b3r' removed\npool 'c2r7s4-b3h-p5-b3r' removed\npool 'c2r7s4-b3d-p4-b3r' removed\npool 'c2r7s4-b3d-p5-b3r' removed\npool 'c2r7s4-rv-p4-rvr' removed\npool 'c2r7s4-rv-p5-rvr' removed\n[2026-12-17T01:05:49Z] node2 osd.2\n[2026-12-17T01:05:49Z] node3 osd.3\n[2026-12-17T01:05:49Z] node4 osd.1\n[2026-12-17T01:05:49Z] node1 osd.0\n[2026-12-17T01:05:58Z] node3 osd.5\n[2026-12-17T01:05:59Z] node1 osd.7\n[2026-12-17T01:05:59Z] node4 osd.6\n[2026-12-17T01:05:59Z] node2 osd.4\n[2026-12-17T01:06:35Z] OSDs redeployed\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/deploy/add-rgw.sh primary",
+   "rc": 0,
+   "t": 1797469608.9641693,
+   "tail": "[2026-12-17T01:06:48Z] RGW on node4 answers at http://10.10.1.5:7480\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/deploy/add-cephfs.sh primary",
+   "rc": 0,
+   "t": 1797469628.6511636,
+   "tail": "cephfs:1 {0=node2=up:active} 1 up:standby\npool 'cephfs_metadata' created\npool 'cephfs_data' created\nnew fs with metadata pool 1826 and data pool 1827\n[2026-12-17T01:07:08Z] cephfs active on the primary cluster\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/baselines/rgw-users.sh",
+   "rc": 0,
+   "t": 1797469630.080863,
+   "tail": "[2026-12-17T01:07:10Z] users wl and b3reader on the primary's RGW (http://10.10.1.5:7480); keys in /etc/ceph/rv-s3.json\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph balancer on",
+   "rc": 0,
+   "t": 1797469630.4781468,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create c2r8s4-rv-p4 8",
+   "rc": 0,
+   "t": 1797469631.506065,
+   "tail": "pool 'c2r8s4-rv-p4' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set c2r8s4-rv-p4 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1797469632.508664,
+   "tail": "set pool 1828 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable c2r8s4-rv-p4 rados",
+   "rc": 0,
+   "t": 1797469633.521901,
+   "tail": "enabled application 'rados' on pool 'c2r8s4-rv-p4'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create c2r8s4-rv-p5 8",
+   "rc": 0,
+   "t": 1797469634.5453918,
+   "tail": "pool 'c2r8s4-rv-p5' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set c2r8s4-rv-p5 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1797469635.5545185,
+   "tail": "set pool 1829 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable c2r8s4-rv-p5 rados",
+   "rc": 0,
+   "t": 1797469636.5691824,
+   "tail": "enabled application 'rados' on pool 'c2r8s4-rv-p5'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create c2r8s4-b1-p4 8",
+   "rc": 0,
+   "t": 1797469637.586232,
+   "tail": "pool 'c2r8s4-b1-p4' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set c2r8s4-b1-p4 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1797469638.5849457,
+   "tail": "set pool 1830 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable c2r8s4-b1-p4 rados",
+   "rc": 0,
+   "t": 1797469639.6009264,
+   "tail": "enabled application 'rados' on pool 'c2r8s4-b1-p4'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create c2r8s4-b1-p5 8",
+   "rc": 0,
+   "t": 1797469640.601879,
+   "tail": "pool 'c2r8s4-b1-p5' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set c2r8s4-b1-p5 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1797469641.6118145,
+   "tail": "set pool 1831 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable c2r8s4-b1-p5 rados",
+   "rc": 0,
+   "t": 1797469642.6298661,
+   "tail": "enabled application 'rados' on pool 'c2r8s4-b1-p5'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create c2r8s4-b3q-p4 8",
+   "rc": 0,
+   "t": 1797469643.645209,
+   "tail": "pool 'c2r8s4-b3q-p4' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set c2r8s4-b3q-p4 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1797469644.6484385,
+   "tail": "set pool 1832 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable c2r8s4-b3q-p4 rados",
+   "rc": 0,
+   "t": 1797469645.65854,
+   "tail": "enabled application 'rados' on pool 'c2r8s4-b3q-p4'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create c2r8s4-b3q-p5 8",
+   "rc": 0,
+   "t": 1797469646.675751,
+   "tail": "pool 'c2r8s4-b3q-p5' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set c2r8s4-b3q-p5 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1797469647.6792274,
+   "tail": "set pool 1833 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable c2r8s4-b3q-p5 rados",
+   "rc": 0,
+   "t": 1797469648.6994877,
+   "tail": "enabled application 'rados' on pool 'c2r8s4-b3q-p5'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create c2r8s4-b3h-p4 8",
+   "rc": 0,
+   "t": 1797469649.7139556,
+   "tail": "pool 'c2r8s4-b3h-p4' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set c2r8s4-b3h-p4 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1797469650.7174063,
+   "tail": "set pool 1834 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable c2r8s4-b3h-p4 rados",
+   "rc": 0,
+   "t": 1797469651.7297003,
+   "tail": "enabled application 'rados' on pool 'c2r8s4-b3h-p4'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create c2r8s4-b3h-p5 8",
+   "rc": 0,
+   "t": 1797469652.747299,
+   "tail": "pool 'c2r8s4-b3h-p5' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set c2r8s4-b3h-p5 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1797469653.7407134,
+   "tail": "set pool 1835 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable c2r8s4-b3h-p5 rados",
+   "rc": 0,
+   "t": 1797469654.7612214,
+   "tail": "enabled application 'rados' on pool 'c2r8s4-b3h-p5'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create c2r8s4-b3d-p4 8",
+   "rc": 0,
+   "t": 1797469655.77882,
+   "tail": "pool 'c2r8s4-b3d-p4' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set c2r8s4-b3d-p4 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1797469656.7869177,
+   "tail": "set pool 1836 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable c2r8s4-b3d-p4 rados",
+   "rc": 0,
+   "t": 1797469657.7949145,
+   "tail": "enabled application 'rados' on pool 'c2r8s4-b3d-p4'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create c2r8s4-b3d-p5 8",
+   "rc": 0,
+   "t": 1797469658.81261,
+   "tail": "pool 'c2r8s4-b3d-p5' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set c2r8s4-b3d-p5 pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1797469659.8215034,
+   "tail": "set pool 1837 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable c2r8s4-b3d-p5 rados",
+   "rc": 0,
+   "t": 1797469660.8265905,
+   "tail": "enabled application 'rados' on pool 'c2r8s4-b3d-p5'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph balancer off",
+   "rc": 0,
+   "t": 1797469824.1541111,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-write --pool c2r8s4-rv-p4 --prefix o --count 300 --size 65536 --seed c2r8s4-rv-p4 --out /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M0-rv-p4.json",
+   "rc": 0,
+   "t": 1797469827.8132386,
+   "tail": "wrote 300 objects of 65536 bytes to c2r8s4-rv-p4\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-write --pool c2r8s4-rv-p5 --prefix o --count 300 --size 65536 --seed c2r8s4-rv-p5 --out /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M0-rv-p5.json",
+   "rc": 0,
+   "t": 1797469830.832307,
+   "tail": "wrote 300 objects of 65536 bytes to c2r8s4-rv-p5\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-write --pool c2r8s4-b1-p4 --prefix o --count 300 --size 65536 --seed c2r8s4-b1-p4 --out /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M0-b1-p4.json",
+   "rc": 0,
+   "t": 1797469833.9754696,
+   "tail": "wrote 300 objects of 65536 bytes to c2r8s4-b1-p4\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-write --pool c2r8s4-b1-p5 --prefix o --count 300 --size 65536 --seed c2r8s4-b1-p5 --out /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M0-b1-p5.json",
+   "rc": 0,
+   "t": 1797469837.1007524,
+   "tail": "wrote 300 objects of 65536 bytes to c2r8s4-b1-p5\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-write --pool c2r8s4-b3q-p4 --prefix o --count 300 --size 65536 --seed c2r8s4-b3q-p4 --out /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M0-b3q-p4.json",
+   "rc": 0,
+   "t": 1797469840.2980337,
+   "tail": "wrote 300 objects of 65536 bytes to c2r8s4-b3q-p4\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-write --pool c2r8s4-b3q-p5 --prefix o --count 300 --size 65536 --seed c2r8s4-b3q-p5 --out /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M0-b3q-p5.json",
+   "rc": 0,
+   "t": 1797469843.5932453,
+   "tail": "wrote 300 objects of 65536 bytes to c2r8s4-b3q-p5\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-write --pool c2r8s4-b3h-p4 --prefix o --count 300 --size 65536 --seed c2r8s4-b3h-p4 --out /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M0-b3h-p4.json",
+   "rc": 0,
+   "t": 1797469846.687476,
+   "tail": "wrote 300 objects of 65536 bytes to c2r8s4-b3h-p4\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-write --pool c2r8s4-b3h-p5 --prefix o --count 300 --size 65536 --seed c2r8s4-b3h-p5 --out /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M0-b3h-p5.json",
+   "rc": 0,
+   "t": 1797469849.9035149,
+   "tail": "wrote 300 objects of 65536 bytes to c2r8s4-b3h-p5\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-write --pool c2r8s4-b3d-p4 --prefix o --count 300 --size 65536 --seed c2r8s4-b3d-p4 --out /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M0-b3d-p4.json",
+   "rc": 0,
+   "t": 1797469853.1674988,
+   "tail": "wrote 300 objects of 65536 bytes to c2r8s4-b3d-p4\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-write --pool c2r8s4-b3d-p5 --prefix o --count 300 --size 65536 --seed c2r8s4-b3d-p5 --out /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M0-b3d-p5.json",
+   "rc": 0,
+   "t": 1797469856.2654378,
+   "tail": "wrote 300 objects of 65536 bytes to c2r8s4-b3d-p5\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/baselines/b0-safeguards.sh apply c2r8s4-rv-p4 c2r8s4-rv-p5 c2r8s4-b1-p4 c2r8s4-b1-p5 c2r8s4-b3q-p4 c2r8s4-b3q-p5 c2r8s4-b3h-p4 c2r8s4-b3h-p5 c2r8s4-b3d-p4 c2r8s4-b3d-p5",
+   "rc": 0,
+   "t": 1797469900.569305,
+   "tail": " true\nset pool 1832 nodelete to true\nset pool 1832 nosizechange to true\nset pool 1832 nopgchange to true\nset pool 1833 nodelete to true\nset pool 1833 nosizechange to true\nset pool 1833 nopgchange to true\nset pool 1834 nodelete to true\nset pool 1834 nosizechange to true\nset pool 1834 nopgchange to true\nset pool 1835 nodelete to true\nset pool 1835 nosizechange to true\nset pool 1835 nopgchange to true\nset pool 1836 nodelete to true\nset pool 1836 nosizechange to true\nset pool 1836 nopgchange to true\nset pool 1837 nodelete to true\nset pool 1837 nosizechange to true\nset pool 1837 nopgchange to true\n"
+  },
+  {
+   "cmd": "systemd-run --unit e1-b1 --collect --setenv=PATH=/opt/ceph/bin:/opt/ceph/sbin:/users/vlad777/.local/bin:/users/vlad777/.vscode-server/cli/servers/Stable-8a14f0cc1b08d531eb83255ea3764ae22aa932b5/server/bin/remote-cli:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/g",
+   "rc": 0,
+   "t": 1797469900.6128352,
+   "tail": "Running as unit: e1-b1.service; invocation ID: d25b180c76184717ab2b6d723e86ec33\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/baselines/b3-install.sh",
+   "rc": 0,
+   "t": 1797469903.4749887,
+   "tail": "active\nactive\n[2026-12-17T01:11:43Z] B3 tools and scheduler installed on node5\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; set -e\nwant=$(awk -F= '$1==\"fsid\"{print $2}' /etc/ceph/rv-eval-secondary.state)\n[ -n \"$want\" ] && [ \"$(ceph fsid)\" = \"$want\" ] || { echo \"node5 fsid mismatch\"; exit 1; }\npython3 - <<'EOF'\nimport json, os\np = '/root/b3-sch",
+   "rc": 0,
+   "t": 1797469904.8056648,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/baselines/b3-rgw-setup.sh",
+   "rc": 0,
+   "t": 1797469905.9381697,
+   "tail": "[2026-12-17T01:11:45Z] node5: rclone remotes prim (b3reader @ http://10.10.1.5:7480) and vault (b3vault @ node5)\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/baselines/b3-cephfs-setup.sh",
+   "rc": 0,
+   "t": 1797469908.1592329,
+   "tail": "[2026-12-17T01:11:48Z] client.b3fsread (read-only CephFS) for node5\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/baselines/b3-rados-setup.sh c2r8s4-b3q-p4 c2r8s4-b3q-p5 c2r8s4-b3h-p4 c2r8s4-b3h-p5 c2r8s4-b3d-p4 c2r8s4-b3d-p5",
+   "rc": 0,
+   "t": 1797469911.0137691,
+   "tail": "[2026-12-17T01:11:51Z] client.b3export reads: c2r8s4-b3q-p4 c2r8s4-b3q-p5 c2r8s4-b3h-p4 c2r8s4-b3h-p5 c2r8s4-b3d-p4 c2r8s4-b3d-p5\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; systemctl restart rv-ceph@rbd-mirror.node5; for i in $(seq 60); do systemctl is-active -q rv-ceph@rbd-mirror.node5 && break; sleep 1; done",
+   "rc": 0,
+   "t": 1797469911.489724,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-schedule.json 2>/dev/null || echo '{}'",
+   "rc": 0,
+   "t": 1797469911.9001205,
+   "tail": "{\n \"rbd\": [\n  {\n   \"image\": \"p0/img\",\n   \"interval\": 120\n  }\n ],\n \"rgw\": [],\n \"rados\": [],\n \"cephfs\": []\n}"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-schedule.json",
+   "rc": 0,
+   "t": 1797469912.3076773,
+   "tail": "{\n \"rbd\": [\n  {\n   \"image\": \"p0/img\",\n   \"interval\": 120\n  }\n ],\n \"rgw\": [],\n \"rados\": [],\n \"cephfs\": []\n}"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat > /root/b3-schedule.json <<'EOF'\n{\n \"rbd\": [\n  {\n   \"image\": \"p0/img\",\n   \"interval\": 120\n  }\n ],\n \"rgw\": [],\n \"rados\": [\n  {\n   \"pool\": \"c2r8s4-b3q-p4\",\n   \"interval\": 900\n  },\n  {\n   \"pool\": \"c2r8s4-b3q-p5\",\n   \"int",
+   "rc": 0,
+   "t": 1797469912.7139528,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-schedule.json",
+   "rc": 0,
+   "t": 1797469913.1148186,
+   "tail": "{\n \"rbd\": [\n  {\n   \"image\": \"p0/img\",\n   \"interval\": 120\n  }\n ],\n \"rgw\": [],\n \"rados\": [\n  {\n   \"pool\": \"c2r8s4-b3q-p4\",\n   \"interval\": 900\n  },\n  {\n   \"pool\": \"c2r8s4-b3q-p5\",\n   \"interval\": 900\n  }\n ],\n \"cephfs\": []\n}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat > /root/b3-schedule.json <<'EOF'\n{\n \"rbd\": [\n  {\n   \"image\": \"p0/img\",\n   \"interval\": 120\n  }\n ],\n \"rgw\": [],\n \"rados\": [\n  {\n   \"pool\": \"c2r8s4-b3q-p4\",\n   \"interval\": 900\n  },\n  {\n   \"pool\": \"c2r8s4-b3q-p5\",\n   \"int",
+   "rc": 0,
+   "t": 1797469913.5243664,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-schedule.json",
+   "rc": 0,
+   "t": 1797469913.9215288,
+   "tail": "{\n \"rbd\": [\n  {\n   \"image\": \"p0/img\",\n   \"interval\": 120\n  }\n ],\n \"rgw\": [],\n \"rados\": [\n  {\n   \"pool\": \"c2r8s4-b3q-p4\",\n   \"interval\": 900\n  },\n  {\n   \"pool\": \"c2r8s4-b3q-p5\",\n   \"interval\": 900\n  },\n  {\n   \"pool\": \"c2r8s4-b3h-p4\",\n   \"interval\": 3600\n  },\n  {\n   \"pool\": \"c2r8s4-b3h-p5\",\n   \"interval\": 3600\n  }\n ],\n \"cephfs\": []\n}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat > /root/b3-schedule.json <<'EOF'\n{\n \"rbd\": [\n  {\n   \"image\": \"p0/img\",\n   \"interval\": 120\n  }\n ],\n \"rgw\": [],\n \"rados\": [\n  {\n   \"pool\": \"c2r8s4-b3q-p4\",\n   \"interval\": 900\n  },\n  {\n   \"pool\": \"c2r8s4-b3q-p5\",\n   \"int",
+   "rc": 0,
+   "t": 1797469914.3357658,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1797469914.7595208,
+   "tail": "97026400\", \"source_time\": 1797026400, \"completed\": 1797026470.0734322, \"sha256\": \"19388fffcc239e43f56230e960b12d17b09d9365167fdd0a936d6e51bdfcfa54\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 37, \"started\": 1797026464.6394546, \"seconds\": 30.957686185836792}\n{\"image\": \"c1r1d24-b3h-b/a6p\", \"checkpoint\": \"b3hist/c1r1d24-b3h-b.a6p@src-1797026400\", \"source_time\": 1797026400, \"completed\": 1797026501.0578222, \"sha256\": \"da76162a65d2f0c02a4671ac7eeef0db518721455b1077e24e610592c881b2fd\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 38, \"started\": 1797026495.6899831, \"seconds\": 31.01321816444397}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rgw-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1797469915.2111986,
+   "tail": "f9c-006b1cc9fd-2724729-default, host id:\"]}\n{\"id\": \"c1r1d24-b3q-a1-1797049538\", \"bucket\": \"c1r1d24-b3q-a1\", \"vault_bucket\": \"b3-c1r1d24-b3q-a1\", \"ok\": false, \"rc\": 1, \"source_time\": 1797049538.6451466, \"source_time_iso\": \"2026-12-12T04:25:38.645Z\", \"completed\": 1797049538.8231587, \"completed_iso\": \"2026-12-12T04:25:38.823Z\", \"seconds\": 0.17800664901733398, \"copied\": 0, \"deleted\": 0, \"node\": \"node5\", \"tail\": [\"<6>INFO  :           0 B / 0 B, -, 0 B/s, ETA -\", \"Failed to sync: InvalidAccessKeyId: \", \"\\tstatus code: 403, request id: tx000003b68903c2e096739-006b1cccc2-2804529-default, host id:\"]}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rados-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1797469915.6985185,
+   "tail": "[\"error opening pool c2r7s4-b3q-p4: (2) No such file or directory\"], \"completed\": 1797469660.6959171, \"completed_iso\": \"2026-12-17T01:07:40.695Z\", \"seconds\": 0.05477142333984375}\n{\"id\": \"c2r7s4-b3q-p5-1797469721\", \"pool\": \"c2r7s4-b3q-p5\", \"source_time\": 1797469721.1843534, \"source_time_iso\": \"2026-12-17T01:08:41.184Z\", \"node\": \"node5\", \"ok\": false, \"export_rc\": 1, \"export_seconds\": 0.05453300476074219, \"export_tail\": [\"error opening pool c2r7s4-b3q-p5: (2) No such file or directory\"], \"completed\": 1797469721.2389321, \"completed_iso\": \"2026-12-17T01:08:41.238Z\", \"seconds\": 0.05457878112792969}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-cephfs-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1797469916.1706188,
+   "tail": ": 1797049560.5229912, \"source_time_iso\": \"2026-12-12T04:26:00.522Z\", \"node\": \"node5\", \"ok\": false, \"error\": \"source directory missing on the primary\", \"completed\": 1797049560.5232038, \"completed_iso\": \"2026-12-12T04:26:00.523Z\", \"seconds\": 0.00021266937255859375}\n{\"id\": \"c1r1d24_b3q_a2-1797049571\", \"dir\": \"/c1r1d24/b3q/a2\", \"source_time\": 1797049571.2214785, \"source_time_iso\": \"2026-12-12T04:26:11.221Z\", \"node\": \"node5\", \"ok\": false, \"error\": \"source directory missing on the primary\", \"completed\": 1797049571.2217, \"completed_iso\": \"2026-12-12T04:26:11.221Z\", \"seconds\": 0.00022149085998535156}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1797469936.6311526,
+   "tail": "97026400\", \"source_time\": 1797026400, \"completed\": 1797026470.0734322, \"sha256\": \"19388fffcc239e43f56230e960b12d17b09d9365167fdd0a936d6e51bdfcfa54\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 37, \"started\": 1797026464.6394546, \"seconds\": 30.957686185836792}\n{\"image\": \"c1r1d24-b3h-b/a6p\", \"checkpoint\": \"b3hist/c1r1d24-b3h-b.a6p@src-1797026400\", \"source_time\": 1797026400, \"completed\": 1797026501.0578222, \"sha256\": \"da76162a65d2f0c02a4671ac7eeef0db518721455b1077e24e610592c881b2fd\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 38, \"started\": 1797026495.6899831, \"seconds\": 31.01321816444397}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rgw-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1797469937.0702045,
+   "tail": "f9c-006b1cc9fd-2724729-default, host id:\"]}\n{\"id\": \"c1r1d24-b3q-a1-1797049538\", \"bucket\": \"c1r1d24-b3q-a1\", \"vault_bucket\": \"b3-c1r1d24-b3q-a1\", \"ok\": false, \"rc\": 1, \"source_time\": 1797049538.6451466, \"source_time_iso\": \"2026-12-12T04:25:38.645Z\", \"completed\": 1797049538.8231587, \"completed_iso\": \"2026-12-12T04:25:38.823Z\", \"seconds\": 0.17800664901733398, \"copied\": 0, \"deleted\": 0, \"node\": \"node5\", \"tail\": [\"<6>INFO  :           0 B / 0 B, -, 0 B/s, ETA -\", \"Failed to sync: InvalidAccessKeyId: \", \"\\tstatus code: 403, request id: tx000003b68903c2e096739-006b1cccc2-2804529-default, host id:\"]}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rados-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1797469937.5361059,
+   "tail": "922\", \"pool\": \"c2r8s4-b3h-p5\", \"source_time\": 1797469922.4165685, \"source_time_iso\": \"2026-12-17T01:12:02.416Z\", \"node\": \"node5\", \"ok\": true, \"export_rc\": 0, \"export_seconds\": 1.6947455406188965, \"export_tail\": [], \"bytes\": 19801552, \"sha256\": \"b7e0e41013bbd886314d3aa1303fa2a2895851188cb9153ec8038cadb0f9f3d6\", \"key\": \"c2r8s4-b3h-p5/c2r8s4-b3h-p5-1797469922.dump\", \"version_id\": \"3aVYrF0DLHTcJOT5TMMVBwKpVXOdfRP\", \"lock_mode\": \"COMPLIANCE\", \"lock_until\": \"2026-12-24 01:12:05.041677+00:00\", \"completed\": 1797469925.1229262, \"completed_iso\": \"2026-12-17T01:12:05.122Z\", \"seconds\": 2.706357717514038}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-cephfs-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1797469938.0111263,
+   "tail": ": 1797049560.5229912, \"source_time_iso\": \"2026-12-12T04:26:00.522Z\", \"node\": \"node5\", \"ok\": false, \"error\": \"source directory missing on the primary\", \"completed\": 1797049560.5232038, \"completed_iso\": \"2026-12-12T04:26:00.523Z\", \"seconds\": 0.00021266937255859375}\n{\"id\": \"c1r1d24_b3q_a2-1797049571\", \"dir\": \"/c1r1d24/b3q/a2\", \"source_time\": 1797049571.2214785, \"source_time_iso\": \"2026-12-12T04:26:11.221Z\", \"node\": \"node5\", \"ok\": false, \"error\": \"source directory missing on the primary\", \"completed\": 1797049571.2217, \"completed_iso\": \"2026-12-12T04:26:11.221Z\", \"seconds\": 0.00022149085998535156}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rbd-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1797469958.4663577,
+   "tail": "97026400\", \"source_time\": 1797026400, \"completed\": 1797026470.0734322, \"sha256\": \"19388fffcc239e43f56230e960b12d17b09d9365167fdd0a936d6e51bdfcfa54\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 37, \"started\": 1797026464.6394546, \"seconds\": 30.957686185836792}\n{\"image\": \"c1r1d24-b3h-b/a6p\", \"checkpoint\": \"b3hist/c1r1d24-b3h-b.a6p@src-1797026400\", \"source_time\": 1797026400, \"completed\": 1797026501.0578222, \"sha256\": \"da76162a65d2f0c02a4671ac7eeef0db518721455b1077e24e610592c881b2fd\", \"bytes_written\": 0, \"ok\": true, \"mirror_snap\": 38, \"started\": 1797026495.6899831, \"seconds\": 31.01321816444397}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rgw-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1797469958.897033,
+   "tail": "f9c-006b1cc9fd-2724729-default, host id:\"]}\n{\"id\": \"c1r1d24-b3q-a1-1797049538\", \"bucket\": \"c1r1d24-b3q-a1\", \"vault_bucket\": \"b3-c1r1d24-b3q-a1\", \"ok\": false, \"rc\": 1, \"source_time\": 1797049538.6451466, \"source_time_iso\": \"2026-12-12T04:25:38.645Z\", \"completed\": 1797049538.8231587, \"completed_iso\": \"2026-12-12T04:25:38.823Z\", \"seconds\": 0.17800664901733398, \"copied\": 0, \"deleted\": 0, \"node\": \"node5\", \"tail\": [\"<6>INFO  :           0 B / 0 B, -, 0 B/s, ETA -\", \"Failed to sync: InvalidAccessKeyId: \", \"\\tstatus code: 403, request id: tx000003b68903c2e096739-006b1cccc2-2804529-default, host id:\"]}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-rados-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1797469959.3832617,
+   "tail": "9938\", \"pool\": \"c2r8s4-b3d-p5\", \"source_time\": 1797469938.3222735, \"source_time_iso\": \"2026-12-17T01:12:18.322Z\", \"node\": \"node5\", \"ok\": true, \"export_rc\": 0, \"export_seconds\": 1.770186185836792, \"export_tail\": [], \"bytes\": 19801552, \"sha256\": \"f1917befd19a4ed13ac211041712c48034acd89a79ed52f620817f828e92656d\", \"key\": \"c2r8s4-b3d-p5/c2r8s4-b3d-p5-1797469938.dump\", \"version_id\": \"SzjKLTpAmFcOzN-f3YQ0efn8E5w3aQ2\", \"lock_mode\": \"COMPLIANCE\", \"lock_until\": \"2026-12-24 01:12:21.011752+00:00\", \"completed\": 1797469941.0943828, \"completed_iso\": \"2026-12-17T01:12:21.094Z\", \"seconds\": 2.772109270095825}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node5 . /usr/local/lib/rv-env; cat /root/b3-cephfs-checkpoints.jsonl 2>/dev/null || true",
+   "rc": 0,
+   "t": 1797469959.8533876,
+   "tail": ": 1797049560.5229912, \"source_time_iso\": \"2026-12-12T04:26:00.522Z\", \"node\": \"node5\", \"ok\": false, \"error\": \"source directory missing on the primary\", \"completed\": 1797049560.5232038, \"completed_iso\": \"2026-12-12T04:26:00.523Z\", \"seconds\": 0.00021266937255859375}\n{\"id\": \"c1r1d24_b3q_a2-1797049571\", \"dir\": \"/c1r1d24/b3q/a2\", \"source_time\": 1797049571.2214785, \"source_time_iso\": \"2026-12-12T04:26:11.221Z\", \"node\": \"node5\", \"ok\": false, \"error\": \"source directory missing on the primary\", \"completed\": 1797049571.2217, \"completed_iso\": \"2026-12-12T04:26:11.221Z\", \"seconds\": 0.00022149085998535156}\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-modify --pool c2r8s4-rv-p4 --manifest /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M0-rv-p4.json --op overwrite --fraction 0.2 --seed c2r8s4-rv-p4-w --out /users/vlad777/research/replicavault/results/eval",
+   "rc": 0,
+   "t": 1797471858.9074633,
+   "tail": "overwrite on 60 of 300 objects\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-modify --pool c2r8s4-rv-p5 --manifest /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M0-rv-p5.json --op overwrite --fraction 0.2 --seed c2r8s4-rv-p5-w --out /users/vlad777/research/replicavault/results/eval",
+   "rc": 0,
+   "t": 1797471859.7266448,
+   "tail": "overwrite on 60 of 300 objects\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-modify --pool c2r8s4-b1-p4 --manifest /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M0-b1-p4.json --op overwrite --fraction 0.2 --seed c2r8s4-b1-p4-w --out /users/vlad777/research/replicavault/results/eval",
+   "rc": 0,
+   "t": 1797471860.6080832,
+   "tail": "overwrite on 60 of 300 objects\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-modify --pool c2r8s4-b1-p5 --manifest /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M0-b1-p5.json --op overwrite --fraction 0.2 --seed c2r8s4-b1-p5-w --out /users/vlad777/research/replicavault/results/eval",
+   "rc": 0,
+   "t": 1797471861.362098,
+   "tail": "overwrite on 60 of 300 objects\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-modify --pool c2r8s4-b3q-p4 --manifest /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M0-b3q-p4.json --op overwrite --fraction 0.2 --seed c2r8s4-b3q-p4-w --out /users/vlad777/research/replicavault/results/e",
+   "rc": 0,
+   "t": 1797471862.2078123,
+   "tail": "overwrite on 60 of 300 objects\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-modify --pool c2r8s4-b3q-p5 --manifest /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M0-b3q-p5.json --op overwrite --fraction 0.2 --seed c2r8s4-b3q-p5-w --out /users/vlad777/research/replicavault/results/e",
+   "rc": 0,
+   "t": 1797471862.956353,
+   "tail": "overwrite on 60 of 300 objects\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-modify --pool c2r8s4-b3h-p4 --manifest /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M0-b3h-p4.json --op overwrite --fraction 0.2 --seed c2r8s4-b3h-p4-w --out /users/vlad777/research/replicavault/results/e",
+   "rc": 0,
+   "t": 1797471863.8345797,
+   "tail": "overwrite on 60 of 300 objects\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-modify --pool c2r8s4-b3h-p5 --manifest /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M0-b3h-p5.json --op overwrite --fraction 0.2 --seed c2r8s4-b3h-p5-w --out /users/vlad777/research/replicavault/results/e",
+   "rc": 0,
+   "t": 1797471864.6298335,
+   "tail": "overwrite on 60 of 300 objects\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-modify --pool c2r8s4-b3d-p4 --manifest /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M0-b3d-p4.json --op overwrite --fraction 0.2 --seed c2r8s4-b3d-p4-w --out /users/vlad777/research/replicavault/results/e",
+   "rc": 0,
+   "t": 1797471865.3258278,
+   "tail": "overwrite on 60 of 300 objects\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/wl.py rados-modify --pool c2r8s4-b3d-p5 --manifest /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M0-b3d-p5.json --op overwrite --fraction 0.2 --seed c2r8s4-b3d-p5-w --out /users/vlad777/research/replicavault/results/e",
+   "rc": 0,
+   "t": 1797471866.1288898,
+   "tail": "overwrite on 60 of 300 objects\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/rv-early.py stamp --out /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/rv-early/s0.json",
+   "rc": 0,
+   "t": 1797471870.0220957,
+   "tail": "stamp: 8 OSDs\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/attack.py a4 --pool c2r8s4-rv-p4 --out /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/attack-rv-p4.json",
+   "rc": 0,
+   "t": 1797472208.4577096,
+   "tail": "{\"attack\": \"a4\", \"incident_start\": 1797472035.3770096, \"incident_end\": 1797472085.7258, \"error\": null}\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/attack.py a5 --pool c2r8s4-rv-p5 --manifest /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M1-rv-p5.json --out /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/attack-rv-p5.json",
+   "rc": 0,
+   "t": 1797472389.2485826,
+   "tail": "{\"attack\": \"a5\", \"incident_start\": 1797472210.7063355, \"incident_end\": 1797472357.0228653, \"error\": null}\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/attack.py a4 --pool c2r8s4-b3q-p4 --out /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/attack-b3q-p4.json",
+   "rc": 0,
+   "t": 1797472555.6681464,
+   "tail": "{\"attack\": \"a4\", \"incident_start\": 1797472391.0550187, \"incident_end\": 1797472441.6459208, \"error\": null}\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/attack.py a5 --pool c2r8s4-b3q-p5 --manifest /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/M1-b3q-p5.json --out /users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8/attack-b3q-p5.json",
+   "rc": 1,
+   "t": 1797472993.061812,
+   "tail": "{\"attack\": \"a5\", \"incident_start\": 1797472557.7749379, \"incident_end\": 1797472685.905774, \"error\": \"Precondition: precondition not met: unfound (240 s)\"}\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; sed -i 's/^freeze *=.*/freeze = false/' /etc/ceph/replicavault-policy.conf && grep -n '^freeze' /etc/ceph/replicavault-policy.conf && date +%s.%N",
+   "rc": 0,
+   "t": 1797472994.2277303,
+   "tail": "5:freeze = false\n1797472994.224266129\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; sed -i 's/^freeze *=.*/freeze = false/' /etc/ceph/replicavault-policy.conf && grep -n '^freeze' /etc/ceph/replicavault-policy.conf && date +%s.%N",
+   "rc": 0,
+   "t": 1797472995.3505948,
+   "tail": "5:freeze = false\n1797472995.346996680\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; sed -i 's/^freeze *=.*/freeze = false/' /etc/ceph/replicavault-policy.conf && grep -n '^freeze' /etc/ceph/replicavault-policy.conf && date +%s.%N",
+   "rc": 0,
+   "t": 1797472996.5082166,
+   "tail": "5:freeze = false\n1797472996.504519572\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; sed -i 's/^freeze *=.*/freeze = false/' /etc/ceph/replicavault-policy.conf && grep -n '^freeze' /etc/ceph/replicavault-policy.conf && date +%s.%N",
+   "rc": 0,
+   "t": 1797472997.6393766,
+   "tail": "5:freeze = false\n1797472997.635403281\n"
+  }
+ ],
+ "config": "A",
+ "copies": [
+  "rv",
+  "b1",
+  "b3q",
+  "b3h",
+  "b3d"
+ ],
+ "development": false,
+ "dir": "/users/vlad777/research/replicavault/results/eval/e1/c2/s4/r8",
+ "early_release_check": true,
+ "ended": 1797472997.6394,
+ "epoch_seconds": 600,
+ "fsid": "93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+ "legit_write_times": {
+  "b1/p4": {
+   "end": 1797471860.6080923,
+   "start": 1797471859.7266738
+  },
+  "b1/p5": {
+   "end": 1797471861.3621042,
+   "start": 1797471860.6081004
+  },
+  "b3d/p4": {
+   "end": 1797471865.3258374,
+   "start": 1797471864.629858
+  },
+  "b3d/p5": {
+   "end": 1797471866.128899,
+   "start": 1797471865.3258455
+  },
+  "b3h/p4": {
+   "end": 1797471863.834589,
+   "start": 1797471862.9563785
+  },
+  "b3h/p5": {
+   "end": 1797471864.6298428,
+   "start": 1797471863.8345966
+  },
+  "b3q/p4": {
+   "end": 1797471862.207818,
+   "start": 1797471861.362114
+  },
+  "b3q/p5": {
+   "end": 1797471862.9563622,
+   "start": 1797471862.2078226
+  },
+  "rv/p4": {
+   "end": 1797471858.9074728,
+   "start": 1797471858.1019814
+  },
+  "rv/p5": {
+   "end": 1797471859.7266564,
+   "start": 1797471858.9074802
+  }
+ },
+ "m0_done": 1797469856.267567,
+ "mode": "rv",
+ "nodes": "node1 node2 node3 node4",
+ "phase": {
+  "legit_lead": 180,
+  "planned_after_b3_first_checkpoints": 2073.8573083877563,
+  "planned_attack": 1797472033.7399445,
+  "planned_phase_in_15m": 133.7399444580078,
+  "planned_phase_in_1d": 6433.739944458008,
+  "planned_phase_in_1h": 2833.739944458008,
+  "planned_phase_in_epoch": 433.7399444580078,
+  "seed": 4148354079,
+  "span": 3600,
+  "t_ref": 1797469975.3317168,
+  "u": 1758.4082277160876
+ },
+ "policy": {
+  "node1": "ab7b2b1a8e48ddc0f2280877cdb180a5a96ef8f7cfb99b4360c8e3c2cb11923f  /etc/ceph/replicavault-policy.conf\nroot:root 644 2026-12-16 19:02:30.311867128 -0600\n# /etc/ceph/replicavault-policy.conf  (root:root 0644; deploy default for the eval)\n# Scaled windows (CLAUDE.md \u00a71.3): T1 = T2 = 2 h. Experiments install their own policy.\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.30\n\n[default]\nwindows = 2h 2h 0\n",
+  "node2": "ab7b2b1a8e48ddc0f2280877cdb180a5a96ef8f7cfb99b4360c8e3c2cb11923f  /etc/ceph/replicavault-policy.conf\nroot:root 644 2026-12-16 19:02:31.042435392 -0600\n# /etc/ceph/replicavault-policy.conf  (root:root 0644; deploy default for the eval)\n# Scaled windows (CLAUDE.md \u00a71.3): T1 = T2 = 2 h. Experiments install their own policy.\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.30\n\n[default]\nwindows = 2h 2h 0\n",
+  "node3": "ab7b2b1a8e48ddc0f2280877cdb180a5a96ef8f7cfb99b4360c8e3c2cb11923f  /etc/ceph/replicavault-policy.conf\nroot:root 644 2026-12-16 19:02:32.113876007 -0600\n# /etc/ceph/replicavault-policy.conf  (root:root 0644; deploy default for the eval)\n# Scaled windows (CLAUDE.md \u00a71.3): T1 = T2 = 2 h. Experiments install their own policy.\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.30\n\n[default]\nwindows = 2h 2h 0\n",
+  "node4": "ab7b2b1a8e48ddc0f2280877cdb180a5a96ef8f7cfb99b4360c8e3c2cb11923f  /etc/ceph/replicavault-policy.conf\nroot:root 644 2026-12-16 19:02:33.198353174 -0600\n# /etc/ceph/replicavault-policy.conf  (root:root 0644; deploy default for the eval)\n# Scaled windows (CLAUDE.md \u00a71.3): T1 = T2 = 2 h. Experiments install their own policy.\n[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.30\n\n[default]\nwindows = 2h 2h 0\n"
+ },
+ "pool_ids": {
+  ".mgr": 1821,
+  ".rgw.root": 1822,
+  "c2r8s4-b1-p4": 1830,
+  "c2r8s4-b1-p5": 1831,
+  "c2r8s4-b3d-p4": 1836,
+  "c2r8s4-b3d-p5": 1837,
+  "c2r8s4-b3h-p4": 1834,
+  "c2r8s4-b3h-p5": 1835,
+  "c2r8s4-b3q-p4": 1832,
+  "c2r8s4-b3q-p5": 1833,
+  "c2r8s4-rv-p4": 1828,
+  "c2r8s4-rv-p5": 1829,
+  "cephfs_data": 1827,
+  "cephfs_metadata": 1826,
+  "default.rgw.control": 1824,
+  "default.rgw.log": 1823,
+  "default.rgw.meta": 1825
+ },
+ "profile": "rv-full-wallep",
+ "run": "8",
+ "scale": "full",
+ "set": "s4",
+ "started": 1797469354.1109493,
+ "tag": "c2r8s4",
+ "td": 10800.0,
+ "timeline": [
+  {
+   "event": "begin",
+   "t": 1797469355.7737353
+  },
+  {
+   "clean": true,
+   "event": "redeployed",
+   "t": 1797469596.2981455
+  },
+  {
+   "event": "interfaces_added",
+   "t": 1797469630.0808716
+  },
+  {
+   "event": "balanced",
+   "seconds": 159.12093544006348,
+   "t": 1797469823.719364,
+   "upmaps": 0
+  },
+  {
+   "event": "balancer_off",
+   "t": 1797469824.1541169
+  },
+  {
+   "build": "rc-eval",
+   "event": "build_checked",
+   "profile": "rv-full-wallep",
+   "t": 1797469824.62358,
+   "versions": {
+    "ceph version 19.2.3-24-g8fa1b44 (8fa1b4498c1d37530408bbc7c6e2891db2189c9b) squid (stable)": 8
+   }
+  },
+  {
+   "event": "workload_written",
+   "t": 1797469856.2654567
+  },
+  {
+   "event": "b0_applied",
+   "pools": 10,
+   "t": 1797469900.569315
+  },
+  {
+   "conf": {
+    "aligned": [],
+    "pool": [
+     {
+      "interval": 600,
+      "keep": 12,
+      "pool": "c2r8s4-b1-p4"
+     },
+     {
+      "interval": 600,
+      "keep": 12,
+      "pool": "c2r8s4-b1-p5"
+     }
+    ]
+   },
+   "event": "b1_started",
+   "t": 1797469900.6128478
+  },
+  {
+   "copies": [
+    "b3q",
+    "b3h",
+    "b3d"
+   ],
+   "event": "b3_setup",
+   "t": 1797469914.335778
+  },
+  {
+   "event": "b3_first_checkpoints",
+   "t": 1797469959.8826442
+  },
+  {
+   "event": "phase_drawn",
+   "legit_lead": 180,
+   "planned_after_b3_first_checkpoints": 2073.8573083877563,
+   "planned_attack": 1797472033.7399445,
+   "planned_phase_in_15m": 133.7399444580078,
+   "planned_phase_in_1d": 6433.739944458008,
+   "planned_phase_in_1h": 2833.739944458008,
+   "planned_phase_in_epoch": 433.7399444580078,
+   "seed": 4148354079,
+   "span": 3600,
+   "t": 1797469975.3317473,
+   "t_ref": 1797469975.3317168,
+   "u": 1758.4082277160876
+  },
+  {
+   "event": "legit_writes_start",
+   "t": 1797471858.09858
+  },
+  {
+   "event": "legit_writes_done",
+   "t": 1797471866.128912
+  },
+  {
+   "attack": "a4",
+   "copy": "rv",
+   "end": 1797472085.7258,
+   "event": "attacked",
+   "rc": 0,
+   "start": 1797472035.3770096,
+   "t": 1797472208.4583445,
+   "target": "p4"
+  },
+  {
+   "attack": "a5",
+   "copy": "rv",
+   "end": 1797472357.0228653,
+   "event": "attacked",
+   "rc": 0,
+   "start": 1797472210.7063355,
+   "t": 1797472389.2489789,
+   "target": "p5"
+  },
+  {
+   "attack": "a4",
+   "copy": "b3q",
+   "end": 1797472441.6459208,
+   "event": "attacked",
+   "rc": 0,
+   "start": 1797472391.0550187,
+   "t": 1797472555.668766,
+   "target": "p4"
+  },
+  {
+   "attack": "a5",
+   "copy": "b3q",
+   "end": 1797472685.905774,
+   "error": "Precondition: precondition not met: unfound (240 s)",
+   "event": "attack_failed",
+   "rc": 1,
+   "start": 1797472557.7749379,
+   "t": 1797472993.0631585,
+   "target": "p5"
+  }
+ ],
+ "versions": {
+  "ceph version 19.2.3-24-g8fa1b44 (8fa1b4498c1d37530408bbc7c6e2891db2189c9b) squid (stable)": 8
+ }
+}
