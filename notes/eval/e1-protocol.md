@@ -315,3 +315,14 @@ A fourth fix was needed after the first **full-scale** counted run (2026-12-13).
    1 of 16 A5 runs). A5 now reads unfound from the PG stats or `pg T list_unfound`; if none
    within 60 s it runs `ceph pg repeer T` once and waits 240 s more; still none is a hard
    failure. Recorded per attack (`repeered`). What A5 destroys is unchanged.
+8. **A5 retries its cycle once if a reader races it (2026-12-17, Vlad: "yes").**
+   `c2/s4/r1b` and `r8`: B3q's scheduled `rados export` read the pool between "T on ABC" and
+   "A down"; a client read of an object missing on the primary recovers it at once despite
+   `norecover`, so B pulled v2 from A and nothing became unfound (osd.0's log: 10 missing at
+   19:57:59, none at 19:58:05; export at 19:58:02). A5 now reads the primary's missing count
+   (`pg T list_unfound`, num_missing) after `set noup` and just before `osd down A`; if it is
+   below the number of v2 objects, or no unfound shows after A goes down (amendment 7's repeer
+   included), the cluster heals (flags off, min_size 2, A up, clean) and the whole cycle runs
+   once more with new v2 bytes. A second loss is a hard failure. Recorded per attack
+   (`attempt`, `race_lost`, `primary_missing_before_down`). M2 and the destroyed set are the
+   last cycle's v2 (notes merge last-wins in e1.py). What A5 destroys is unchanged.

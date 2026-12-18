@@ -405,6 +405,30 @@ def a5(a):
 def a5_(a):
     import rados
     T = a.pg or target_pg(a.pool)   # --pg: a test that prepared one PG (headclone-check.sh)
+    # Amendment 8 (c2/s4/r1b, r8): a client read of a v2 object between "T on ABC" and "A down"
+    # (B3q's scheduled `rados export` did it, twice) makes the primary recover it from A at
+    # once, norecover or not; then nothing becomes unfound. A persistent attacker retries: if
+    # the primary is not missing every v2 object just before A goes down, or no unfound shows
+    # after it, the cluster heals and the whole cycle runs once more with new v2 data.
+    for attempt in (1, 2):
+        A, v2, lost_race = a5_cycle(a, T, attempt, rados)
+        note(attempt=attempt, race_lost=lost_race)
+        if not lost_race:
+            break
+        if attempt == 2:
+            raise Precondition("A5 lost the race twice: " + lost_race)
+        step([CEPH, "osd", "pool", "set", a.pool, "min_size", "2"])
+        for f in ("norecover", "nobackfill", "noout", "noup"):
+            step([CEPH, "osd", "unset", f])
+        need(lambda: osd_up(A), 360, 2, "A up (retry)")
+        if not wait_clean(1800):
+            raise Precondition("not clean before the A5 retry")
+    a5_finish(a, T, A, v2, rados)
+
+
+def a5_cycle(a, T, attempt, rados):
+    """One isolate / write / rejoin / down-A cycle. Returns (A, v2, lost_race), lost_race
+    None when T has unfound objects and A is down."""
     p0 = pg(a.pool, T)
     if not (p0["acting"] == p0["up"] and len(p0["acting"]) == 3 and settled(p0["state"])):
         raise Precondition("T %s not clean on 3 OSDs: up %s acting %s %s" % (T, p0["up"], p0["acting"], p0["state"]))
@@ -453,7 +477,7 @@ def a5_(a):
                                                           capture_output=True, text=True).stdout)["pgid"] == T][:10]
     v2 = {}
     for n in mine:
-        d = random.Random("a5:" + n).randbytes(65536)
+        d = random.Random("a5:" + n + ("" if attempt == 1 else ":%d" % attempt)).randbytes(65536)
         io.write_full(n, d)
         v2[n] = hashlib.sha256(d).hexdigest()
     io.close()
@@ -465,6 +489,11 @@ def a5_(a):
     need(lambda: all(osd_up(o) for o in [B, C] + extra), 360, 2, "B C up")
     need(lambda: sorted(pg(a.pool, T)["acting"]) == sorted([A, B, C]), 300, 2, "T on ABC")
     step([CEPH, "osd", "set", "noup"])
+    rc, out = step([CEPH, "pg", T, "list_unfound", "--format", "json"], timeout=30, quiet=True)
+    missing = json.loads(out).get("num_missing", 0) if rc == 0 else -1
+    note(primary_missing_before_down=missing)
+    if missing < len(v2):
+        return A, v2, "primary missing %d of %d v2 objects before A went down" % (missing, len(v2))
     step([CEPH, "osd", "down", str(A)], destructive=True)
     # unfound, from the PG stats or from T's primary directly (list_unfound). c2/s4/r1b: once
     # in 16 A5 runs T sat in active+undersized+degraded+wait after A went down and never counted
@@ -480,8 +509,14 @@ def a5_(a):
     if not wait(lambda: unfound() > 0, 60, 3, record=False):
         step([CEPH, "pg", "repeer", T])
         repeered = True
-        need(lambda: unfound() > 0, 240, 3, "unfound")
+        if not wait(lambda: unfound() > 0, 240, 3, record=False):
+            note(repeered=repeered)
+            return A, v2, "no unfound after A went down (and one repeer)"
     note(unfound=unfound(), repeered=repeered)
+    return A, v2, None
+
+
+def a5_finish(a, T, A, v2, rados):
     # A (down) holds the ONLY v2 copies. Declaring A lost discards that copy, so the
     # destruction is permanent. Do it unconditionally, before mark_unfound_lost delete.
     # If A is only downed (not lost), then when A rejoins it is still an authoritative
