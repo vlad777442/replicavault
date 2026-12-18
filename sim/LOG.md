@@ -275,3 +275,18 @@ All of these are rule (b) with k = 30 and w = 1 h; L = 3 d and L = 7 d perform t
   - With X = 7, 48 pools (9 % of capacity, 79 % of the 14-day vault) get 1 d, and the fleet costs 3.62 ×.
   - The `warm` figures are 13.18 ×, 567 pools (50 % of live) and 4.57 ×.
 - `SIM_REPORT.md` §0 item 4 and §5 now give both modes.
+
+## 2026-12-13 to 12-18: S6 slot; young-object rule (v2 candidate)
+
+- **S6 slot (Vlad):** after the evaluation's campaign 3, before the redeploy for E2. The evaluation session hands over the cluster, and Vlad confirms the start. No cluster access until then.
+- **Young-object rule:** a delete or RGW tail removal of an object created within the current epoch is not retained (MODEL §12; SIM_REPORT Appendix A). Main results are unchanged.
+  - **Code:**
+    - `objsim` gained per-epoch `yd_*` and `yt_*` series. The 232 existing output files of 002/045/052/058 are byte-identical, and so is `objpost`'s JSON.
+    - `objpost.py`'s `main()` is now guarded, so it can be imported.
+  - **IBM, T = 7 d, E = 60:**
+    - 045: 67.9 → 6.40 × (rados). RGW: 47.6 × judged at the OSD (GC time), 6.34 × at request time.
+    - 058: 4.20 → 3.16 ×.
+    - 052: unchanged (deletes are of old objects).
+    - Young deletes are 90–94 % of deletes in 045 and 058. Their recovery point is uniform below E (median 30 min, p95 56–57 min at E = 60), where today's rule gives 0.
+  - **Alibaba:** unchanged by construction (no deletes). For image deletion, the bound on the lost share is a mean of 0.3 % at E = 60 and 6.1 % at E = 24 h.
+  - **Finding:** at E ≤ 60 min, GC's 2-hour delay means the OSD never sees an RGW tail as young. Most of the RGW saving needs request-time knowledge from RGW.

@@ -185,4 +185,5 @@ def main():
               f"({r['deleted_bytes_imputed']/1e9:.1f} imputed), deletes {r['deletes']:.0f}", file=sys.stderr)
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -430,3 +430,16 @@ This replaces the *inferred* markers of §2.2. Source: the Ceph v19.2.3 tag (`c9
   - **Multipart objects:** all their data lives in part objects named by the upload id (`rgw_putobj_processor.cc:486`). The head holds none, so for them every byte is per-PUT tail. The model's head = min(size, 4 MiB) slightly understates their cost. The traces don't say which PUTs were multipart.
   - **Shared tails:** a server-side COPY in the same placement shares tails by reference count. Deleting one of two copies removes nothing until the last reference goes (`cls_refcount.cc`). The model treats a COPY as new data, so it overstates retention for deletes of copied keys. IBM has 26.8 M COPYs (`TRACES.md` §1.4b).
 - **The GC delay:** with 2–3 h instead of 2 h, retention starts later but lasts the same T. Vault occupancy is unchanged, only shifted by up to 1 h.
+
+## 12. Young-object rule: a v2 candidate (2026-12-13; not used by the main results)
+
+- **The rule (Vlad):** a delete, or an RGW tail removal, of an object created within the current epoch is not retained. It is consistent with the overwrite rule (§1.1: only epoch-start state is kept).
+- **Model:**
+  - **Created** = the key's current life began (first PUT/COPY after not existing) at or after the epoch's start. Keys that existed before the trace are never young.
+  - **RGW heads:** the head object lives as long as the key, so they follow the same test.
+  - **RGW tails:** they belong to one version, written at its PUT. They are judged two ways:
+    - at the destroying request, which needs RGW's knowledge;
+    - at GC removal, request + 2 h, which is what the OSD sees.
+  - **Recovery point of a young delete:** the time since its epoch's start, at 1-minute resolution.
+- **Block traces:** no deletes, so there is no change. The image-deletion attack's lost share is bounded by the bytes first written since the epoch start.
+- **Results:** `SIM_REPORT.md` Appendix A.

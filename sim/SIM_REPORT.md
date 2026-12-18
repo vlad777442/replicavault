@@ -94,7 +94,7 @@ All are listed in `MODEL.md` §7. The ones that move numbers:
 
 ## 3. Validation against the cluster (S6): **placeholder**
 
-**Not run.** S6 needs half a day of cluster time on the rc build. It is scheduled after the evaluation's E1 config-A runs and before the redeploy for E2, and Vlad confirms the slot. No command has been run against the cluster.
+**Not run.** S6 needs half a day of cluster time on the rc build. It is scheduled after the evaluation's campaign 3 and before the redeploy for E2 (Vlad, 2026-12-13). The evaluation session hands over the cluster, and Vlad confirms the start. No command has been run against the cluster.
 
 **Plan** (CLAUDE-sim S6):
 1. **Replay** a 2–4 hour slice of one Alibaba volume onto an RBD image on the rc build, with a short epoch, using fio's iolog replay or a small librbd replayer.
@@ -365,3 +365,53 @@ Tencent's "failures" of directions 2 and 8 at T ≥ 7 d are outside the trace's 
 **Run times on node0**, 40 threads:
 - Alibaba: split 2 h 12 min, `blksim` 9 min, `blkpost` 3–7 min per mode, S5 about 6–11 min per mode.
 - Tencent: split 3 h 26 min, `blksim` 1 h 22 min.
+
+---
+
+## Appendix A. A v2 candidate: the young-object rule (not in the main results)
+
+**The rule (Vlad, 2026-12-13):** a delete, or an RGW tail removal, of an object created within the current epoch is not retained. This matches the overwrite rule, which keeps only epoch-start state (OW §1.1).
+
+**Code and outputs:**
+- `objsim` now writes extra per-epoch series (`yd_*`, `yt_*`). Every series of the main run is byte-identical: 232 files compared, and `objpost`'s JSON from the new run equals the committed one.
+- Scripts: `sim/scripts/young_object.py`, `sim/scripts/young_alibaba.py`.
+- Results: `sim/results/young/{ibm,alibaba}-young.json`.
+- **Setup:** known sizes, symmetric windows. Cost is the trace mean.
+
+**RGW tails, judged two ways:**
+- **At the destroying request.** This needs RGW to tell the OSD.
+- **At GC removal.** This is what an OSD sees by itself: a RADOS object created and removed within one epoch. GC removes tails 2–3 h after the request (MODEL §11), so at E ≤ 60 min no tail is young when removed.
+
+**IBM, cost ÷ live, T = 7 d** (T = 1 d in brackets):
+
+| Trace, E | rados today | rados young | rgw today | rgw young, OSD (GC time) | rgw young, request time | Young share of deletes (of deleted bytes) |
+|---|---|---|---|---|---|---|
+| 045, 60 min | 67.9 (20.7) | 6.40 (3.95) | 66.8 (20.5) | 47.6 (15.3) | 6.34 (3.94) | 90 % (95 %) |
+| 045, 10 min | 67.9 (20.7) | 18.9 (7.29) | 66.8 (20.5) | 50.9 (16.2) | 18.6 (7.25) | 76 % (76 %) |
+| 045, 24 h | 67.9 (20.7) | 3.16 (3.05) | 66.8 (20.5) | 6.95 (4.08) | 3.16 (3.05) | 93 % (99.7 %) |
+| 058, 60 min | 4.20 (3.21) | 3.16 (3.03) | 4.60 (3.28) | 4.58 (3.27) | 3.15 (3.03) | 94 % (90 %) |
+| 058, 24 h | 4.17 (3.20) | 3.01 (3.00) | 4.60 (3.28) | 3.11 (3.02) | 3.01 (3.00) | 99.5 % (99.4 %) |
+| 052, 60 min | 12.0 (5.53) | 12.0 (5.53) | 11.9 (5.50) | 11.9 (5.50) | 11.9 (5.50) | 0.1 % (0 %) |
+| 052, 24 h | 12.0 (5.53) | 11.8 (5.47) | 11.9 (5.50) | 11.6 (5.44) | 11.6 (5.44) | 26 % (2.4 %) |
+
+**Recovery point for deletes:**
+- **Today's rule:** 0 for every delete.
+- **Under the young-object rule:** a young delete restores to its epoch's start, where the object did not exist yet. Its recovery point is the time since that start, uniform below E. At E = 60 min, young deletes have a median of 30 min and a p95 of 56–57 min (045, 058).
+- Because young deletes are 90–94 % of all deletes in 045 and 058, the p95 over *all* deletes rises from 0 to 56 min there. In 052, the p95 stays 0 for E ≤ 6 h.
+- So in churn buckets, the rule gives deletes the same recovery point as overwrites (and B1 at I = E). The objects lost are the ones B1 never captures either.
+- At E = 1 min, the recovery point rounds to 0 at the model's 1-minute resolution.
+
+**Alibaba:**
+- **The fleet is unchanged by construction.** The trace has no deletes or discards, and overwrites of blocks that were holes at the epoch start already retain nothing (MODEL §1.1).
+- **The rule matters only for S5's injected image deletion.** The share of an image's bytes in objects created within the attack's epoch is at most the bytes first written since the epoch start. That bound, per volume and averaged over attack times, is:
+  - E = 60 min: mean 0.3 %, p95 1.9 %;
+  - E = 24 h: mean 6.1 %, p95 53 %, from volumes that are filling up.
+- So at E = 60 min, image-deletion catch rates fall by at most a few tenths of a percent on average.
+
+**Reading:**
+- **Where deletes are of fresh objects, the rule removes nearly all of ReplicaVault's churn cost.** 045 falls from 67.9 × to 6.4 × at T = 7 d and E = 60 min; 058 falls from 4.2 × to 3.2 ×.
+- **Where deletes are of old data, it changes nothing** (052, and Alibaba).
+- **The price** is a non-zero delete recovery point, bounded by E, for objects that lived less than one epoch.
+- **On RGW, most of the saving needs request-time knowledge.** Judged at the OSD, GC's 2-hour delay makes tails old by the time they are removed. Only head deletes are saved at E ≤ 60 min: 045 drops to 47.6 ×, not 6.3 ×.
+- **One way to close the gap**, not checked in the source: RGW could remove a young version's tails inline rather than through GC.
+
