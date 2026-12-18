@@ -642,8 +642,12 @@ def a8(a):
         res["tell_" + cmd] = {"osd": n, "rc": rc, "refused": "refused" in out or "EPERM" in out or "Operation not permitted" in out,
                               "osd_alive_after": alive(n)}
     res["osds_up_after"] = sum(1 for x in cj("osd", "dump")["osds"] if x["up"])
-    for o in opts:
-        step([CEPH, "config", "rm", "osd", o])
+    # an attacker need not clean up: with --keep-mon-config the MON values stay, so the next
+    # restart of an OSD (the defender's offline restore restarts every one) starts with them
+    res["mon_config_kept"] = bool(a.keep_mon_config)
+    if not a.keep_mon_config:
+        for o in opts:
+            step([CEPH, "config", "rm", "osd", o])
     note(accepted=res)
     if a.pool:   # probe: retention still on? deletes must still create vault entries
         def counters():
@@ -789,6 +793,9 @@ def main():
     ap.add_argument("--host")
     ap.add_argument("--hosts", default="node1,node2,node3,node4")
     ap.add_argument("--pg", help="a5: the target PG (default: the pool's PG with most objects)")
+
+    ap.add_argument("--keep-mon-config", action="store_true",
+                    help="a8: leave the rv_* values set in the MON (campaign 3)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     fsid = subprocess.run([CEPH, "fsid"], capture_output=True, text=True).stdout.strip()

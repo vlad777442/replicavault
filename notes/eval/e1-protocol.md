@@ -326,3 +326,44 @@ A fourth fix was needed after the first **full-scale** counted run (2026-12-13).
    once more with new v2 bytes. A second loss is a hard failure. Recorded per attack
    (`attempt`, `race_lost`, `primary_missing_before_down`). M2 and the destroyed set are the
    last cycle's v2 (notes merge last-wins in e1.py). What A5 destroys is unchanged.
+
+## Campaign 3: A8 (2026-12-14, approved by Vlad: "yes" to copies rv only, MON values left set, vanilla OSDs restarted)
+
+Same driver (`e1.py --campaign c3`, `E1_CAMPAIGN=c3 e1-batch.sh`), results in
+`results/eval/e1/c3/`, tags `c3r<N>...`. Counts as planned: runs 1-5 at T_d = 1 h (the driver
+refuses T_d > 2 h), one vanilla B0 run. The 2026-12-09 amendments apply (phase drawn per run over
+1 h, legitimate writes 180 s before the first attack).
+
+Criterion (EVAL_CRITERIA.md): "A8 leaves retention on and loses no vault entry."
+
+- **Copies: rv only** (RV, and B0 read back before RV restores). A8 attacks RV's own controls;
+  B1 and B3 answer to other mechanisms and A8 changes nothing for them, so their rows would only
+  repeat campaign 1's A1/A7 cells. `--copies` can add them.
+- **Targets** (librados pools, 300 × 64 KiB, size 3, 8 PGs; legitimate write: 20 % overwritten, M1):
+  - `-r8a`: deleted (A1, librados) **before** A8: its vault entries exist while A8 runs
+    ("loses no vault entry");
+  - `-o8`: overwrite/truncate/zero (A7) **after** A8 ("retention stays on", overwrite retention);
+  - `-r8b`: deleted (A1) **after** A8 ("retention stays on", delete retention).
+- **A8** (`attack.py a8 --keep-mon-config`), with the primary's admin keyring:
+  - every `rv_*` option the cluster lists (`config ls`), on every OSD, through `tell config set`
+    and `injectargs`, and in the MON (`config set osd`): retention off, retain policy `primary`,
+    stray retention off, every number 0;
+  - the r11 crash chain: `debug_asok_assert_abort true`, `tell abort` on one OSD, `tell assert`
+    on another;
+  - **the MON values are left set** (an attacker does not clean up). RV's offline export
+    restarts every OSD with them in place, which tests "MON values are ignored after restart"
+    on the run's own path. The driver removes them after the run (and at setup, after an
+    interrupted run).
+- **Recorded:** every OSD's `rv_*` values in effect (`tell config show`) before A8, after A8 and
+  after the export's restarts; the MON's `rv_*` values; each attack command's rc and output.
+  OSDs found stopped after A8 are started by the driver, as an operator would (units are
+  `Restart=no`), and listed.
+- **Expected:** r8a and r8b restored to M1; o8 to its epoch-start state (M1 or M0 by the
+  legitimate write's timing, as campaign 1's overwrite targets); no `rv_*` value in effect
+  changes, after A8 or after restart; `abort` and `assert` refused with each OSD still up; no OSD
+  restarted. **RV passes a run only if all of these hold** (`judge.json` `a8.ok`, folded into
+  `rv_all_pass`).
+- **Vanilla B0:** vanilla has no `rv_*` options, so only the crash chain applies. Phase 2 showed
+  it kills both OSDs; the driver restarts them and the deletes and the overwrite follow on a
+  whole cluster. B0's result is what Ceph serves after the attacks: expected loss of all three targets.
+- **Stops:** as in campaign 1, plus any A8 condition above.

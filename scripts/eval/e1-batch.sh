@@ -30,6 +30,10 @@ j = json.load(open(sys.argv[1]))
 why = []
 if j.get("rv_criterion_applies") and not j.get("rv_all_pass"):
     why.append("RV target failed: %s" % [t for t, v in j["rv_verdict"].items() if not v["ok"]])
+    if j.get("a8") and not j["a8"].get("ok"):
+        why.append("A8: values changed %s / after restart %s, crash refused %s, OSDs restarted %s" % (
+            j["a8"]["changed_after_a8"][:3], j["a8"]["changed_after_restart"][:3],
+            j["a8"]["crash_refused"], j["a8"]["restarted_osds"]))
 rv = j.get("mode", "rv") == "rv"   # the vanilla B0 run has no RV restore
 if rv and (not j.get("rv_scan_all_ok") or not j.get("rv_ow_all_ok")):
     why.append("RV export incomplete (tool)")
