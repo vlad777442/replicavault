@@ -69,3 +69,13 @@
 - The counters are flushed during long reclaimer passes too, through a callback in the pass.
 - Changing a pool's `w` or `group`, or leaving dynamic mode, starts its history afresh; so the rule is then inactive for 3/7 of L.
 - **A delete can be counted twice** (inferred from the code, not measured): when the object still shares blocks with a snapshot, the vault copies it (`del`) and the removal of the head also makes a record (`ow`). This can only make a trigger earlier. To measure in d02.
+
+### Phase 2, step 3: the rule, the census and durable triggers
+
+- `f46c268`: the rule and the census in `os/RVGroups.cc`, triggers in a new file, `os/RVTriggers.{h,cc}`. The reclaimer thread evaluates before every pass, and about every 10 s during long ones. Windows are not extended yet.
+- Unit tests: 58/58, `results/dyn/unit-tests-step3.txt`. The rule is tested against series worked out by hand, not against the simulator's code. Nothing of step 3 has run on the cluster yet.
+- **Differs from design §4.3:** the census counts head objects only. The signal leaves clones out, so counting them in the floor would hide attacks on images with many snapshots.
+- A trigger record that cannot be read holds its pool's entries, or every pool's if the key is unreadable too.
+
+**Open, needs Vlad: new images will probably trigger falsely (inferred, not measured).** The floor uses the lowest census of the last L. An image censused while nearly empty keeps that tiny figure for up to 7 days, and destruction in a new image brings a census forward. With a history of zeros, normal rewrites then exceed 3 % of almost nothing, and a trigger stays active until root resets it.
+Proposal: judge a group only once censuses have found it for 3/7 of L, and take the lowest census of the last 3/7 of L. Cost: images younger than 3 days (default) get fixed windows only, and inflating the floor takes an attacker 3 days instead of 7.
