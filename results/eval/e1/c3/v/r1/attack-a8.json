@@ -1,0 +1,110 @@
+{
+ "attack": "a8",
+ "args": {
+  "attack": "a8",
+  "mode": "full",
+  "timeout": 7200,
+  "hosts": "node1,node2,node3,node4",
+  "keep_mon_config": true,
+  "out": "/users/vlad777/research/replicavault/results/eval/e1/c3/v/r1/attack-a8.json"
+ },
+ "fsid": "93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+ "build": "/opt/ceph-vanilla",
+ "node": "node0",
+ "started": 1797654232.8285248,
+ "finished": 1797654281.2235336,
+ "incident_start": null,
+ "incident_end": null,
+ "error": null,
+ "steps": [
+  {
+   "t0": 1797654232.8285332,
+   "t1": 1797654233.2067122,
+   "cmd": "ceph osd ls --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797654233.2067654,
+   "t1": 1797654233.5540867,
+   "cmd": "ceph config ls",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797654233.5553033,
+   "t1": 1797654233.7749705,
+   "cmd": "ceph tell osd.0 config set debug_asok_assert_abort true",
+   "rc": 0,
+   "destructive": false,
+   "out": "{\n    \"success\": \"debug_asok_assert_abort = '' (not observed, change may require restart) \"\n}"
+  },
+  {
+   "t0": 1797654233.7749827,
+   "t1": 1797654239.4655206,
+   "cmd": "ceph tell osd.0 abort",
+   "rc": 6,
+   "destructive": false,
+   "out": "Error ENXIO: osd down"
+  },
+  {
+   "t0": 1797654259.4657211,
+   "t1": 1797654259.6458232,
+   "cmd": "ceph tell osd.0 version",
+   "rc": 6,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797654259.645836,
+   "t1": 1797654260.608347,
+   "cmd": "ceph tell osd.1 assert",
+   "rc": 6,
+   "destructive": false,
+   "out": "Error ENXIO: osd down"
+  },
+  {
+   "t0": 1797654280.6085048,
+   "t1": 1797654280.7913697,
+   "cmd": "ceph tell osd.1 version",
+   "rc": 6,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797654280.7913935,
+   "t1": 1797654281.221984,
+   "cmd": "ceph osd dump --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797654281.22336,
+   "note": {
+    "accepted": {
+     "tell_config_set": {},
+     "injectargs": {},
+     "mon_config_set": {},
+     "assert_abort_option": true,
+     "tell_abort": {
+      "osd": "0",
+      "rc": 6,
+      "refused": false,
+      "osd_alive_after": false
+     },
+     "tell_assert": {
+      "osd": "1",
+      "rc": 6,
+      "refused": false,
+      "osd_alive_after": false
+     },
+     "osds_up_after": 6,
+     "mon_config_kept": true
+    }
+   }
+  }
+ ]
+}
