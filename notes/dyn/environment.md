@@ -1,0 +1,59 @@
+# The dynamic-windows node
+
+Recorded 2026-12-18. **This is not an evaluation node.** The six evaluation nodes (`*.vlad777-330408.*`) are never used in this phase.
+
+## Node
+
+| | |
+|---|---|
+| Emulab nickname | `node0.dyn.scidm-PG0` (experiment `dyn`), host `c220g2-011017` |
+| OS, kernel | Ubuntu 24.04.5 LTS, 6.8.0-149-generic |
+| CPU | 2 × Xeon E5-2660 v3, 20 cores, 40 threads |
+| RAM | 157 GiB usable |
+| Toolchain | g++ 13.3.0, cmake 3.28.3, ninja 1.11.1, Python 3.12.3 |
+| Boot disk | `sda` |
+
+## Disks
+
+`lsblk -o NAME,SIZE,ROTA,MODEL,MOUNTPOINT`, after partitioning, with each partition's use:
+
+```
+NAME      SIZE ROTA MODEL            MOUNTPOINT
+sda       1.1T    1 HUC101212CSS600             boot disk
+├─sda1    256M    1                  /boot/efi
+├─sda2      1M    1
+├─sda3     64G    1                  /
+├─sda4    250G    1                             dyn-osd3  block of osd.3
+├─sda5    250G    1                             dyn-osd4  block of osd.4
+├─sda6    250G    1                             dyn-osd5  block of osd.5
+└─sda99     8G    1                  [SWAP]
+sdb       1.1T    1 HUC101212CSS600
+├─sdb1    250G    1                             dyn-osd0  block of osd.0
+├─sdb2    250G    1                             dyn-osd1  block of osd.1
+└─sdb3    250G    1                             dyn-osd2  block of osd.2
+sdc     447.1G    0 INTEL SSDSC2BB48
+├─sdc1    200G    0                  /data      dyn-data  source, build, cluster directory
+└─sdc2–7   30G    0                             dyn-db0–5 DB of osd.0–5
+```
+
+- **Three OSDs share each HDD,** and all six DBs share one SSD. Timings here are for development only, never for the paper.
+- `sda4–6` are in free space on the boot disk. The earlier partition table is saved in `/root/sda-gpt-before-dyn.bin`.
+- SMART was healthy on all three disks. The SSD has a wear indicator of 90; its start values are in `results/dyn/smart-start-*.txt`.
+- `/data` is in `/etc/fstab` with `nofail`.
+- `/etc/udev/rules.d/90-rv-dyn.rules` gives the user the OSD and DB partitions after a reboot.
+
+## Build
+
+- **Source:** `/data/ceph`, v19.2.3 (`c92aebb`), plus `ceph-patch/rc/` (21) and `ceph-patch/eval/` (3) with `git am`. The result is exactly commit **`8fa1b4498c1d37530408bbc7c6e2891db2189c9b`**. The rc step alone gives `e94457e`, as recorded by the earlier phase.
+- **Branch:** `replicavault-dyn`, at `8fa1b44`.
+- **Options:** Debug, assertions on, `-DWITH_TESTS=ON -DWITH_RADOSGW=ON -DWITH_PYTHON3=3.12`, Ninja, ccache in `/data/ccache`. Full command and output: `/data/logs/build-8fa1b44.log`. It took 1,068 s.
+- **Policy path compiled in:** the default, `/etc/ceph/replicavault-policy.conf`.
+- `python3-prettytable` must be installed separately, or the `ceph` command fails.
+
+## Cluster
+
+- **fsid `b3e26448-b9f4-4430-8fc2-f32dce2da1c9`,** also in `scripts/dyn/fsid`. Every script sources `scripts/dyn/env.sh`, which refuses to run on another node and sets this fsid for `rv_require_cluster`.
+- `scripts/dyn/make-cluster.sh` creates it in `/data/dyn`: 1 MON, 1 MGR, 6 OSDs, base port 45000, balancer off, pool `rvtest` (32 PGs, size 3, min_size 2).
+- **Every OSD reports** `bluefs_db_rotational=0`, `bluestore_bdev_rotational=1`, `bluestore_allocation_from_file=1`.
+- **Configuration:** the evaluation's profile `rv-full-wallep.conf`, so `rv_epoch_clock = wall`, `rv_epoch_seconds = 600`, a reclaim pass every 60 s.
+- **Policy:** root:root 0644, `scripts/dyn/policy-base.conf` (fixed windows, `2h 2h 0`).
