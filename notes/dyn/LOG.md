@@ -105,3 +105,13 @@ Vlad decided the open question above, and went further than my proposal: **a gro
   - `rcexpiry.py`, with the fixed windows only, reports 0 early releases between the two scans.
 - **The script's own verdict was "fail", and its expectation was wrong.** It wanted the young image's entries gone after 3 min. That image was created in the epoch in which it was deleted, so its creation records are held until two epochs after that epoch's start, and the chain rule holds the entries with them. Fixed mode does the same. `trigger-recheck.py` checks this from the saved scans: it explains all 32 entries, and all were gone in the last scan. `result.json` is left as it was. The script is corrected, but has not been rerun.
 - **Not covered by it:** retained bytes against client checksums, the cap, pool deletion on a cluster.
+
+### Phase 2, step 5: clearing and alerts. The build is complete
+
+- Ceph commit "root clears triggers; cluster-log warnings", after `85e7116`. Unit tests: **66/66**, `results/dyn/unit-tests-step5.txt` (the 45 of `8fa1b44`, unmodified, and 21 new). **Step 5 has not run on the cluster yet;** d06, d07 and d08 test it there.
+- How a reset avoids firing again on the same burst: the destruction counted so far in the current and the previous bucket is marked as seen (`reset=` in the bucket's row). It stays in the group's history, so it still counts in the median.
+- A pool that leaves dynamic mode gets its triggers closed and keeps what was granted.
+- Records of expired triggers are dropped 2 days after their last extension ends. Pool-deletion triggers are kept, because they mark which retired collections were already judged.
+- No Ceph command was added.
+
+**Next:** Phase 3, the scenarios, each first on `8fa1b44` in fixed mode.
