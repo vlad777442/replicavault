@@ -115,6 +115,10 @@ Vlad decided the open question above, and went further than my proposal: **a gro
 - No Ceph command was added.
 
 
+### Second live check, on the complete build (`3992907`)
+
+`results/dyn/trigger-20261219T222047Z/`: **pass**, with the corrected script. Only the old image triggered, on every OSD that holds it. All 32 of its entries outlived the 3-minute windows, and none were left after the 20-minute incident window. The young image's 32 entries were held only by their creation records, and `rcexpiry.py` reports 0 early. Every holder's warning reached the cluster log.
+
 ## 2026-12-19: Phase 3, scripts written; baselines queued
 
 **Scripts** (`scripts/dyn/`): `dynlib.py` (shared: probes, clocks, per-item expiry checks), `bg.py` (background writes), `d0102.py`, `small.py` (d05 to d09), `reports.py` (d04, d10, d11, fstrim, snapshot rotation), `d03.py`. No scenario has a result yet.
