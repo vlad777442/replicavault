@@ -79,3 +79,19 @@
 
 **Open, needs Vlad: new images will probably trigger falsely (inferred, not measured).** The floor uses the lowest census of the last L. An image censused while nearly empty keeps that tiny figure for up to 7 days, and destruction in a new image brings a census forward. With a history of zeros, normal rewrites then exceed 3 % of almost nothing, and a trigger stays active until root resets it.
 Proposal: judge a group only once censuses have found it for 3/7 of L, and take the lowest census of the last 3/7 of L. Cost: images younger than 3 days (default) get fixed windows only, and inflating the floor takes an attacker 3 days instead of 7.
+
+### 2026-12-19 — decision on new images: eligibility (deviation from the approved design)
+
+Vlad decided the open question above, and went further than my proposal: **a group can trigger only once it has been known for one full L, with L = 3 d by default.** The live-bytes minimum and the median use the same L. This is the simulator's own condition ("a trigger needs h ≥ L", `sim/MODEL.md` §10.8). design.md §15 has the change, the reasons and the citations. The report's "as built" section must list it.
+
+**Differences from `DYN_CRITERIA.md`, which stays untouched:** it says that the rule starts after 3/7 of L, per pool, and lists L = 7 d. No pass condition is relaxed. The scaled L stays 2.4 h, so scenarios must age an image for 2.4 h instead of 62 min.
+
+**One choice of mine, within the decision:** a group's clock starts at its first counted destruction **or at the first census that finds its data**. With counts alone, an image that nobody overwrites would never be eligible, and the attack on it would go unnoticed.
+
+**Checked in the source (design.md §15.2):** `rbd rename` and trash move and restore keep the image's ID, so they do not change its age. Deep copy, migration and clone-then-flatten write new objects under a generated ID. The old data is destroyed only by deleting the source, in the source's group.
+
+**Two consequences to know:**
+- **Moving PGs now helps an attacker.** On OSDs that have never held any of the image, it is not eligible for L. Both holders must be new, so this takes a full backfill of that data. Under the approved design, an OSD with other images of the pool would have judged it at once.
+- **An image created long before it is filled can still trigger falsely** (inferred). To measure in d03.
+
+**Scenario changes** (design.md §15.3): aging in d01, d02, d05 and d07, with the ages printed; young images in d03, run with eligibility at L and at 0; floor inflation in d10; a new d11 for deep copy and migration. `eligible_after` is a policy key so that d03 can set it to 0.
