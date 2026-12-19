@@ -1,10 +1,10 @@
 # Dynamic windows, opt-in: design note (Phase 1)
 
-Status: **for Vlad's approval. No code is written.** Decisions needed are in §13.
+Status: **approved by Vlad on 2026-12-19, with every recommendation in §13.** No code is written yet. §14 was added after approval.
 
 - Code references are to Ceph branch `replicavault-dyn` at `8fa1b44`, paths under `src/`. Each is marked **[V]** (verified: I read the code) or **[I]** (inferred).
 - Costs are estimates unless a source is given. Nothing in this note was measured.
-- **`notes/dyn/retention-window-design.md` was not available.** It is on no branch and not on this node. This note therefore rests on CLAUDE.md, RC_REPORT §9, proposal v5 §4.6, and the simulator (`SIM_REPORT.md` §6, `MODEL.md` §10). It has not been checked against that document's "Safety properties" and "Recovery probability model" sections.
+- **`notes/dyn/retention-window-design.md` was not available when this was written;** §14 checks the design against it. §§1–13 rest on CLAUDE.md, RC_REPORT §9, proposal v5 §4.6, and the simulator (`SIM_REPORT.md` §6, `MODEL.md` §10).
 
 ## 0. Summary
 
@@ -377,3 +377,18 @@ If time runs short, cut in this order:
 | 6 | Counters and SIGKILL (§3.3) | Accept losing up to 10 s of counts, and word the gate that way |
 | 7 | Simulator at E = 10 min (§4.5) | Rerun S5 before quoting its catch rates for this build |
 | 8 | Small changes in `OSD.cc` and `BlueStore.cc`, beyond ground rule 6's list (§11) | Approve them: without them, overwrites cannot be counted per image |
+
+## 14. Check against `retention-window-design.md` (2026-12-19)
+
+The "Deletion-driven extension" and "Safety properties" rules hold in this design, and the "Recovery probability model" section needs nothing from it. Four points differ or were missing:
+
+| Point | That document | This design |
+|---|---|---|
+| **Slow destruction** | a second trigger, on the cumulative destroyed fraction over a longer horizon | **none.** CLAUDE.md asks for rule (b) only. The simulator's rule (a) is this kind of trigger, and it extended 50–100 % of pools that were not attacked (SIM_REPORT §6.1) |
+| **Denominator** | the pool's bytes in this OSD's PGs at the start of the horizon | the group's bytes, by census, because the rule is per image |
+| **Response** | extend, or freeze the pool | extend only |
+| **Availability** | extensions use vault space, and a FULL pool refuses growing writes | the same holds here, and §6 should have said so. `cap` limits it, except for pool deletions, so it must be sized against the OSD's free space |
+
+**One clarification to §4.3:** the census runs every L/7, which is 24 h at the default L. A fixed 24 h would be longer than the whole history in the scaled scenarios. The early census for a new group runs at most once per w.
+
+**One correction to §11:** `rcexpiry.py` can stay unchanged only if it is given the policy without its dynamic keys, because it reads any unknown key as `freeze`.

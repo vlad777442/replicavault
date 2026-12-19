@@ -50,3 +50,11 @@
 | 8 | Small changes in `OSD.cc` and `BlueStore.cc`, beyond ground rule 6's list | approve: overwrites cannot be counted per image otherwise |
 
 **Next, after approval:** write `DYN_CRITERIA.md`, show it to Vlad, commit it, then Phase 2 code.
+
+## 2026-12-19 — design and `DYN_CRITERIA.md` approved
+
+- Vlad approved the design with every recommendation, and added `retention-window-design.md`. The check against it is in design.md §14. The main difference is its cumulative-fraction trigger for slow destruction, which this phase does not build.
+- `DYN_CRITERIA.md` is written from the approved design. Vlad approved the text unchanged on 2026-12-19. **It is frozen from its commit on.** No Phase 2 code was written before that commit.
+- The cumulative-fraction trigger stays out of this phase. Slow destruction gets the fixed windows only; d04 reports it.
+- **Open:** the simulator rerun at 10 min epochs (decision 7) is recommended as a separate session on branch `sim`, finished before the Phase 4 report. Nobody is assigned yet.
+- Next: Phase 2 step 1, group derivation and per-group counters.
