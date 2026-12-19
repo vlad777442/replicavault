@@ -1,0 +1,52 @@
+# Dynamic windows: log
+
+## 2026-12-18 — Phase 0 and Phase 1: **STOP, waiting for Vlad**
+
+### Phase 0: the node works
+
+| Step | Result |
+|---|---|
+| Node | `notes/dyn/environment.md`. Experiment `dyn`, not the evaluation's |
+| Build | reproduces `8fa1b4498c1d…` exactly; Debug, assertions on |
+| Unit tests | **45 of 45 pass:** RVMoveTest 10, RVOverwriteTest 17, RVReclaimTest 16, RVRetainPolicy 1, RVWallEpoch 1 (`results/dyn/unit-tests-8fa1b44.txt`) |
+| Cluster | 6 OSDs, fsid `b3e26448-b9f4-4430-8fc2-f32dce2da1c9`; `bluefs_db_rotational=0` on all six; wall epochs |
+| Smoke test | **passes** (`results/dyn/smoke-20261219T043536Z/`) |
+
+**What the smoke test showed,** from offline disk scans, with 10 min windows:
+- The delete was vaulted on the primary and the retainer, and nowhere else. So was the overwrite's record.
+- After the windows, both were gone from every OSD. The overwrite records went 8–13 s after their deadline.
+- Deep fsck was clean on all six OSDs.
+
+**Not covered:** the scans listed entries and did not compare the retained bytes with the client's checksums. The d scenarios must do that.
+
+**Notes:**
+- I tightened the smoke's record check after the run, because the first version could not tell an overwrite's record from the one made at the object's creation. The saved scans pass the stricter check; `result-first-check.json` is the original verdict. The edited script itself has not been rerun.
+- In the epoch during which an OSD first boots, records expire up to one epoch late, because the epoch's vault start is when the OSD first sees it. Here it was about 270 s. It is late, never early.
+- The first attempt to create the cluster failed on a missing Python module, now installed.
+
+### Phase 1: design note
+
+`notes/dyn/design.md` answers the ten questions, with citations against `8fa1b44`. No Ceph code was written, and `DYN_CRITERIA.md` was not started.
+
+**The design in short.** Each retaining OSD counts destroyed bytes per image and per hour of vault time. When an hour reaches 30 × the image's own hourly median, and at least 3 % of its live data, the OSD stores a durable trigger. The image's entries then get the incident window, as one more term in the existing maximum, so nothing can expire earlier than in fixed mode.
+
+**What Vlad should know before approving:**
+1. **`notes/dyn/retention-window-design.md` is missing.** The design has not been checked against it.
+2. **A patient attacker is not caught.** Below 3 % of an image per hour nothing triggers, and the whole image is gone in about 34 hours.
+3. **The cap can be used against us.** An attacker can fill it with a throwaway image, at the price of an alarm. The real attack then gets fixed windows only.
+4. **The simulator's catch rates may not carry over.** It used 60 min epochs and the system uses 10 min, which makes attacks on busy images harder to see. Its traces also have no `fstrim` or snapshots, and both can cause false triggers.
+
+**Decisions needed** (design.md §13, with my recommendation for each):
+
+| # | Question | Recommendation |
+|---|---|---|
+| 1 | The missing retention-window design | add it; I check the design against it |
+| 2 | CephFS groups by inode | don't build: nearly every file delete would trigger |
+| 3 | Snapshot trims in the signal | leave out; a snapshot-only purge then gets fixed windows |
+| 4 | When the rule becomes active on a new OSD or pool | after 3 days, not 7 |
+| 5 | A pool deletion larger than the cap | extend all of it |
+| 6 | Counters and SIGKILL | accept losing up to 10 s of counts, and word the gate so |
+| 7 | Simulator at 10 min epochs | rerun before quoting its numbers for this build |
+| 8 | Small changes in `OSD.cc` and `BlueStore.cc`, beyond ground rule 6's list | approve: overwrites cannot be counted per image otherwise |
+
+**Next, after approval:** write `DYN_CRITERIA.md`, show it to Vlad, commit it, then Phase 2 code.
