@@ -3,7 +3,7 @@
 
   vault-scan.py <ceph-objectstore-tool> <osd-data-path> <osd-id> <mountpoint>
                 [--retired | --retired-only] [--export DIR] [--pgids P,...] [--sample N]
-                [--vault-digests] [--rv-clock] [--list-only] [--pools P,...]
+                [--vault-digests] [--rv-clock] [--rv-dyn] [--list-only] [--pools P,...]
 
 Mounts the store through `ceph-objectstore-tool --op fuse` (FuseStore:
 <coll>/all/<object>/{data,attr/,omap/,omap_header}), and prints one JSON line per
@@ -179,6 +179,20 @@ def scan_clock(base, osd):
     print(json.dumps(out))
 
 
+def scan_dyn(base, osd):
+    """{"kind": "rv_dyn", "object", "missing", "omap"}: the dyn build's control objects, whole
+    and as stored: rvctl_groups (destruction counters) and rvctl_triggers."""
+    for want in ("rvctl_groups", "rvctl_triggers"):
+        out = {"kind": "rv_dyn", "osd": osd, "object": want, "missing": True, "omap": {}}
+        for d in os.listdir(base):
+            if ":replicavault::" in d and d.split("::", 1)[1].rsplit(":", 1)[0] == want:
+                out["missing"] = False
+                od = os.path.join(base, d, "omap")
+                for k in os.listdir(od):
+                    out["omap"][k] = read_file(os.path.join(od, k)).decode(errors="replace")
+        print(json.dumps(out))
+
+
 def read_object(e):
     """data, user xattrs and omap of FuseStore object dir e."""
     data = read_file(os.path.join(e, "data"))
@@ -303,6 +317,8 @@ def main():
                     help="no data reads: identity, rv.* attributes and size only")
     ap.add_argument("--rv-clock", action="store_true",
                     help="also print the rc vault clock's persisted values (rvctl_clock)")
+    ap.add_argument("--rv-dyn", action="store_true",
+                    help="also print the dyn build's control objects (counters, triggers)")
     a = ap.parse_args()
     global LIST_ONLY
     LIST_ONLY = a.list_only
@@ -329,6 +345,8 @@ def main():
                 sys.exit(1)
         if a.rv_clock:
             scan_clock(os.path.join(a.mnt, "meta", "all"), a.osd)
+        if a.rv_dyn:
+            scan_dyn(os.path.join(a.mnt, "meta", "all"), a.osd)
         if not a.retired_only:
             scan_vault(os.path.join(a.mnt, "meta", "all"), a.osd, a.vault_digests, a.export_vault)
         if a.retired or a.retired_only:

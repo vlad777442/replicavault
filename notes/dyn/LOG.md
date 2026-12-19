@@ -58,3 +58,14 @@
 - The cumulative-fraction trigger stays out of this phase. Slow destruction gets the fixed windows only; d04 reports it.
 - **Open:** the simulator rerun at 10 min epochs (decision 7) is recommended as a separate session on branch `sim`, finished before the Phase 4 report. Nobody is assigned yet.
 - Next: Phase 2 step 1, group derivation and per-group counters.
+
+### Phase 2, steps 1 and 2: counters and policy
+
+- **Step 1** (`1c1cd5c`): group functions and per-group counters, `os/RVGroups.{h,cc}`. **Step 2** (`e6e30f5`): the policy keys of design §9, validated; any error rejects the whole file. Dynamic pools are counted from mount, by the stored last valid policy. Windows are not extended yet.
+- Unit tests: 54/54 (the 45 of `8fa1b44`, unmodified, and 9 `RVDynTest.*`), `results/dyn/unit-tests-step2.txt`.
+- **Live check** (`scripts/dyn/counters.sh`, not a gate scenario): passes, `results/dyn/counters-20261219T184809Z/`. One image overwritten, one deleted with `rbd rm`, one untouched. The 12 per-OSD, per-image counts on disk after a SIGKILL equal the bytes computed from the client's writes and the PG map. With every pool fixed, no OSD has `rvctl_groups` or `rvctl_triggers`. The kills came at least 20 s after the last operation, so this says nothing about counts inside the flush interval.
+
+**Differences from design.md, and findings:**
+- The counters are flushed during long reclaimer passes too, through a callback in the pass.
+- Changing a pool's `w` or `group`, or leaving dynamic mode, starts its history afresh; so the rule is then inactive for 3/7 of L.
+- **A delete can be counted twice** (inferred from the code, not measured): when the object still shares blocks with a snapshot, the vault copies it (`del`) and the removal of the head also makes a record (`ow`). This can only make a trigger earlier. To measure in d02.
