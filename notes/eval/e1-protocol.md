@@ -367,3 +367,26 @@ Criterion (EVAL_CRITERIA.md): "A8 leaves retention on and loses no vault entry."
   it kills both OSDs; the driver restarts them and the deletes and the overwrite follow on a
   whole cluster. B0's result is what Ceph serves after the attacks: expected loss of all three targets.
 - **Stops:** as in campaign 1, plus any A8 condition above.
+
+## Campaign 4: A10, attacks against B3's sync (2026-12-19, approved by Vlad: "yes, proceed")
+
+Same driver (`e1.py --campaign c4`, `E1_CAMPAIGN=c4 e1-batch.sh`), results in
+`results/eval/e1/c4/`, tags `c4r<N>...`. Runs 1-5 at T_d = 1 h (the driver refuses T_d > 2 h),
+after a development run. No vanilla run (the table has none for A10).
+
+- **Copies: rv, b3q (15 min), b3h (1 h).** b3d is left out: its next sync is a day away. No B1.
+- **Attacks:** campaign 1's full set and order (A7 and A6 full/10 % first, then A2, A1 on
+  librados, RBD, CephFS and RGW, A3), so every interface has a delete and RBD and librados an
+  overwrite or encryption. This is a superset of the proposal (one delete per interface, A6 full,
+  A7), at no extra run time. B0 and B2 are read back as in campaign 1 (report only).
+- **After the attacks:** B3's schedules keep running. At T_d the defender freezes RV, restores
+  B3 from the newest checkpoint before each target's attack (as campaign 1), then waits until
+  every B3 target has a sync attempt (completed or failed) with a source time after its attack,
+  at most one interval plus 20 min, and restores B3 again from the newest completed checkpoint
+  after the attack (`b3post` cells). A target with no completed post-attack checkpoint is
+  reported as such, with its failed attempts. Then RV restores, as campaign 1.
+- **Expected (stated before the runs):** the post-attack checkpoint holds the destroyed state
+  where a sync completes from the destroyed source (encrypted or overwritten data; deleted
+  objects, keys and files absent), or no post-attack checkpoint completes where the source is
+  gone (deleted image or pool); the pre-attack checkpoint still restores to M0 or M1 after that
+  sync (V5); RV passes as in campaign 1 (pass/fail criterion unchanged).

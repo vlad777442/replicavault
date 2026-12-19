@@ -229,6 +229,13 @@ def c3():
     return RUN.get("campaign") == "c3"
 
 
+def c4():
+    """Campaign 4, A10: campaign 1's attacks on copies rv, b3q, b3h; then each B3 copy's next
+    sync runs, and B3 is restored from its newest checkpoint before the incident and from its
+    newest after it (does the destruction propagate into the copy?)."""
+    return RUN.get("campaign") == "c4"
+
+
 def rados_only():
     """Campaigns 2 and 3 have librados targets only: no RBD, CephFS or RGW copies, no B2."""
     return RUN.get("campaign") in ("c2", "c3")
@@ -250,7 +257,7 @@ def rados_t():
 
 def ow_t(campaign=None):
     """The overwrite targets: RV restores them to their state at the epoch start E."""
-    return {"c1": OW, "c2": (), "c3": ("o8",)}[campaign or RUN.get("campaign") or "c1"]
+    return {"c1": OW, "c2": (), "c3": ("o8",), "c4": OW}[campaign or RUN.get("campaign") or "c1"]
 
 
 def targets(copy):
@@ -796,9 +803,11 @@ def restore_b2():
     return {"g": {"begin": t0, "verified": time.time(), "check": check("b2", out, "b2", "g")}}
 
 
-def restore_b3():
-    inc = RUN["incident"]["start"]
-    recs = b3_records()
+def restore_b3(post=False, recs=None):
+    """B3's restore per target: from the newest checkpoint completed before the target's own
+    attack; with post (campaign 4, A10), from the newest whose source time is after it."""
+    tag, sfx = ("b3post", "-b3p") if post else ("b3", "-b3r")
+    recs = recs or b3_records()
     RUN["b3_checkpoints"] = recs
     res = {}
     for c in RUN["copies"]:
@@ -807,41 +816,76 @@ def restore_b3():
         for t, kind, atk, where in targets(c):
             # the newest checkpoint before this target's own attack (campaign 2's attacks are
             # sequential, minutes apart; in campaign 1 within seconds of the incident start)
-            cps = [x for x in b3_ok_checkpoints(recs, kind, where) if x["source_time"] < attack_start(c, t)]
+            ast = attack_start(c, t)
+            if post:
+                cps = [x for x in b3_ok_checkpoints(recs, kind, where) if x["source_time"] > ast]
+            else:
+                cps = [x for x in b3_ok_checkpoints(recs, kind, where) if x["source_time"] < ast]
             r = {"begin": time.time()}
+            if post and not cps:
+                k, v = b3_target_key(kind, where)
+                att = [x for x in recs[kind] if x.get(k) == v and (x.get("source_time") or x.get("started") or 0) > ast]
+                r["error"] = "no checkpoint after the incident"
+                r["attempts_after"] = [{kk: x.get(kk) for kk in ("ok", "source_time", "started", "error")} for x in att]
+                res["%s/%s" % (c, t)] = r
+                continue
             if not cps:
                 r["error"] = "no checkpoint before the incident"
-                out = readback("b3", c, t, kind, where)
+                out = readback(tag, c, t, kind, where)
             else:
                 cp = cps[-1]
+                r["n_checkpoints_after"] = len(cps) if post else None
                 r["checkpoint"] = {k: cp.get(k) for k in ("id", "checkpoint", "source_time", "completed_iso")}
                 r["source_time"] = cp["source_time"]
-                tmp = "/var/tmp/e1-b3-%s-%s-%s" % (RUN["tag"], c, t)
+                tmp = "/var/tmp/e1-%s-%s-%s-%s" % (tag, RUN["tag"], c, t)
                 if kind == "rbd":
                     snap = cp["checkpoint"].split("@")[1]
-                    sh(["bash", os.path.join(BASE, "b3-rbd-restore.sh"), where, snap, where + "-b3r"], user=True)
-                    out = readback("b3", c, t, kind, where, image=where + "-b3r")
+                    sh(["bash", os.path.join(BASE, "b3-rbd-restore.sh"), where, snap, where + sfx], user=True)
+                    out = readback(tag, c, t, kind, where, image=where + sfx)
                 elif kind == "rados":
                     node5("python3 /root/b3-rados-checkpoint.py fetch %s --at %s --to %s.dump" % (where, cp["id"], tmp))
                     sh(["scp", "-q", "root@node5:%s.dump" % tmp, "/var/tmp/"])
                     node5("rm -f %s.dump" % tmp, check=False)
-                    rp = where + "-b3r"
+                    rp = where + sfx
                     sh([CEPH, "osd", "pool", "create", rp, "8"])
                     sh([CEPH, "osd", "pool", "application", "enable", rp, "rados"])
                     sh([RADOS, "-p", rp, "import", "/var/tmp/" + os.path.basename(tmp) + ".dump"])
                     os.remove("/var/tmp/" + os.path.basename(tmp) + ".dump")
-                    out = readback("b3", c, t, kind, where, pool_out=rp)
+                    out = readback(tag, c, t, kind, where, pool_out=rp)
                 elif kind in ("rgw", "cephfs"):
                     tool = "b3-rgw-checkpoint.py" if kind == "rgw" else "b3-cephfs-checkpoint.py"
                     node5("rm -rf %s; python3 /root/%s restore %s --at %s --to %s --manifest-out %s.json"
                           % (tmp, tool, where, cp["id"], tmp, tmp), timeout=3600)
-                    out = P("read-b3-%s-%s.json" % (c, t))
+                    out = P("read-%s-%s-%s.json" % (tag, c, t))
                     sh(["scp", "-q", "root@node5:%s.json" % tmp, out])
                     node5("rm -rf %s %s.json" % (tmp, tmp), check=False)
             r["verified"] = time.time()
-            r["check"] = check("b3", out, c, t)
+            r["check"] = check(tag, out, c, t)
             res["%s/%s" % (c, t)] = r
     return res
+
+
+def b3_wait_post():
+    """Campaign 4: wait until every B3 target has a sync attempt (completed or failed) whose
+    source time is after its attack, or one interval plus 20 min has passed. Returns the records."""
+    t0 = time.time()
+    end = t0 + max(IV_S[B3_IV[c][-1]] * int(B3_IV[c][:-1]) for c in RUN["copies"] if c.startswith("b3")) + 1200
+    while True:
+        recs = b3_records()
+        missing = []
+        for c in RUN["copies"]:
+            if not c.startswith("b3"):
+                continue
+            for t, kind, atk, where in targets(c):
+                k, v = b3_target_key(kind, where)
+                ast = attack_start(c, t)
+                if not [x for x in recs[kind] if x.get(k) == v and (x.get("source_time") or x.get("started") or 0) > ast]:
+                    missing.append("%s/%s" % (c, t))
+        if not missing or time.time() > end:
+            RUN["b3_post_wait"] = {"seconds": time.time() - t0, "missing": missing}
+            ev("b3_post_wait", **RUN["b3_post_wait"])
+            return recs
+        time.sleep(30)
 
 
 def rv_ow_jobs():
@@ -927,10 +971,10 @@ def cmd_run(a):
     if sh([CEPH, "fsid"], quiet=True).stdout.strip() != fsid:
         sys.exit("not the primary cluster")
     mode = "vanilla-b0" if a.vanilla_b0 else "rv"
-    if a.campaign == "c3" and a.td > 7200:
-        sys.exit("campaign 3 (A8) runs at T_d = 1 h only (e1-protocol.md, campaign table)")
+    if a.campaign in ("c3", "c4") and a.td > 7200:
+        sys.exit("campaigns 3 (A8) and 4 (A10) run at T_d = 1 h only (e1-protocol.md, campaign table)")
     # campaign 3: copy rv only unless asked (protocol): A8 targets RV's own controls
-    copies = ["rv"] if a.vanilla_b0 else (a.copies or ("rv" if a.campaign == "c3" else ",".join(ALL_COPIES))).split(",")
+    copies = ["rv"] if a.vanilla_b0 else (a.copies or {"c3": "rv", "c4": "rv,b3q,b3h"}.get(a.campaign, ",".join(ALL_COPIES))).split(",")
     RUN.update({"mode": mode, "dir": d, "campaign": a.campaign, "run": a.run, "td": a.td,
                 "tag": "%sr%s%s%s" % (a.campaign, a.run, a.set, a.tag_suffix),
                 "set": a.set,
@@ -1245,6 +1289,9 @@ def restores_and_fsck(a, td):
         ev("frozen", latency=RUN["freeze"]["latency_s"])
         RUN["restore"]["b3"] = restore_b3()
         ev("restored_b3")
+        if c4():   # A10: the next sync after the incident, and a restore from it
+            RUN["restore"]["b3post"] = restore_b3(post=True, recs=b3_wait_post())
+            ev("restored_b3_post")
     if not rados_only():   # B2 is RGW only: it has no campaign-2 or campaign-3 target
         RUN["restore"]["b2"] = restore_b2()
     RUN["restore"]["b1"] = restore_b1()
@@ -1360,11 +1407,20 @@ def judge(d):
                     src = att if t not in OWT else E
                 elif sysn == "b1":
                     src = (rest.get("b1", {}).get(t) or {}).get("source_time")
-                elif sysn == "b3":
-                    src = (rest.get("b3", {}).get(key) or {}).get("source_time")
+                elif sysn in ("b3", "b3post"):
+                    src = (rest.get(sysn, {}).get(key) or {}).get("source_time")
                 elif sysn == "b2" and o == "M1":
                     src = att
             v["recovery_point_s"] = (att - src) if (att and src) else None
+    # campaign 4: a B3 target with no checkpoint after its attack (every sync attempt failed,
+    # or none ran): no restore from after the incident; the newest state is the "b3" cell's
+    for key, r in (rest.get("b3post") or {}).items():
+        if r.get("error") and key not in out.get("b3post", {}):
+            out.setdefault("b3post", {})[key] = {
+                "counts": None, "items": None, "matches_exactly": None, "outcome": "no checkpoint after the incident",
+                "attempts_after": len(r.get("attempts_after") or []),
+                "attempts_after_ok": sum(1 for x in r.get("attempts_after") or [] if x.get("ok")),
+                "kept_legit_write": None, "recovery_point_s": None}
     # campaign 3: A8 left every rv_* value in effect unchanged (after A8, and after the export
     # restarted every OSD with A8's MON values set), and the crash chain was refused
     a8v = None
@@ -1528,8 +1584,9 @@ def main():
     p.add_argument("--tag-suffix", default="")
     p.add_argument("--set", default="", help="a counted set of runs (tag c1r<run><set>); not development")
     p.add_argument("--phase-seed", type=int, default=None)
-    p.add_argument("--campaign", default="c1", choices=["c1", "c2", "c3"],
-                   help="c1: A1, A2, A3, A6, A7 (default); c2: A4, A5 on librados pools; c3: A8")
+    p.add_argument("--campaign", default="c1", choices=["c1", "c2", "c3", "c4"],
+                   help="c1: A1, A2, A3, A6, A7 (default); c2: A4, A5 on librados pools; c3: A8; "
+                        "c4: A10 (c1's attacks, copies rv,b3q,b3h, B3 also restored from its next sync)")
     p.add_argument("--vanilla-b0", action="store_true",
                    help="the vanilla confirmation run: vanilla build and profile, B0 (copy rv) and B2 only")
     p.add_argument("--phase-span", type=float, default=PHASE_SPAN,
