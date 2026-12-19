@@ -133,4 +133,4 @@ Vlad decided the open question above, and went further than my proposal: **a gro
 
 **d03's volumes, chosen before any run.** Rule: at most 2 GB of unique blocks, and 0.3 to 6 GB written per day over the first five days. 241 of the 1,000 volumes fit, and `random.Random("d03").sample(.., 8)` gives 307, 349, 389, 417, 457, 527, 616 and 652. Busy volumes are therefore left out, because this node's two spindles cannot replay them. Time is compressed 10 times, so one hour of trace is one w, but L is one day of trace, not three.
 
-**Waiting for Vlad:** the eight `v<id>.bin` files from the simulator's machine (176 MB), in `/data/traces`. Only d03 needs them.
+**The eight trace files are here** (`/data/traces`, with `SHA256SUMS`), copied on 2026-12-19 from the simulator's node with Vlad's permission. The checksums match on both ends. The replayed part is the first four days: 1.2 to 4.5 GB written and 0.2 to 0.5 GB of unique blocks per volume. Volume 307 has no writes after those four days.
