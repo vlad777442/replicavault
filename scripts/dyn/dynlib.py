@@ -180,10 +180,11 @@ def stamp(path):
 
 # ------------------------------------------------------------------ offline probes
 
-def probe(tag, d, restore=None, sig="TERM", only=None, fsck=False):
+def probe(tag, d, restore=None, sig="TERM", only=None, fsck=False, digests=None):
     """One OSD at a time: stop it, scan its vault and control objects offline, optionally
     restore objects from it alone, restart. Files are named as rv-early.py judge reads them.
-    restore: [(label, pool id, lines(osd) -> [expect line])]"""
+    restore: [(label, pool id, lines(osd) -> [expect line])]; digests: pool ids whose retired
+    collections are read and digested whole (retired-<tag>-<osd>.jsonl)"""
     work = run(["mktemp", "-d", "/data/dyn/probe.XXXX"]).stdout.strip()
     ceph("osd", "set", "noout")
     try:
@@ -210,6 +211,12 @@ def probe(tag, d, restore=None, sig="TERM", only=None, fsck=False):
                                             "%s/r%d%s" % (work, o, label), "--pool", str(pid), "--no-read",
                                             "--expect", exp], stdout=f, stderr=subprocess.PIPE, text=True)
                     rec["restore_rc_" + label] = r.returncode
+                if digests:
+                    with open(os.path.join(d, "retired-%s-%d.jsonl" % (tag, o)), "w") as f:
+                        r = subprocess.run(["python3", SCR + "/vault-scan.py", cot, path, str(o), "%s/q%d" % (work, o),
+                                            "--retired-only", "--pools", ",".join(map(str, digests))], stdout=f,
+                                           stderr=subprocess.PIPE, text=True)
+                    rec["digest_rc"] = r.returncode
                 if fsck:
                     r = run([B + "/bin/ceph-bluestore-tool", "fsck", "--path", path] +
                             (["--deep", "true"] if fsck == "deep" else []), check=False)
@@ -281,7 +288,11 @@ def dyn_state(scan, pid):
 
 def rcexpiry(policy_fixed, before, after, d, tag, skip=None, bound=BOUND):
     """scripts/rcexpiry.py, unchanged. Early releases over everything; late ones without the
-    groups in skip (a set of (pool, group)), which dynamic mode holds longer."""
+    groups in skip (a set of (pool, group), or a function of an item), which dynamic mode
+    holds longer."""
+    if isinstance(skip, set):
+        groups = skip
+        skip = (lambda it: (it["pool"], it["group"]) in groups) if groups else None
     def js(path):
         r = run(["python3", SCR + "/rcexpiry.py", "--policy", policy_fixed, "--after", path, "--bound", bound] +
                 (["--before", before] if before else []), check=False)
@@ -296,7 +307,7 @@ def rcexpiry(policy_fixed, before, after, d, tag, skip=None, bound=BOUND):
         with open(after) as f, open(tmp, "w") as g:
             for x in f:
                 y = list(items([json.loads(x)]))
-                if not (y and (y[0]["pool"], y[0]["group"]) in skip):
+                if not (y and skip(y[0])):
                     g.write(x)
         late = [x for x in js(tmp)["late"]]
         os.unlink(tmp)
@@ -304,6 +315,79 @@ def rcexpiry(policy_fixed, before, after, d, tag, skip=None, bound=BOUND):
         late = full["late"]
     res.update(late=len(late), late_sample=late[:5])
     return res
+
+
+# ------------------------------------------------------------------ extensions, item by item
+
+def parse_trigger(x):
+    """adds incident (s), granted [(from, to or None)] (ns), capped to a dyn_state() trigger"""
+    v = x["value"].split(" cause=")[0]
+    f = dict(p.split("=", 1) for p in v.split())
+    iv = [tuple(p.split("-")) for p in f.get("granted", "").split(",") if p]
+    return dict(x, incident=int(f["incident"]), granted=[(int(a), int(b) if b else None) for a, b in iv],
+                capped=f.get("capped") == "1")
+
+
+def extension(it, trg):
+    """the longest incident window (s) granted to an item by a pool's triggers; 0 if none"""
+    if it["vt"] is None:
+        return 0
+    a, b = (it["start"], it["start"] + 60 * NS) if it["kind"] == "record" and it["start"] else (it["vt"], it["vt"])
+    return max([t["incident"] for t in trg if t["group"] in (it["group"], "*") or it["group"] == "-"
+                for x, y in t["granted"] if x <= b and (y is None or y >= a)], default=0)
+
+
+def analyze(d, tags, pids, policy_fixed):
+    """Over consecutive probes: fixed-mode early releases (rcexpiry.py), covered items gone
+    before vt + W_inc, and items still there past their window and the release bound.
+    policy_fixed: {tag: path} of the fixed-key policy in force at that probe"""
+    out = {"fixed_mode_early": 0, "uncovered_late": 0, "covered_gone_early": 0, "covered_late": 0, "detail": []}
+    last = {}
+    for g in tags:
+        for o in osds():
+            f = "%s/probe-%s-%d.jsonl" % (d, g, o)
+            if not os.path.exists(f):
+                continue
+            sc = lines(d, g, o)
+            H = [x["h"] for x in sc if x.get("kind") == "rv_clock"][0]
+            trg = {p: [parse_trigger(t) for t in dyn_state(sc, p)[0]] for p in pids}
+            its = [i for i in items(sc) if i["pool"] in trg]
+            held = {(i["pool"], i["oid"]) for i in its if extension(i, trg[i["pool"]])}
+            r = rcexpiry(policy_fixed[g], last[o][0] if o in last else None, f, d, "%s-%d" % (g, o),
+                         lambda i: (i["pool"], i["oid"]) in held)
+            late = sum(1 for i in its if extension(i, trg[i["pool"]]) and
+                       i["vt"] + (extension(i, trg[i["pool"]]) + BOUND) * NS < H)
+            gone = 0
+            if o in last:
+                _, bt, bi = last[o]
+                now = {i["vname"] for i in its}
+                # with the triggers as they were and as they are: a record is never narrowed
+                gone = sum(1 for i in bi if i["vname"] not in now and
+                           H < i["vt"] + extension(i, bt[i["pool"]]) * NS)
+            for k, v in (("fixed_mode_early", r["early"]), ("uncovered_late", r["late"]),
+                         ("covered_gone_early", gone), ("covered_late", late)):
+                out[k] += v
+            if r["early"] or r["late"] or gone or late:
+                out["detail"].append([g, o, r["early_sample"], r["late_sample"], gone, late])
+            last[o] = (f, trg, [i for i in its if i["vt"]])
+    return out
+
+
+def cluster_log(since):
+    """ReplicaVault's lines in the cluster log since a wall time"""
+    import datetime
+    r = []
+    for l in open(B + "/out/cluster.mon.a.log", errors="replace") if os.path.exists(B + "/out/cluster.mon.a.log") \
+            else ceph("log", "last", "10000", "debug", "cluster").splitlines():
+        m = re.match(r"(\S+) .*(replicavault: .*)", l)
+        if m:
+            try:
+                t = datetime.datetime.strptime(m[1], "%Y-%m-%dT%H:%M:%S.%f%z").timestamp()
+            except ValueError:
+                continue
+            if t >= since:
+                r.append(l.strip())
+    return r
 
 
 # ------------------------------------------------------------------ the client's side
