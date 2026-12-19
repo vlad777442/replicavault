@@ -95,3 +95,13 @@ Vlad decided the open question above, and went further than my proposal: **a gro
 - **An image created long before it is filled can still trigger falsely** (inferred). To measure in d03.
 
 **Scenario changes** (design.md §15.3): aging in d01, d02, d05 and d07, with the ages printed; young images in d03, run with eligibility at L and at 0; floor inflation in d10; a new d11 for deep copy and migration. `eligible_after` is a policy key so that d03 can set it to 0.
+
+### Phase 2, step 4: eligibility, the extension and the cap
+
+- `85e7116`. Unit tests: **64/64** (the 45 of `8fa1b44`, unmodified, and 19 new), `results/dyn/unit-tests-step4.txt`.
+- **Live check** (`scripts/dyn/trigger.sh`, not a gate scenario; first run of steps 3 and 4 on OSDs), `results/dyn/trigger-20261219T205837Z/`. L = 24 min, fixed windows 3 min, incident 20 min. An image older than L and one created seconds before were both removed with `rbd rm`.
+  - The old image triggered on all six OSDs, and no other group triggered. Before that it had been renamed, moved to the trash and restored, and one OSD had been SIGKILLed.
+  - After the fixed windows, all 32 of its entries (16 objects, two holders) were in the vault. After the incident window, none were.
+  - `rcexpiry.py`, with the fixed windows only, reports 0 early releases between the two scans.
+- **The script's own verdict was "fail", and its expectation was wrong.** It wanted the young image's entries gone after 3 min. That image was created in the epoch in which it was deleted, so its creation records are held until two epochs after that epoch's start, and the chain rule holds the entries with them. Fixed mode does the same. `trigger-recheck.py` checks this from the saved scans: it explains all 32 entries, and all were gone in the last scan. `result.json` is left as it was. The script is corrected, but has not been rerun.
+- **Not covered by it:** retained bytes against client checksums, the cap, pool deletion on a cluster.

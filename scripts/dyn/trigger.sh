@@ -8,7 +8,8 @@
 #   quiet  aged like old; one object of 64 KiB removed at the same time (under the threshold)
 # Expected, from offline scans after a SIGKILL of every OSD: a trigger for `old` only, on every
 # OSD that retains its data; after the fixed windows every entry of old is on both holders,
-# and no entry of the others on any; after the incident window, none of old either.
+# and none of quiet's on any; after the incident window, none of old either. Young's entries may
+# outlive their window with their creation records; trigger-recheck.py judges those.
 #   scripts/dyn/trigger.sh       needs the dyn build (use-build.sh dyn); about 75 min
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
@@ -90,6 +91,7 @@ res = {"ceph_git": git, "fsid": fsid, "pool": int(pid), "holders_of_old": sorted
        "young_left": len(data(e1, young)), "quiet_left": len(data(e1, quiet)),
        "old_left_after_incident": len(data(e2, old))}
 res["pass"] = (res["trigger_old_only"] and res["old_kept_on_both_holders"] and
-               not (res["young_left"] or res["quiet_left"] or res["old_left_after_incident"]))
+               not (res["quiet_left"] or res["old_left_after_incident"]))
 json.dump(res, open(d + "/result.json", "w"), indent=1); print(json.dumps(res, indent=1)); sys.exit(not res["pass"])
 PY
+python3 "$RV_ROOT/scripts/dyn/trigger-recheck.py" "$D"
