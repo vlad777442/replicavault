@@ -114,4 +114,23 @@ Vlad decided the open question above, and went further than my proposal: **a gro
 - Records of expired triggers are dropped 2 days after their last extension ends. Pool-deletion triggers are kept, because they mark which retired collections were already judged.
 - No Ceph command was added.
 
-**Next:** Phase 3, the scenarios, each first on `8fa1b44` in fixed mode.
+
+## 2026-12-19: Phase 3, scripts written; baselines queued
+
+**Scripts** (`scripts/dyn/`): `dynlib.py` (shared: probes, clocks, per-item expiry checks), `bg.py` (background writes), `d0102.py`, `small.py` (d05 to d09), `reports.py` (d04, d10, d11, fstrim, snapshot rotation), `d03.py`. No scenario has a result yet.
+
+**How they judge**
+- **Fixed-mode early releases:** `rcexpiry.py`, unchanged, between consecutive offline scans. d01, d02, d05, d06, d07 and d09 also use the evaluation's `rv-early.py judge`, with local probes in place of its SSH ones.
+- **Extensions:** an entry counts as covered only if it lies in an interval stored in a trigger record. Covered and uncovered entries are judged separately.
+- **d01's attack** is the evaluation's A6 tool, unmodified, over krbd. The crossing time comes from a block trace of the krbd device, so from the client's side.
+- **d02's crossing time** is taken as the start of the `rbd rm`, which is the strict reading.
+
+**Choices the criteria leave open**
+- d01 and d02 use three pools of 12 images (4 GiB each), one per run. d02 runs in each pool after d01, once root has reset the trigger.
+- d05 to d11 use images of 256 MiB. All pools age at the same time.
+- The background is 20.5 MiB per image and w, 0.5 % of it.
+- d09's three runs are: an aged pool, a pool larger than its cap, and a pool created just before. They are deleted together and share the scans.
+
+**d03's volumes, chosen before any run.** Rule: at most 2 GB of unique blocks, and 0.3 to 6 GB written per day over the first five days. 241 of the 1,000 volumes fit, and `random.Random("d03").sample(.., 8)` gives 307, 349, 389, 417, 457, 527, 616 and 652. Busy volumes are therefore left out, because this node's two spindles cannot replay them. Time is compressed 10 times, so one hour of trace is one w, but L is one day of trace, not three.
+
+**Waiting for Vlad:** the eight `v<id>.bin` files from the simulator's machine (176 MB), in `/data/traces`. Only d03 needs them.

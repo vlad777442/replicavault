@@ -57,3 +57,10 @@ sdc     447.1G    0 INTEL SSDSC2BB48
 - **Every OSD reports** `bluefs_db_rotational=0`, `bluestore_bdev_rotational=1`, `bluestore_allocation_from_file=1`.
 - **Configuration:** the evaluation's profile `rv-full-wallep.conf`, so `rv_epoch_clock = wall`, `rv_epoch_seconds = 600`, a reclaim pass every 60 s.
 - **Policy:** root:root 0644, `scripts/dyn/policy-base.conf` (fixed windows, `2h 2h 0`).
+
+## Added for Phase 3 (2026-12-19)
+
+- `/etc/ceph/rv-eval.state`: this cluster's fsid. The evaluation's `attack.py` refuses to run without it.
+- The kernel modules `rbd` and `loop` are in use, and scripts write a block trace under `/sys/kernel/tracing/instances/rvdyn` while an attack runs.
+- `/data/traces` (d03's trace files), `/data/dyn/owtools/owsparse`, `/data/dyn/master-4g.img` and `/data/dyn/raw-256m.img` (image contents).
+- `scripts/dyn/set-epoch.sh 60` sets the scenarios' epoch length in `/data/dyn/ceph.conf`. It was 600 s until the first baseline.
