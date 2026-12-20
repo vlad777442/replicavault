@@ -1,0 +1,107 @@
+{
+ "fs": "c5r1devdrfs",
+ "data_pool": "c5r1devd-rfs-data",
+ "meta_pool": "c5r1devd-rfs-meta",
+ "write_seconds": 5.187625408172607,
+ "seconds": 14.490723133087158,
+ "steps": [
+  {
+   "step": "pool c5r1devd-rfs-meta",
+   "cmd": "/usr/local/bin/ceph osd pool create c5r1devd-rfs-meta 16",
+   "rc": 0,
+   "seconds": 1.224388599395752,
+   "out": "pool 'c5r1devd-rfs-meta' created\n"
+  },
+  {
+   "step": "pool c5r1devd-rfs-data",
+   "cmd": "/usr/local/bin/ceph osd pool create c5r1devd-rfs-data 32",
+   "rc": 0,
+   "seconds": 0.9996781349182129,
+   "out": "pool 'c5r1devd-rfs-data' created\n"
+  },
+  {
+   "step": "fs new",
+   "cmd": "/usr/local/bin/ceph fs new c5r1devdrfs c5r1devd-rfs-meta c5r1devd-rfs-data --force --recover",
+   "rc": 0,
+   "seconds": 1.082899570465088,
+   "out": "new fs with metadata pool 2300 and data pool 2301\n"
+  },
+  {
+   "step": "fs fail",
+   "cmd": "/usr/local/bin/ceph fs fail c5r1devdrfs",
+   "rc": 0,
+   "seconds": 0.9997761249542236,
+   "out": "c5r1devdrfs marked not joinable; MDS cannot join the cluster. All MDS ranks marked failed.\n"
+  },
+  {
+   "step": "table session",
+   "cmd": "cephfs-table-tool c5r1devdrfs:all reset session",
+   "rc": 0,
+   "seconds": 0.06701326370239258,
+   "out": "{\n    \"0\": {\n        \"data\": {},\n        \"result\": 0\n    }\n}\n\n"
+  },
+  {
+   "step": "table snap",
+   "cmd": "cephfs-table-tool c5r1devdrfs:all reset snap",
+   "rc": 0,
+   "seconds": 0.06208610534667969,
+   "out": "{\n    \"result\": 0\n}\n\n"
+  },
+  {
+   "step": "table inode",
+   "cmd": "cephfs-table-tool c5r1devdrfs:all reset inode",
+   "rc": 0,
+   "seconds": 0.06274199485778809,
+   "out": "{\n    \"0\": {\n        \"data\": {},\n        \"result\": 0\n    }\n}\n\n"
+  },
+  {
+   "step": "journal reset",
+   "cmd": "cephfs-journal-tool --rank=c5r1devdrfs:0 journal reset --force --yes-i-really-really-mean-it",
+   "rc": 0,
+   "seconds": 0.0746762752532959,
+   "out": "writing EResetJournal entry\n"
+  },
+  {
+   "step": "init",
+   "cmd": "cephfs-data-scan init --force-init --filesystem c5r1devdrfs",
+   "rc": 0,
+   "seconds": 0.07081460952758789,
+   "out": ""
+  },
+  {
+   "step": "scan_extents",
+   "cmd": "cephfs-data-scan scan_extents --filesystem c5r1devdrfs",
+   "rc": 0,
+   "seconds": 0.40471553802490234,
+   "out": ""
+  },
+  {
+   "step": "scan_inodes",
+   "cmd": "cephfs-data-scan scan_inodes --filesystem c5r1devdrfs",
+   "rc": 0,
+   "seconds": 0.9413084983825684,
+   "out": ""
+  },
+  {
+   "step": "scan_links",
+   "cmd": "cephfs-data-scan scan_links --filesystem c5r1devdrfs",
+   "rc": 0,
+   "seconds": 0.593069314956665,
+   "out": ""
+  },
+  {
+   "step": "cleanup",
+   "cmd": "cephfs-data-scan cleanup --filesystem c5r1devdrfs",
+   "rc": 0,
+   "seconds": 0.36260461807250977,
+   "out": ""
+  },
+  {
+   "step": "joinable",
+   "cmd": "/usr/local/bin/ceph fs set c5r1devdrfs joinable true",
+   "rc": 0,
+   "seconds": 0.6563937664031982,
+   "out": "c5r1devdrfs marked joinable; MDS may join as newly active.\n"
+  }
+ ]
+}
