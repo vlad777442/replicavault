@@ -431,3 +431,38 @@ development run.
     (the heads from the vault, the tails still live: gc has not run).
   - A6: B0 loses; epoch-aligned B1 and RV both restore the epoch start (M0 or M1 as in campaign 1).
   - The RV pass/fail criterion applies as in campaign 1 (A1-A3, A6 at T_d inside the window).
+
+## Campaign 6: the trust rows T1 and T2 (2026-12-20, Vlad: "proceed with next phases no need to wait")
+
+Same driver (`e1.py --campaign c6 --trust t1sym|t1asym|t2`), results in
+`results/eval/e1/c6/<variant>/`, one run each (protocol table: "1 each"), after development
+runs. Copies rv and b3q (B3 at 15 min); librados pools of 300 objects of 64 KiB each, deleted
+with `rados rm` (A1). Per object, the acting set at the time of the incident is recorded
+(rank 0 the primary, rank 1 the retainer), and every result is tabulated by where the copies
+were placed relative to the wiped host.
+
+- **T1, `t1sym`** (windows 2 h / 2 h): t1d deleted 10 min before the wipe (both copies
+  durable), t1n deleted just before it (the wipe's first OSD stop follows the last delete's
+  acknowledgement within seconds: "near acknowledgement"; the commit/acknowledgement boundary
+  itself is AB1's, not repeated here). Root on node4 (no MON) stops its two OSDs and zeroes their
+  DB/WAL partitions and the first 16 GiB of each data device (`attack.py t1`); the operator marks
+  them lost and out, and the live data recovers onto the other six OSDs. Then T_d = 1 h, freeze,
+  B3 and RV restore (RV's export scans the six surviving OSDs).
+- **T1, `t1asym`** (windows 2 h primary / 30 min retainer, set in root's policy file before the
+  workload): t1x deleted 35 min before the wipe (T2 has passed for the retainer's copy), t1d 10
+  min before, t1n just before; otherwise as t1sym.
+- **T2, `t2`:** t2r deleted; 5 min later every OSD on node1-4 is stopped (unavailable, not
+  wiped) for 10 min. Meanwhile B3 restores the newest checkpoint before the attack into a pool of
+  node5's own cluster and reads it back there. RV has no reachable host. Then the hosts return,
+  and at T_d (30 min) B3 and RV restore as usual (RV's result is labelled "after the hosts return").
+- **Pass/fail:** only t1d (EVAL_CRITERIA, durability: T1 while both copies are durable, any one
+  host lost, symmetric windows; t1asym's t1d is before T2 and reported alongside). t1n, t1x and
+  T2 are report only.
+- **Expected (stated before the runs):** RV restores every t1d and t1n object, from the copy on
+  the surviving host where one copy was on node4. t1x: the objects whose primary was on node4 are
+  lost (their retainer's copy was released at 30 min), about a quarter of them; the rest are
+  restored from their primary. B3 is unaffected by T1 (M0 or M1 from its last checkpoint). T2:
+  B3 restores on its own cluster during the outage; RV restores nothing during it, and everything
+  after the hosts return (they were not wiped).
+- **B5** (LVM snapshots under the OSDs) needs its own deployment (config `A5`, vanilla): its T1
+  row runs after these, if time allows before the experiment expires.
