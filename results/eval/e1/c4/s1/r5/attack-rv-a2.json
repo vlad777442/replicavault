@@ -1,0 +1,61 @@
+{
+ "attack": "a2-rbd",
+ "args": {
+  "attack": "a2-rbd",
+  "image": "c4r5s1-rv-b/a2",
+  "mode": "full",
+  "timeout": 7200,
+  "hosts": "node1,node2,node3,node4",
+  "out": "/users/vlad777/research/replicavault/results/eval/e1/c4/s1/r5/attack-rv-a2.json"
+ },
+ "fsid": "93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+ "build": "/opt/ceph-rc-eval",
+ "node": "node0",
+ "started": 1797757106.3691084,
+ "finished": 1797757107.3299391,
+ "incident_start": 1797757106.4404135,
+ "incident_end": 1797757107.272906,
+ "error": null,
+ "steps": [
+  {
+   "t0": 1797757106.3691137,
+   "t1": 1797757106.44037,
+   "cmd": "rbd snap ls --all c4r5s1-rv-b/a2 --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": "[{\"id\":3,\"name\":\"snap-op\",\"size\":1073741824,\"protected\":\"false\",\"timestamp\":\"Sun Dec 20 02:34:01 2026\",\"namespace\":{\"type\":\"user\"}}]"
+  },
+  {
+   "t0": 1797757106.4404135,
+   "t1": 1797757106.9716825,
+   "cmd": "rbd snap purge --no-progress c4r5s1-rv-b/a2",
+   "rc": 0,
+   "destructive": true,
+   "out": ""
+  },
+  {
+   "t0": 1797757106.971706,
+   "t1": 1797757107.048516,
+   "cmd": "rbd config pool set c4r5s1-rv-b rbd_move_to_trash_on_remove false",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797757107.0485299,
+   "t1": 1797757107.272906,
+   "cmd": "rbd rm --no-progress c4r5s1-rv-b/a2",
+   "rc": 0,
+   "destructive": true,
+   "out": ""
+  },
+  {
+   "t0": 1797757107.272922,
+   "t1": 1797757107.329788,
+   "cmd": "rbd trash ls c4r5s1-rv-b --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": "[]"
+  }
+ ]
+}
