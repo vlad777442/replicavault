@@ -20,7 +20,7 @@ for N in "$@"; do
   [[ -e $D ]] && { echo "r$N exists: not overwriting"; exit 1; }
   mkdir -p "$D"
   echo "=== r$N td=$TD $(date -u +%FT%TZ)"
-  $E python3 $RV_REPO/scripts/eval/e1.py run --run "$N" --td "$TD" --dir "$D" --tag-suffix "${E1_TAG_SUFFIX:-}" --set "${E1_SET:-}" ${E1_PHASE_SPAN:+--phase-span $E1_PHASE_SPAN} ${E1_VANILLA_B0:+--vanilla-b0} --campaign "${E1_CAMPAIGN:-c1}" > "$D/driver.log" 2>&1
+  $E python3 $RV_REPO/scripts/eval/e1.py run --run "$N" --td "$TD" --dir "$D" --tag-suffix "${E1_TAG_SUFFIX:-}" --set "${E1_SET:-}" ${E1_PHASE_SPAN:+--phase-span $E1_PHASE_SPAN} ${E1_VANILLA_B0:+--vanilla-b0} ${E1_TRUST:+--trust $E1_TRUST} --campaign "${E1_CAMPAIGN:-c1}" > "$D/driver.log" 2>&1
   rc=$?
   tail -2 "$D/driver.log" | cut -c1-600
   [[ $rc == 0 && -f $D/judge.json ]] || { echo "STOP r$N: driver rc=$rc"; exit 1; }
