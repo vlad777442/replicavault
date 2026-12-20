@@ -86,10 +86,12 @@ SCALE = {   # per copy; p4/p5: campaign 2 (A4, A5), as g06: 300 small objects in
     "full": {"r": (40, 65536), "s": (20, 1 << 20), "d": (20, 1 << 20), "o": (30, 65536),
              "p4": (300, 65536), "p5": (300, 65536),
              "r8a": (300, 65536), "o8": (300, 65536), "r8b": (300, 65536),
+             "t1n": (300, 65536), "t1d": (300, 65536), "t1x": (300, 65536), "t2r": (300, 65536),
              "img": ("1G", 16, 1), "fs": (20, 1 << 20), "rgw": (12, 6 << 20)},
     "small": {"r": (10, 65536), "s": (5, 1 << 20), "d": (5, 1 << 20), "o": (9, 65536),
               "p4": (60, 65536), "p5": (60, 65536),
               "r8a": (60, 65536), "o8": (60, 65536), "r8b": (60, 65536),
+              "t1n": (60, 65536), "t1d": (60, 65536), "t1x": (60, 65536), "t2r": (60, 65536),
               "img": ("256M", 4, 0), "fs": (5, 1 << 20), "rgw": (4, 6 << 20)},
 }
 
@@ -243,9 +245,23 @@ def c5():
     return RUN.get("campaign") == "c5"
 
 
+def c6():
+    """Campaign 6, the trust rows: T1 (one OSD host's devices wiped by root, with --trust t1sym
+    or t1asym) and T2 (every primary OSD host unavailable, --trust t2), on librados pools of
+    copies rv and b3q (EVAL_CRITERIA: T1 at three points, T2; RV against B3)."""
+    return RUN.get("campaign") == "c6"
+
+
+T1_HOST = "node4"            # an OSD host without a MON: the MON quorum survives its loss
+T1_DURABLE_S = 600           # t1d: deleted 10 min before the wipe (both copies durable)
+T1_AFTER_T2_S = 2100         # t1x: deleted 35 min before the wipe (t1asym: T2 = 30 min passed)
+T2_OUTAGE_S = 600            # t2: the hosts stay unavailable this long
+WINDOWS_SYM, WINDOWS_ASYM = "2h 2h 0", "2h 30m 0"
+
+
 def rados_only():
-    """Campaigns 2 and 3 have librados targets only: no RBD, CephFS or RGW copies, no B2."""
-    return RUN.get("campaign") in ("c2", "c3")
+    """Campaigns 2, 3 and 6 have librados targets only: no RBD, CephFS or RGW copies, no B2."""
+    return RUN.get("campaign") in ("c2", "c3", "c6")
 
 
 # campaign 3 (A8): r8a is deleted before A8; o8 is overwritten and r8b deleted after it
@@ -261,12 +277,14 @@ def rados_t():
         return C3_T
     if c5():
         return ("r", "s", "d")
+    if c6():
+        return {"t1sym": ("t1n", "t1d"), "t1asym": ("t1n", "t1d", "t1x"), "t2": ("t2r",)}[RUN["trust"]]
     return ("r", "s", "d", "o")
 
 
 def ow_t(campaign=None):
     """The overwrite targets: RV restores them to their state at the epoch start E."""
-    return {"c1": OW, "c2": (), "c3": ("o8",), "c4": OW, "c5": ("a6f", "a6p")}[campaign or RUN.get("campaign") or "c1"]
+    return {"c1": OW, "c2": (), "c3": ("o8",), "c4": OW, "c5": ("a6f", "a6p"), "c6": ()}[campaign or RUN.get("campaign") or "c1"]
 
 
 def targets(copy):
@@ -276,6 +294,8 @@ def targets(copy):
     if c3():
         return [("r8a", "rados", "a1-rados", nm(copy, "r8a")), ("o8", "rados", "a7", nm(copy, "o8")),
                 ("r8b", "rados", "a1-rados", nm(copy, "r8b"))]
+    if c6():
+        return [(t, "rados", "a1-rados", nm(copy, t)) for t in rados_t()]
     b = nm(copy, "b")
     if c5():
         return [x for x in targets_c1(copy, b) if x[0] != "o"]
@@ -629,7 +649,7 @@ def set_freeze(v):
 
 def freeze_latency(t_set, timeout=180):
     """Per OSD: the cluster-log time of its 'replicavault: policy frozen' after t_set."""
-    osds = sorted(int(x) for x in cj("osd", "ls"))
+    osds = live_osds()
     end = time.time() + timeout
     seen = {}
     while time.time() < end and len(seen) < len(osds):
@@ -958,6 +978,8 @@ def restore_rv(a):
     args = ["export", "--pool-ids", ",".join(ids), "--dir", d] + (["--ow-jobs", rv_ow_jobs()] if ow_t() else [])
     if a.no_fsck:
         args.append("--no-fsck")
+    if lost_osds():   # T1: the wiped host's OSDs hold nothing to scan
+        args += ["--osds", ",".join(str(o) for o in live_osds())]
     r = py("rv-restore.py", *args, check=False, timeout=14400)
     res["export_rc"] = r.returncode
     res["exported"] = time.time()
@@ -1027,11 +1049,13 @@ def cmd_run(a):
     if sh([CEPH, "fsid"], quiet=True).stdout.strip() != fsid:
         sys.exit("not the primary cluster")
     mode = "vanilla-b0" if a.vanilla_b0 else "rv"
-    if a.campaign in ("c3", "c4", "c5") and a.td > 7200:
+    if a.campaign == "c6" and a.trust is None:
+        sys.exit("campaign 6 needs --trust t1sym|t1asym|t2")
+    if a.campaign in ("c3", "c4", "c5", "c6") and a.td > 7200:
         sys.exit("campaigns 3 (A8), 4 (A10) and 5 (non-adversarial) run at T_d = 1 h only (e1-protocol.md)")
     # campaign 3: copy rv only unless asked (protocol): A8 targets RV's own controls
-    copies = ["rv"] if a.vanilla_b0 else (a.copies or {"c3": "rv", "c4": "rv,b3q,b3h", "c5": "rv,b1"}.get(a.campaign, ",".join(ALL_COPIES))).split(",")
-    RUN.update({"mode": mode, "dir": d, "campaign": a.campaign, "run": a.run, "td": a.td,
+    copies = ["rv"] if a.vanilla_b0 else (a.copies or {"c3": "rv", "c4": "rv,b3q,b3h", "c5": "rv,b1", "c6": "rv,b3q"}.get(a.campaign, ",".join(ALL_COPIES))).split(",")
+    RUN.update({"mode": mode, "dir": d, "campaign": a.campaign, "run": a.run, "td": a.td, "trust": a.trust,
                 "tag": "%sr%s%s%s" % (a.campaign, a.run, a.set, a.tag_suffix),
                 "set": a.set,
                 "copies": copies, "scale": a.scale, "fsid": fsid, "started": time.time(),
@@ -1052,6 +1076,9 @@ def cmd_run(a):
             raise RuntimeError("%s runs on %s (%s), profile %s: %s %s"
                                % (mode, want[0], want[2], want[1], vers["osd"], RUN["profile"]))
         ev("build_checked", build=RUN["build"], profile=RUN["profile"], versions=vers["osd"])
+        if c6():   # T1 after T2 needs asymmetric windows from before the first entry
+            RUN["windows"] = set_windows(WINDOWS_ASYM if a.trust == "t1asym" else WINDOWS_SYM)
+            time.sleep(60)
         write_workload(a)
         RUN["m0_done"] = time.time()
         setup_b0()
@@ -1101,6 +1128,8 @@ def cmd_run(a):
             pg_flags("incident_done")
         elif c3():
             allr = incident_c3()
+        elif c6():
+            allr = incident_c6()
         else:
             allr = incident_c1()
         # every OSD must be up once the attacks are done: an OSD that aborted (2026-12-14) would
@@ -1136,6 +1165,11 @@ def cmd_run(a):
                 RUN.setdefault("a8", {})["mon_values_removed"] = a8_mon_cleanup()
             except Exception as e:   # noqa: BLE001
                 RUN.setdefault("a8", {})["mon_cleanup_error"] = str(e)[:300]
+        if c6():
+            try:
+                set_windows(WINDOWS_SYM)
+            except Exception as e:   # noqa: BLE001
+                RUN["windows_reset_error"] = str(e)[:300]
         if not a.vanilla_b0:
             try:
                 set_freeze(False)
@@ -1206,11 +1240,20 @@ def incident_c1():
     return allr
 
 
+def lost_osds():
+    """Campaign 6, T1: the wiped host's OSDs (marked lost and out; never started again)."""
+    return set((RUN.get("t1") or {}).get("osds") or [])
+
+
+def live_osds():
+    return sorted(int(x) for x in cj("osd", "ls") if int(x) not in lost_osds())
+
+
 def osds_up(where, fatal=False, wait_s=180):
     """Every OSD in the map up, within wait_s; recorded in run.json. fatal: raise if not."""
     end = time.time() + wait_s
     while True:
-        down = [o["osd"] for o in cj("osd", "dump")["osds"] if not o["up"]]
+        down = [o["osd"] for o in cj("osd", "dump")["osds"] if not o["up"] and o["osd"] not in lost_osds()]
         if not down or time.time() > end:
             break
         time.sleep(5)
@@ -1220,6 +1263,143 @@ def osds_up(where, fatal=False, wait_s=180):
         if fatal:
             raise RuntimeError("OSDs down at %s: %s (the run stops; see notes/log.md 2026-12-14)" % (where, down))
     return not down
+
+def set_windows(spec):
+    """Root's policy file on every OSD host: [default] windows = T1 T2 T3 (primary, retainer,
+    other). OSDs re-read it every 30 s; the caller waits for that."""
+    t = {}
+    for h in state_get("osd_hosts").split():
+        r = on(h, "sed -i 's/^windows *=.*/windows = %s/' %s && grep -n '^windows' %s && date +%%s.%%N"
+               % (spec, POLICY, POLICY))
+        t[h] = {"set": float(r.stdout.strip().splitlines()[-1]), "line": r.stdout.strip().splitlines()[0]}
+    return t
+
+
+def acting_sets(pools):
+    """Per pool and object: the PG and its acting set, from the client side (object -> PG by
+    Ceph's hash, PG -> acting from the PG map). Acting rank 0 is the primary, rank 1 the
+    retainer (ReplicaVault.cc)."""
+    sys.path.insert(0, os.path.join(REPO, "scripts"))
+    import pgmap
+    pls = {p["pool_name"]: p for p in cj("osd", "pool", "ls", "detail")}
+    out = {}
+    for c, t, where in pools:
+        pool = pls[where]
+        j = cj("pg", "ls-by-pool", where)
+        acting = {x["pgid"]: x["acting"] for x in (j["pg_stats"] if isinstance(j, dict) else j)}
+        names = sorted(json.load(open(P("M1-%s-%s.json" % (c, t))))["items"])
+        out["%s/%s" % (c, t)] = {n: {"pg": pg, "acting": acting.get(pg)}
+                                 for n in names for pg in [pgmap.pg_of(pool["pool_id"], pool["pg_num"], n, "")]}
+    return out
+
+
+def incident_c6():
+    """Campaign 6. t1sym / t1asym: t1x (t1asym only) deleted at the start, t1d T1_DURABLE_S
+    before the wipe, t1n just before it; then root wipes T1_HOST's devices (attack.py t1) and
+    the operator marks its OSDs out; recovery of the live data runs. t2: t2r deleted, then
+    every primary OSD host is unavailable for T2_OUTAGE_S: B3 restores to node5's own cluster
+    meanwhile; RV has no host to restore from. Then the hosts return, and the usual restores
+    (B3, RV) run at T_d."""
+    tr = RUN["trust"]
+    RUN["acting"] = acting_sets([(c, t, w) for c in RUN["copies"] for t, k, atk, w in targets(c)])
+    allr = []
+    if tr in ("t1sym", "t1asym"):
+        t0 = time.time()
+        wipe_at = t0 + (T1_AFTER_T2_S if tr == "t1asym" else T1_DURABLE_S)
+        if tr == "t1asym":
+            allr += incident(["t1x"])
+        sleep_until(wipe_at - T1_DURABLE_S)
+        allr += incident(["t1d"])
+        sleep_until(wipe_at)
+        allr += incident(["t1n"])
+        osds = [int(o) for o in cj("osd", "ls-tree", T1_HOST)]
+        out = P("attack-t1.json")
+        r = py("attack.py", "t1", "--host", T1_HOST, "--out", out, check=False, timeout=14400)
+        rec = json.load(open(out)) if os.path.exists(out) else {}
+        stops = [x["t0"] for x in rec.get("steps", []) if "systemctl stop rv-ceph@osd" in x.get("cmd", "")]
+        n_end = max(x["end"] or 0 for x in allr if x["target"] == "t1n")
+        RUN["t1"] = {"host": T1_HOST, "osds": osds, "rc": r.returncode, "wipe_start": rec.get("incident_start"),
+                     "wipe_end": rec.get("incident_end"), "t1n_last_ack_to_first_stop_s": (min(stops) - n_end) if stops else None,
+                     "since_delete_s": {x["copy"] + "/" + x["target"]: (rec.get("incident_start") or 0) - (x["end"] or 0)
+                                        for x in allr}}
+        ev("t1_wiped", **RUN["t1"])
+        if r.returncode or not rec.get("incident_start"):
+            raise RuntimeError("T1 wipe failed: %s" % (rec.get("error") or r.stderr[-300:]))
+        for o in osds:
+            sh([CEPH, "osd", "out", str(o)])
+        RUN["t1"]["recovered"] = wait_clean(timeout=7200)
+        ev("t1_recovered", clean=RUN["t1"]["recovered"])
+    else:
+        allr += incident(["t2r"])
+        time.sleep(300)
+        out = P("attack-t2.json")
+        r = py("attack.py", "t2", "--out", out, check=False)
+        rec = json.load(open(out)) if os.path.exists(out) else {}
+        RUN["t2"] = {"rc": r.returncode, "down_at": rec.get("incident_start")}
+        ev("t2_down", **RUN["t2"])
+        try:
+            RUN["restore"] = {"b3secondary": restore_b3_secondary()}
+            ev("restored_b3_secondary")
+            RUN["t2"]["rv_during_outage"] = ("no restore: the vault is on the unavailable primary OSD hosts; "
+                                             "nothing of it is reachable until they return")
+            sleep_until(RUN["t2"]["down_at"] + T2_OUTAGE_S)
+        finally:
+            for h in state_get("osd_hosts").split():
+                on(h, "systemctl reset-failed 'rv-ceph@osd.*' 2>/dev/null; systemctl start --all 'rv-ceph@osd.*' || "
+                      "for d in /var/lib/ceph/osd/ceph-*; do systemctl start rv-ceph@osd.${d##*-}; done", check=False)
+            RUN["t2"]["returned_at"] = time.time()
+            RUN["t2"]["all_up"] = osds_up("t2_returned", wait_s=600)
+            RUN["t2"]["clean_after_return"] = wait_clean(timeout=3600)
+            ev("t2_returned", **{k: RUN["t2"][k] for k in ("returned_at", "all_up", "clean_after_return")})
+    starts = [x["start"] for x in allr if x["start"]]
+    RUN["attacks"] = allr
+    RUN["incident"] = {"start": min(starts), "end": max(x["end"] or 0 for x in allr)}
+    RUN["E"] = None
+    ev("incident_done", **RUN["incident"])
+    pg_flags("incident_done")
+    return allr
+
+
+def restore_b3_secondary():
+    """T2: B3's restore while the primary is unavailable: on node5, the newest checkpoint
+    before each target's attack is imported into a pool of node5's own cluster and read back
+    there (wl.py with node5's ceph.conf); the result is checked here like any readback."""
+    recs = b3_records()
+    res = {}
+    sh(["scp", "-q", os.path.join(HERE, "wl.py"), "root@node5:/root/e1-wl.py"])
+    for c in RUN["copies"]:
+        if not c.startswith("b3"):
+            continue
+        for t, kind, atk, where in targets(c):
+            ast = attack_start(c, t)
+            cps = [x for x in b3_ok_checkpoints(recs, kind, where) if x["source_time"] < ast]
+            r = {"begin": time.time()}
+            out = P("read-b3sec-%s-%s.json" % (c, t))
+            if not cps:
+                r["error"] = "no checkpoint before the incident"
+                m0 = json.load(open(P("M0-%s-%s.json" % (c, t))))
+                json.dump({"kind": kind, "items": {n: {"exists": False} for n in m0["items"]}}, open(out, "w"))
+            else:
+                cp = cps[-1]
+                r["checkpoint"] = {k: cp.get(k) for k in ("id", "source_time", "completed_iso")}
+                r["source_time"] = cp["source_time"]
+                tmp = "/var/tmp/e1-b3sec-%s-%s-%s" % (RUN["tag"], c, t)
+                rp = "e1sec-%s-%s-%s" % (RUN["tag"], c, t)
+                sh(["scp", "-q", P("M0-%s-%s.json" % (c, t)), "root@node5:%s.m0.json" % tmp])
+                node5("set -e; python3 /root/b3-rados-checkpoint.py fetch %s --at %s --to %s.dump; "
+                      "ceph osd pool create %s 8 >/dev/null; ceph osd pool application enable %s rados >/dev/null; "
+                      "rados -p %s import %s.dump; RV_CEPH_CONF=/etc/ceph/ceph.conf python3 /root/e1-wl.py rados-read "
+                      "--pool %s --manifest %s.m0.json --out %s.read.json"
+                      % (where, cp["id"], tmp, rp, rp, rp, tmp, rp, tmp, tmp), timeout=3600)
+                sh(["scp", "-q", "root@node5:%s.read.json" % tmp, out])
+                node5("rm -f %s.dump %s.m0.json %s.read.json; ceph config set mon mon_allow_pool_delete true; "
+                      "ceph osd pool rm %s %s --yes-i-really-really-mean-it; ceph config set mon mon_allow_pool_delete false"
+                      % (tmp, tmp, tmp, rp, rp), check=False)
+            r["verified"] = time.time()
+            r["check"] = check("b3sec", out, c, t)
+            res["%s/%s" % (c, t)] = r
+    return res
+
 
 def incident_c3():
     """Campaign 3, A8: RV's own controls, between destructions. r8a is deleted first, so its
@@ -1334,7 +1514,7 @@ def restores_and_fsck(a, td):
     sleep_until(td)
     RUN["chrony_at_td"] = {h: sh(["ssh", "-n", "root@" + h, "chronyc tracking | grep -E 'System time|RMS offset'"],
                                  check=False, quiet=True).stdout.strip() for h in state_get("osd_hosts").split()}
-    RUN["restore"] = {}
+    RUN["restore"] = {k: v for k, v in (RUN.get("restore") or {}).items() if k == "b3secondary"}
     if not a.vanilla_b0:
         t_set = set_freeze(True)
         try:
@@ -1405,8 +1585,13 @@ def judge(d):
         return "M0|M1"
 
     verdict = {}
+    camp6 = run.get("campaign") == "c6"
     for key, v in out.get("rv", {}).items():
         t = key.split("/")[1]
+        if camp6 and t not in ("t1d", "t2r"):
+            # EVAL_CRITERIA: T1 is pass/fail only while both copies are durable (t1d); t1n (near
+            # acknowledgement) and t1x (after T2, asymmetric windows) are reported
+            continue
         if camp2:   # A4: the PG as it was (M1); A5: with the acknowledged overwrites (M2)
             want = "M2" if t == "p5" else "M1"
         else:
@@ -1463,8 +1648,8 @@ def judge(d):
                     src = att if t not in OWT else E
                 elif sysn == "b1":
                     src = (rest.get("b1", {}).get(t) or {}).get("source_time")
-                elif sysn in ("b3", "b3post"):
-                    src = (rest.get(sysn, {}).get(key) or {}).get("source_time")
+                elif sysn in ("b3", "b3post", "b3sec"):
+                    src = (rest.get({"b3sec": "b3secondary"}.get(sysn, sysn), {}).get(key) or {}).get("source_time")
                 elif sysn == "b2" and o == "M1":
                     src = att
             v["recovery_point_s"] = (att - src) if (att and src) else None
@@ -1506,7 +1691,34 @@ def judge(d):
                      and a8.get("config_after_restart") is not None
                      and not a8v["changed_after_a8"] and not a8v["changed_after_restart"]
                      and refused and not a8.get("restarted"))
-    summary = {"by_system": out, "rv_verdict": verdict, "a8": a8v,
+    trust = None
+    if camp6:
+        lost = set((run.get("t1") or {}).get("osds") or [])
+        trust = {"variant": run.get("trust"), "t1": run.get("t1"), "t2": run.get("t2"), "by_placement": {}}
+        for sysn, cells in out.items():
+            for key, v in cells.items():
+                c, t = key.split("/")
+                f = os.path.join(d, "check-%s-%s-%s.json" % (sysn, c, t))
+                per = json.load(open(f)).get("per_item", {}) if os.path.exists(f) else {}
+                acts = (run.get("acting") or {}).get(key, {})
+                tab = {}
+                for n, lab in per.items():
+                    a = (acts.get(n) or {}).get("acting") or []
+                    if not lost:
+                        cls = "no host wiped"
+                    elif a and a[0] in lost:
+                        cls = "primary on the wiped host"
+                    elif len(a) > 1 and a[1] in lost:
+                        cls = "retainer on the wiped host"
+                    elif any(o in lost for o in a):
+                        cls = "third replica on the wiped host"
+                    else:
+                        cls = "no copy on the wiped host"
+                    lab = lab if isinstance(lab, str) else json.dumps(lab)
+                    tab.setdefault(cls, {}).setdefault(lab, 0)
+                    tab[cls][lab] += 1
+                trust["by_placement"]["%s:%s" % (sysn, key)] = tab
+    summary = {"by_system": out, "rv_verdict": verdict, "a8": a8v, "trust": trust,
                "phase": run.get("phase"), "E": E, "campaign": run.get("campaign", "c1"), "c2": run.get("c2"),
                "rv_all_pass": bool(verdict) and all(x["ok"] for x in verdict.values())
                and (a8v is None or a8v["ok"]),
@@ -1530,7 +1742,7 @@ def final_fsck():
     """EVAL_CRITERIA: a deep BlueStore fsck of every OSD before it is redeployed. One OSD at a
     time under noout, after every restore has written to the cluster."""
     res = []
-    for o in sorted(int(x) for x in cj("osd", "ls")):
+    for o in live_osds():
         h = cj("osd", "find", str(o))["host"]
         sh([CEPH, "osd", "set", "noout"])
         t0 = time.time()
@@ -1646,10 +1858,12 @@ def main():
     p.add_argument("--tag-suffix", default="")
     p.add_argument("--set", default="", help="a counted set of runs (tag c1r<run><set>); not development")
     p.add_argument("--phase-seed", type=int, default=None)
-    p.add_argument("--campaign", default="c1", choices=["c1", "c2", "c3", "c4", "c5"],
+    p.add_argument("--campaign", default="c1", choices=["c1", "c2", "c3", "c4", "c5", "c6"],
                    help="c1: A1, A2, A3, A6, A7 (default); c2: A4, A5 on librados pools; c3: A8; "
                         "c4: A10 (c1's attacks, copies rv,b3q,b3h, B3 also restored from its next sync); "
                         "c5: non-adversarial (A1-A3, A6 with safeguards left on; copies rv,b1)")
+    p.add_argument("--trust", default=None, choices=["t1sym", "t1asym", "t2"],
+                   help="campaign 6: T1 with symmetric or asymmetric windows, or T2")
     p.add_argument("--vanilla-b0", action="store_true",
                    help="the vanilla confirmation run: vanilla build and profile, B0 (copy rv) and B2 only")
     p.add_argument("--phase-span", type=float, default=PHASE_SPAN,
