@@ -390,3 +390,12 @@ after a development run. No vanilla run (the table has none for A10).
   objects, keys and files absent), or no post-attack checkpoint completes where the source is
   gone (deleted image or pool); the pre-attack checkpoint still restores to M0 or M1 after that
   sync (V5); RV passes as in campaign 1 (pass/fail criterion unchanged).
+- **Development run (`c4/dev/r1`, 2026-12-19):** RV passed all 11 cells, fsck clean. As
+  expected: b3post holds the destroyed state for A6, A7, A2-pool, A1 librados, CephFS and RGW;
+  A3 (pool deleted) has failed export attempts only (9 at 15 min, 3 at 1 h); the pre-attack
+  checkpoints still restore M0/M1. The deleted RBD images (a1, a2) get **no** post-attack
+  attempt at all (rbd-mirror makes no mirror snapshot of a removed image), so the wait ran its
+  full 80 min. **Harness change before run 1:** the wait no longer waits on an RBD target whose
+  source image is gone from the primary (`rbd info` fails); it records it as
+  `source_image_gone`. Only the wait's length changes: the restore and judge are unchanged
+  (those targets still report "no checkpoint after the incident", 0 attempts).

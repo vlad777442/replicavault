@@ -872,7 +872,7 @@ def b3_wait_post():
     end = t0 + max(IV_S[B3_IV[c][-1]] * int(B3_IV[c][:-1]) for c in RUN["copies"] if c.startswith("b3")) + 1200
     while True:
         recs = b3_records()
-        missing = []
+        missing, gone = [], []
         for c in RUN["copies"]:
             if not c.startswith("b3"):
                 continue
@@ -880,9 +880,13 @@ def b3_wait_post():
                 k, v = b3_target_key(kind, where)
                 ast = attack_start(c, t)
                 if not [x for x in recs[kind] if x.get(k) == v and (x.get("source_time") or x.get("started") or 0) > ast]:
-                    missing.append("%s/%s" % (c, t))
+                    # a removed source image gets no further mirror snapshot: no attempt can come
+                    if kind == "rbd" and sh([RBD, "info", where], check=False, quiet=True).returncode:
+                        gone.append("%s/%s" % (c, t))
+                    else:
+                        missing.append("%s/%s" % (c, t))
         if not missing or time.time() > end:
-            RUN["b3_post_wait"] = {"seconds": time.time() - t0, "missing": missing}
+            RUN["b3_post_wait"] = {"seconds": time.time() - t0, "missing": missing, "source_image_gone": gone}
             ev("b3_post_wait", **RUN["b3_post_wait"])
             return recs
         time.sleep(30)
