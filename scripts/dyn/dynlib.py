@@ -269,6 +269,12 @@ def items(scan, pid=None):
             yield it
 
 
+def dyn_pools(scan):
+    """pools with trigger records in a scan"""
+    return {int(k.split(".")[1]) for x in scan if x.get("kind") == "rv_dyn" and not x["missing"]
+            for k in x["omap"] if k.split(".")[0] == "t"}
+
+
 def dyn_state(scan, pid):
     """(triggers [{group, vt, value...}], first-seen {group: vt}) of a pool in a scan"""
     trg, seen = [], {}
@@ -307,7 +313,11 @@ def rcexpiry(policy_fixed, before, after, d, tag, skip=None, bound=BOUND):
         tmp = "%s/filtered-%s.jsonl" % (d, tag)
         with open(after) as f, open(tmp, "w") as g:
             for x in f:
-                y = list(items([json.loads(x)]))
+                z = json.loads(x)
+                y = list(items([z]))
+                if z.get("kind") in ("retired_object", "retired_collection"):
+                    y = [{"kind": "retired", "pool": int(z["pool"]) if "pool" in z else int(z["pgid"].split(".")[0]),
+                          "oid": z.get("name", ""), "group": "-"}]
                 if not (y and skip(y[0])):
                     g.write(x)
         late = [x for x in js(tmp)["late"]]
@@ -352,10 +362,14 @@ def analyze(d, tags, pids, policy_fixed):
             sc = lines(d, g, o)
             H = [x["h"] for x in sc if x.get("kind") == "rv_clock"][0]
             trg = {p: [parse_trigger(t) for t in dyn_state(sc, p)[0]] for p in pids}
+            # every pool's extensions are exempt from the late check, also those of earlier scenarios'
+            # pools on this cluster; only this scenario's pools are judged for their extensions
+            alltrg = {p: [parse_trigger(t) for t in dyn_state(sc, p)[0]] for p in dyn_pools(sc)}
             its = [i for i in items(sc) if i["pool"] in trg]
-            held = {(i["pool"], i["oid"]) for i in its if extension(i, trg[i["pool"]])}
+            held = {(i["pool"], i["oid"]) for i in items(sc) if i["pool"] in alltrg and extension(i, alltrg[i["pool"]])}
+            wide = {p for p, ts in alltrg.items() if any(t["group"] == "*" and t["granted"] for t in ts)}
             r = rcexpiry(policy_fixed[g], last[o][0] if o in last else None, f, d, "%s-%d" % (g, o),
-                         lambda i: (i["pool"], i["oid"]) in held)
+                         lambda i: (i["pool"], i["oid"]) in held or (i["kind"] == "retired" and i["pool"] in wide))
             late = sum(1 for i in its if extension(i, trg[i["pool"]]) and
                        i["vt"] + (extension(i, trg[i["pool"]]) + BOUND) * NS < H)
             gone = 0
