@@ -154,3 +154,5 @@ Vlad decided the open question above, and went further than my proposal: **a gro
 **A gap in d05's baseline:** 128 of its 304 copies were in no scan that counts. d05 mostly scans only the OSD it kills, and several records expired between scans. They are "never seen", so the client-side check says nothing about them. d05 now also scans osd.5 three times. On the dyn build the extended entries remain until the last scans.
 
 **d01/d02: aborted before any attack.** `bg.py` kept its paused images open, so `rbd rm` refused (rc 16). It now closes them. The partial slot is kept as `slot1-aborted`, and the rerun is queued after the other baselines.
+
+**d04, d10, d11, fstrim and snapshot rotation: the baseline runs through** (`results/dyn/reports-base-20261220T031636Z/`). No client errors, 0 early, 0 late, every fsck clean. As expected of fixed windows, no object of any image was recoverable once they had passed. Each write pattern ran for one w per stage here, not for a full L, so this validates the script and not the long histories.
