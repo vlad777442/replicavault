@@ -3,8 +3,9 @@
 
   py small.py setup DIR [--baseline]     the pools; they age while d01/d02 run
   py small.py run DIR [d05 d06 ...]      results in DIR/<scenario>/
+  py small.py judge DIR/<scenario>       judge again from its saved files (no cluster needed)
 --baseline: 8fa1b44 with fixed windows; the same steps, without triggers."""
-import random, threading
+import glob, random, threading
 import rados as _rados, rbd as _rbd
 from dynlib import *
 
@@ -50,17 +51,34 @@ class Run:
             log("  %s: %s" % (k, "ok" if v else "FAIL"))
 
     def finish(self, pools, bursts=()):
+        """saves everything the judgment needs, then judges"""
+        self.res["minutes"] = (time.time() - self.t0) / 60
+        self.res["cluster_log"] = cluster_log(self.t0)[:200]
+        json.dump({"st": self.st, "tags": self.tags, "pol": self.pol, "res": self.res, "pools": list(pools), "bursts": list(bursts)},
+                  open(self.d + "/finish.json", "w"))
+        return self.conclude(pools, bursts)
+
+    @classmethod
+    def load(cls, d):
+        f = json.load(open(d + "/finish.json"))
+        r = cls.__new__(cls)
+        r.d, r.st, r.base, r.tags, r.pol, r.res = d, f["st"], f["st"]["baseline"], f["tags"], f["pol"], f["res"]
+        return r, f["pools"], f["bursts"]
+
+    def conclude(self, pools, bursts):
         pids = [self.pid(p) for p in pools]
         a = analyze(self.d, self.tags, pids, self.pol)
         self.res["analysis"] = a
         self.check(no_fixed_mode_early=a["fixed_mode_early"] == 0, covered_kept=a["covered_gone_early"] == 0,
                    covered_released_in_bound=a["covered_late"] == 0, others_released_in_bound=a["uncovered_late"] == 0)
+        fs = [x["fsck_rc"] for x in map(json.load, map(open, sorted(glob.glob(self.d + "/probe-*.json")))) if "fsck_rc" in x]
+        self.res["fsck_rc"] = fs
+        if fs or not self.base:
+            self.check(fsck_clean=len(fs) >= len(osds()) and not any(fs))
         for n, (p, names, kind, pol) in enumerate(bursts):
             e = self.early(n, p, names, kind, pol)
             self.res.setdefault("rv_early", []).append(e)
             self.check(**{"rv_early_%d" % n: e["early"] == 0})
-        self.res["cluster_log"] = cluster_log(self.t0)[:200]
-        self.res["minutes"] = (time.time() - self.t0) / 60
         self.res["pass"] = all(self.res["checks"].values())
         early.save(self.res, self.d + "/result.json")
         log(self.res["scenario"], "PASS" if self.res["pass"] else "FAIL", "%.0f min" % self.res["minutes"])
@@ -72,11 +90,7 @@ class Run:
             json.dump(sorted(names), open(b + "-names.json", "w"))
         early.cmd_expect(argparse.Namespace(pool=self.name(p), kind=kind, names=b + "-names.json", nspace="", s0=b + "-s0.json",
                                             s1=b + "-s1.json", policy=pol, retain_policy="both", holders=None, out=b + "-expect.json"))
-        try:
-            early.cmd_judge(argparse.Namespace(expect=b + "-expect.json", dir=self.d, bound=BOUND, out=b + "-early.json"))
-        except SystemExit:
-            pass
-        e = json.load(open(b + "-early.json"))
+        e = judge_early(b + "-expect.json", self.d, b + "-early.json")
         return {k: e[k] for k in ("kind", "counts", "early", "never_seen", "presence_margin_max_s")}
 
     # ---- destruction, logged by the client
@@ -201,6 +215,7 @@ def d05(r):
     for o in O[:5]:                                  # a trigger is active and stored
         r.probe("k%d" % o, sig="KILL", only=[o])
         kills.append(time.time())
+    r.probe("k%d" % O[5], only=[O[5]])               # not killed; its records are to be seen too
     bursts, parts = [b0], []
     for j, o in enumerate(O[:5], 1):                 # a burst cut by a kill, under the threshold
         i = "x%d" % j
@@ -222,6 +237,8 @@ def d05(r):
         parts.append({"osd": o, "image": i, "need": need, "live": live, "kill": rec["stop_begin"], "before": a, "after": c, "objs": objs,
                       "off": rec["dump_after"]["vt_ns"] / NS - (rec["dump_after"]["wall0"] + rec["dump_after"]["wall1"]) / 2})
         bursts.append((p, ["%s.%016x" % (r.prefix(p, i), k) for k in sorted({x[1] for x in a + c})], "record", r.cur))
+        if j in (2, 4):
+            r.probe("s%d" % j, only=[O[5]])
         time.sleep(75)
     early.save(parts, r.d + "/parts.json")
     r.probe("after")
@@ -336,7 +353,7 @@ def d07(r):
     r.probe("pre")
     v = {o: early.clock(o)["vt_ns"] / NS for o in O}
     wait_vt({o: x + T1 + BOUND - 120 for o, x in v.items()}, "the fixed windows")
-    r.probe("fixed")
+    r.probe("fixed", fsck=r.base)
     if not r.base:
         wait_vt({o: ws[0][0] + off[o] + WINC - 420 for o in O}, "the incident window, less 7 min")
         r.probe("preinc")
@@ -424,7 +441,7 @@ def d08(r):
         run(C + ["config", "rm", "osd", k], check=False)
     b1, *_ = r.burst(p, "x1")                        # the parameters in force afterwards
     time.sleep(80)
-    r.probe("c")
+    r.probe("c", fsck=True)
     early.save(att, r.d + "/attempts.json")
     r.res["attempts"], r.res["accepted"] = len(att), [x["cmd"] for x in att if x["rc"] == 0]
     r.check(options_unchanged=before == after)
@@ -476,7 +493,7 @@ def d09(r):
     time.sleep(90)
     r.probe("pre")
     wait_vt({o: x + T1 + BOUND + 120 for o, x in v.items()}, "the fixed windows")
-    r.probe("fixed", digests=[r.pid(p) for p in P])
+    r.probe("fixed", digests=[r.pid(p) for p in P], fsck=r.base)
     want = {p: {(o, pg) for pg, a in s0["acting"].items() if pg.split(".")[0] == str(r.pid(p)) for o in a["acting"]} for p in P}
 
     def there(g):
@@ -524,6 +541,9 @@ def main():
     cmd, d = sys.argv[1], os.path.abspath(sys.argv[2])
     if cmd == "setup":
         return setup(d, "--baseline" in sys.argv)
+    if cmd == "judge":
+        r, pools, bursts = Run.load(d)
+        return 0 if r.conclude(pools, bursts) else 1
     st = json.load(open(d + "/state.json"))
     ok = True
     for n in sys.argv[3:] or ["d05", "d06", "d07", "d08", "d09"]:

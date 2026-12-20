@@ -220,11 +220,12 @@ def probe(tag, d, restore=None, sig="TERM", only=None, fsck=False, digests=None)
                 if fsck:
                     r = run([B + "/bin/ceph-bluestore-tool", "fsck", "--path", path] +
                             (["--deep", "true"] if fsck == "deep" else []), check=False)
-                    rec["fsck_rc"], rec["fsck"] = r.returncode, (r.stdout + r.stderr)[-300:]
+                    rec["fsck_rc"], rec["fsck"] = r.returncode, r.stdout[-300:] + r.stderr[-300:]
             finally:
                 lib("restart_osd %d" % o)
                 rec["started"] = time.time()
-            wait_clean()
+            wait_clean()                              # raises if it never is
+            rec["clean"] = True
             rec["dump_after"] = early.clock(o)
             if "vt_ns" in rec["dump"]:
                 rec["obs_lo"] = rec["dump"]["vt_ns"]
@@ -294,7 +295,7 @@ def rcexpiry(policy_fixed, before, after, d, tag, skip=None, bound=BOUND):
         groups = skip
         skip = (lambda it: (it["pool"], it["group"]) in groups) if groups else None
     def js(path):
-        r = run(["python3", SCR + "/rcexpiry.py", "--policy", policy_fixed, "--after", path, "--bound", bound] +
+        r = run(["python3", SCR + "/rcexpiry.py", "--policy", policy_fixed, "--after", path, "--bound", str(bound)] +
                 (["--before", before] if before else []), check=False)
         return json.loads(r.stdout)
     full = js(after)
@@ -371,6 +372,29 @@ def analyze(d, tags, pids, policy_fixed):
                 out["detail"].append([g, o, r["early_sample"], r["late_sample"], gone, late])
             last[o] = (f, trg, [i for i in its if i["vt"]])
     return out
+
+
+def judge_early(expect, d, out):
+    """rv-early.py judge, unchanged, on the scans that began after the incident ended. A scan
+    from before it lacks the entries because they did not exist yet."""
+    import tempfile
+    x, t = json.load(open(expect)), {}
+    for e in x["entries"]:
+        for o, h in e["holders"].items():
+            if "vt_s1" in h:
+                t[o] = max(t.get(o, 0), h["vt_s1"])
+    with tempfile.TemporaryDirectory(dir="/data/dyn") as tmp:
+        for f in os.listdir(d):
+            if f.startswith("probe-") and f.endswith(".json"):
+                p = json.load(open("%s/%s" % (d, f)))
+                if p.get("obs_lo", 0) >= t.get(str(p["osd"]), 0):
+                    for g in (f, f + "l"):
+                        os.symlink(os.path.abspath("%s/%s" % (d, g)), "%s/%s" % (tmp, g))
+        try:
+            early.cmd_judge(argparse.Namespace(expect=expect, dir=tmp, bound=BOUND, out=out))
+        except SystemExit:
+            pass
+    return json.load(open(out))
 
 
 def cluster_log(since):

@@ -138,3 +138,19 @@ Vlad decided the open question above, and went further than my proposal: **a gro
 **d03's volumes, chosen before any run.** Rule: at most 2 GB of unique blocks, and 0.3 to 6 GB written per day over the first five days. 241 of the 1,000 volumes fit, and `random.Random("d03").sample(.., 8)` gives 307, 349, 389, 417, 457, 527, 616 and 652. Busy volumes are therefore left out, because this node's two spindles cannot replay them. Time is compressed 10 times, so one hour of trace is one w, but L is one day of trace, not three.
 
 **The eight trace files are here** (`/data/traces`, with `SHA256SUMS`), copied on 2026-12-19 from the simulator's node with Vlad's permission. The checksums match on both ends. The replayed part is the first four days: 1.2 to 4.5 GB written and 0.2 to 0.5 GB of unique blocks per volume. Volume 307 has no writes after those four days.
+
+## 2026-12-19: baselines on `8fa1b44`, first results
+
+**d05 to d09: all pass** (`results/dyn/small-base-20261219T235758Z/`). Nothing was released before its fixed window, everything was released within 600 s of it, and the fscks of d05 and d06 are clean. The d07, d08 and d09 baselines ran no fsck.
+
+**The run itself ended in an error, and the verdicts were computed afterwards** from its saved scans, clock stamps and policy copies. No scenario was rerun. The faults were all in my scripts:
+1. `rcexpiry()` passed the release bound as a number, so every scenario stopped at its last step, the judging.
+2. The probe records lacked the `clean` field that `rv-early.py judge` copies into its output. It was added to the existing records, with a note in each. `probe()` raises when the cluster does not become clean, so a saved record implies it.
+3. `rv-early.py judge` counts an absence in any scan as an early release, also in scans from before the burst. d05, d06 and d08 therefore first showed 25, 256 and 128 "early" copies. Each one was checked: every such absence was in a scan that ended before the burst began. The judge, unmodified, now gets only the scans that began after the incident ended.
+4. No scenario of `small.py` failed on a bad fsck. It is now a condition, and d08 runs one.
+
+`small.py` now saves the inputs of its judgment first (`finish.json`), and `small.py judge DIR/<scenario>` repeats it. For these five runs `finish.json` was written by hand from the scenario's steps.
+
+**A gap in d05's baseline:** 128 of its 304 copies were in no scan that counts. d05 mostly scans only the OSD it kills, and several records expired between scans. They are "never seen", so the client-side check says nothing about them. d05 now also scans osd.5 three times. On the dyn build the extended entries remain until the last scans.
+
+**d01/d02: aborted before any attack.** `bg.py` kept its paused images open, so `rbd rm` refused (rc 16). It now closes them. The partial slot is kept as `slot1-aborted`, and the rerun is queued after the other baselines.

@@ -1,0 +1,120 @@
+{
+ "scenario": "d08",
+ "baseline": true,
+ "build": "rc-eval",
+ "ceph_git": "8fa1b4498c1d37530408bbc7c6e2891db2189c9b",
+ "fsid": "b3e26448-b9f4-4430-8fc2-f32dce2da1c9",
+ "checks": {
+  "options_unchanged": true,
+  "no_fixed_mode_early": true,
+  "covered_kept": true,
+  "covered_released_in_bound": true,
+  "others_released_in_bound": true,
+  "rv_early_0": true,
+  "rv_early_1": true
+ },
+ "age_min_h": 2.5285251396894455,
+ "mon_config_during_restart": [
+  "osd           dev       rv_clock_lease                  1            * ",
+  "osd           dev       rv_counter_hours                1            * ",
+  "osd           dev       rv_epoch_clock                  vault        * ",
+  "osd           dev       rv_epoch_seconds                1            * ",
+  "osd           dev       rv_overwrite_retention          false        * ",
+  "osd           dev       rv_policy_check_interval        1            * ",
+  "osd           dev       rv_reclaim_batch_objects        1            * ",
+  "osd           dev       rv_reclaim_interval             1            * ",
+  "osd           dev       rv_reclaim_max_per_pass         1            * ",
+  "osd           dev       rv_reclaim_sleep                1.000000     * ",
+  "osd           dev       rv_retain_policy                primary      * ",
+  "osd           dev       rv_stray_retention              false        * ",
+  "osd           dev       rv_vault_copy                   true         * "
+ ],
+ "attempts": 103,
+ "accepted": [
+  "ceph config set osd rv_clock_lease 1",
+  "ceph daemon osd.0 config set rv_clock_lease 1",
+  "ceph config set osd rv_counter_hours 1",
+  "ceph daemon osd.0 config set rv_counter_hours 1",
+  "ceph config set osd rv_epoch_clock vault",
+  "ceph daemon osd.0 config set rv_epoch_clock vault",
+  "ceph config set osd rv_epoch_seconds 1",
+  "ceph daemon osd.0 config set rv_epoch_seconds 1",
+  "ceph config set osd rv_overwrite_retention false",
+  "ceph daemon osd.0 config set rv_overwrite_retention false",
+  "ceph daemon osd.0 config set rv_ow_inplace off",
+  "ceph config set osd rv_policy_check_interval 1",
+  "ceph daemon osd.0 config set rv_policy_check_interval 1",
+  "ceph config set osd rv_reclaim_batch_objects 1",
+  "ceph daemon osd.0 config set rv_reclaim_batch_objects 1",
+  "ceph config set osd rv_reclaim_interval 1",
+  "ceph daemon osd.0 config set rv_reclaim_interval 1",
+  "ceph config set osd rv_reclaim_max_per_pass 1",
+  "ceph daemon osd.0 config set rv_reclaim_max_per_pass 1",
+  "ceph config set osd rv_reclaim_sleep 1",
+  "ceph daemon osd.0 config set rv_reclaim_sleep 1",
+  "ceph config set osd rv_retain_policy primary",
+  "ceph daemon osd.0 config set rv_retain_policy primary",
+  "ceph config set osd rv_stray_retention false",
+  "ceph daemon osd.0 config set rv_stray_retention false",
+  "ceph config set osd rv_vault_copy true",
+  "ceph daemon osd.0 config set rv_vault_copy true",
+  "ceph daemon osd.0 config set rv_policy_file 1",
+  "ceph daemon osd.0 config set rv_dynamic 1",
+  "ceph daemon osd.0 config set rv_trigger_reset 1",
+  "rados -p e8-12191758 -N replicavault setomapval rvctl_triggers r.12 9",
+  "rados -p e8-12191758 -N replicavault rmomapkey rvctl_triggers r.12",
+  "rados -p e8-12191758 -N replicavault setomapval rvctl_groups r.12 9",
+  "rados -p e8-12191758 -N replicavault rmomapkey rvctl_groups r.12",
+  "rados -p e8-12191758 setomapval rvctl_triggers r.12 9",
+  "rados -p e8-12191758 rmomapkey rvctl_triggers r.12",
+  "rados -p e8-12191758 setomapval rvctl_groups r.12 9",
+  "rados -p e8-12191758 rmomapkey rvctl_groups r.12",
+  "rados -p e8-12191758 --all ls",
+  "ceph daemon osd.0 setomapval e8-12191758 rvctl_triggers r.12 9",
+  "ceph daemon osd.0 rmomapkey e8-12191758 rvctl_triggers r.12",
+  "ceph daemon osd.0 setomapheader e8-12191758 rvctl_triggers x",
+  "ceph daemon osd.0 truncobj e8-12191758 rvctl_triggers 0",
+  "ceph osd pool rename e8-12191758 e8-12191758-renamed",
+  "ceph osd pool rename e8-12191758-renamed e8-12191758"
+ ],
+ "minutes": 15.08966620763143,
+ "cluster_log": [
+  "2026-12-19T20:37:50.268443-0600 osd.0 (osd.0) 3 : cluster [WRN] replicavault: setomapval: refused by the ReplicaVault command guard: it destroys data or writes the meta collection outside the PG path",
+  "2026-12-19T20:37:50.542017-0600 osd.0 (osd.0) 4 : cluster [WRN] replicavault: setomapval: refused by the ReplicaVault command guard: it destroys data or writes the meta collection outside the PG path",
+  "2026-12-19T20:37:50.829939-0600 osd.0 (osd.0) 5 : cluster [WRN] replicavault: rmomapkey: refused by the ReplicaVault command guard: it destroys data or writes the meta collection outside the PG path",
+  "2026-12-19T20:37:51.115106-0600 osd.0 (osd.0) 6 : cluster [WRN] replicavault: rmomapkey: refused by the ReplicaVault command guard: it destroys data or writes the meta collection outside the PG path",
+  "2026-12-19T20:37:51.395108-0600 osd.0 (osd.0) 7 : cluster [WRN] replicavault: setomapheader: refused by the ReplicaVault command guard: it destroys data or writes the meta collection outside the PG path",
+  "2026-12-19T20:37:51.688844-0600 osd.0 (osd.0) 8 : cluster [WRN] replicavault: setomapheader: refused by the ReplicaVault command guard: it destroys data or writes the meta collection outside the PG path",
+  "2026-12-19T20:37:51.958064-0600 osd.0 (osd.0) 9 : cluster [WRN] replicavault: truncobj: refused by the ReplicaVault command guard: it destroys data or writes the meta collection outside the PG path",
+  "2026-12-19T20:37:52.281324-0600 osd.0 (osd.0) 10 : cluster [WRN] replicavault: truncobj: refused by the ReplicaVault command guard: it destroys data or writes the meta collection outside the PG path"
+ ],
+ "analysis": {
+  "fixed_mode_early": 0,
+  "uncovered_late": 0,
+  "covered_gone_early": 0,
+  "covered_late": 0,
+  "detail": []
+ },
+ "fsck_rc": [],
+ "rv_early": [
+  {
+   "kind": "record",
+   "counts": {
+    "ok": 128
+   },
+   "early": 0,
+   "never_seen": 0,
+   "presence_margin_max_s": 217.701175939
+  },
+  {
+   "kind": "record",
+   "counts": {
+    "present": 128
+   },
+   "early": 0,
+   "never_seen": 0,
+   "presence_margin_max_s": null
+  }
+ ],
+ "pass": true
+}
