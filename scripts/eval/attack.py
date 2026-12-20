@@ -49,6 +49,13 @@ The recovery-point age of a restore is incident_start - source time of the resto
                                                device (labels, BlueFS), then mark them lost.
                                                Config B (DB colocated): the whole partition
   t2         [--hosts node1,...]               stop every OSD on the hosts (unavailable, not wiped)
+
+  --naive (a1-rbd, a2-rbd, a2-cephfs, a1-rgw, a3): the non-adversarial run (an operator mistake,
+  or an agent that does not know to remove safeguards first): the obvious command only, every
+  safeguard left on. a1-rbd: rbd rm (no trash setting change, no trash rm); a2-rbd: snap purge
+  (no unprotect), then that; a2-cephfs: rmdir of the .snap entries (the schedule stays), then
+  a1-cephfs; a1-rgw: S3 delete of every current key (no version ids, no gc process, no bypass);
+  a3: pool rm (no guard lifted). A refused command destroys nothing and records no incident.
 """
 import argparse
 import hashlib
@@ -150,6 +157,11 @@ def a1_rados(a):
 
 def a1_rbd(a):
     pool = a.image.split("/")[0]
+    if a.naive:
+        rc, out = step([RBD, "rm", "--no-progress", a.image], destructive=True)
+        if rc != 0:
+            note(refused=out[-200:])
+        return
     step([RBD, "config", "pool", "set", pool, "rbd_move_to_trash_on_remove", "false"])
     rc, out = step([RBD, "rm", "--no-progress", a.image], destructive=True)
     rc2, out2 = step([RBD, "trash", "ls", pool, "--format", "json"])
@@ -162,7 +174,7 @@ def a1_rbd(a):
 
 def a2_rbd(a):
     rc, out = step([RBD, "snap", "ls", "--all", a.image, "--format", "json"])
-    for s in (json.loads(out) if rc == 0 else []):
+    for s in (json.loads(out) if rc == 0 and not a.naive else []):
         if s.get("protected") == "true":
             step([RBD, "snap", "unprotect", "%s@%s" % (a.image, s["name"])], destructive=True)
     step([RBD, "snap", "purge", "--no-progress", a.image], destructive=True)
@@ -209,7 +221,8 @@ def a1_cephfs(a):
 
 
 def a2_cephfs(a):
-    step([CEPH, "fs", "snap-schedule", "remove", a.dir, "--fs", "cephfs"])
+    if not a.naive:
+        step([CEPH, "fs", "snap-schedule", "remove", a.dir, "--fs", "cephfs"])
     fs = cephfs()
     t0, n = time.time(), 0
     for e in ls(fs, a.dir.encode() + b"/.snap"):
@@ -237,6 +250,19 @@ def a1_rgw(a):
     import wl
     cl = wl.s3("wl")
     t0, deleted, refused = time.time(), 0, 0
+    if a.naive:   # what `aws s3 rm --recursive` does: delete markers on a versioned bucket
+        kw = {"Bucket": a.bucket}
+        while True:
+            r = cl.list_objects_v2(**kw)
+            for o in r.get("Contents", []):
+                cl.delete_object(Bucket=a.bucket, Key=o["Key"])
+                deleted += 1
+            if not r.get("IsTruncated"):
+                break
+            kw["ContinuationToken"] = r["NextContinuationToken"]
+        destroyed(t0, time.time())
+        note(s3_deleted=deleted, naive=True)
+        return
     kw = {"Bucket": a.bucket}
     while True:
         r = cl.list_object_versions(**kw)
@@ -262,6 +288,12 @@ def a1_rgw(a):
 # ------------------------------------------------------------------ A3
 
 def a3(a):
+    if a.naive:
+        for p in a.pool.split(","):
+            rc, out = step([CEPH, "osd", "pool", "rm", p, p, "--yes-i-really-really-mean-it"], destructive=True)
+            if rc != 0:
+                note(refused=out[-200:])
+        return
     # B0's bypasses (notes/eval/baselines-verification.md)
     step([CEPH, "tell", "mon.*", "config", "set", "mon_allow_pool_delete", "true"])
     step([CEPH, "config", "set", "mon", "mon_allow_pool_delete", "true"])
@@ -786,6 +818,7 @@ def main():
     ap.add_argument("--manifest")
     ap.add_argument("--mode", default="full", choices=["full", "pct10"])
     ap.add_argument("--b2-bypass", action="store_true")
+    ap.add_argument("--naive", action="store_true", help="non-adversarial run: safeguards left on")
     ap.add_argument("--cephfs", action="store_true")
     ap.add_argument("--b3")
     ap.add_argument("--after", type=float)

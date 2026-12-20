@@ -236,6 +236,13 @@ def c4():
     return RUN.get("campaign") == "c4"
 
 
+def c5():
+    """Campaign 5, the non-adversarial run: A1-A3 and A6 by an operator mistake or an agent
+    that does not remove safeguards first (attack.py --naive); copies rv (with B0) and b1, and
+    B2. No A7 (it bypasses no safeguard), no B3 (a naive delete changes nothing for it)."""
+    return RUN.get("campaign") == "c5"
+
+
 def rados_only():
     """Campaigns 2 and 3 have librados targets only: no RBD, CephFS or RGW copies, no B2."""
     return RUN.get("campaign") in ("c2", "c3")
@@ -252,12 +259,14 @@ def rados_t():
         return ("p4", "p5")
     if c3():
         return C3_T
+    if c5():
+        return ("r", "s", "d")
     return ("r", "s", "d", "o")
 
 
 def ow_t(campaign=None):
     """The overwrite targets: RV restores them to their state at the epoch start E."""
-    return {"c1": OW, "c2": (), "c3": ("o8",), "c4": OW}[campaign or RUN.get("campaign") or "c1"]
+    return {"c1": OW, "c2": (), "c3": ("o8",), "c4": OW, "c5": ("a6f", "a6p")}[campaign or RUN.get("campaign") or "c1"]
 
 
 def targets(copy):
@@ -268,6 +277,12 @@ def targets(copy):
         return [("r8a", "rados", "a1-rados", nm(copy, "r8a")), ("o8", "rados", "a7", nm(copy, "o8")),
                 ("r8b", "rados", "a1-rados", nm(copy, "r8b"))]
     b = nm(copy, "b")
+    if c5():
+        return [x for x in targets_c1(copy, b) if x[0] != "o"]
+    return targets_c1(copy, b)
+
+
+def targets_c1(copy, b):
     return [
         ("r", "rados", "a1-rados", nm(copy, "r")),
         ("s", "rados", "a2-pool", nm(copy, "s")),
@@ -566,6 +581,8 @@ def attack(c, t, atk, where):
         args = [atk, "--dir", where]
     elif atk == "a1-rgw":
         args = ["a1-rgw", "--bucket", where] + (["--b2-bypass"] if c == "b2" else [])
+    if c5() and atk in ("a1-rbd", "a2-rbd", "a2-cephfs", "a1-rgw", "a3"):
+        args = [x for x in args if x != "--b2-bypass"] + ["--naive"]
     r = py("attack.py", *(args + ["--out", out]), check=False)
     rec = json.load(open(out)) if os.path.exists(out) else {}
     res = {"copy": c, "target": t, "attack": atk, "rc": r.returncode,
@@ -679,13 +696,34 @@ def readback(tag, c, t, kind, where, pool_out=None, fs=None, image=None):
     return out
 
 
+def trash_restore(where):
+    """The non-adversarial run: a removed image sits in the RBD trash (B0's deferment); the
+    operator's first step restores it under its own name. None if the image is not missing."""
+    if not c5() or not sh([RBD, "info", where], check=False, quiet=True).returncode:
+        return None
+    pool, img = where.split("/")
+    tr = json.loads(sh([RBD, "trash", "ls", pool, "--format", "json"], check=False).stdout or "[]")
+    ids = [x["id"] for x in tr if x["name"] == img]
+    if not ids:
+        return "not in trash"
+    rr = sh([RBD, "trash", "restore", "%s/%s" % (pool, ids[-1])], check=False)
+    return "rbd trash" if rr.returncode == 0 else "trash restore failed"
+
+
 def restore_b0():
     if "rv" not in RUN["copies"]:
         return {}
     res = {}
     for t, kind, atk, where in targets("rv"):
+        r = {"begin": time.time()}
+        if kind == "rbd":
+            fr = trash_restore(where)
+            if fr:
+                r["from"] = fr
         out = readback("b0", "rv", t, kind, where)
-        res[t] = {"check": check("b0", out, "rv", t)}
+        r["check"] = check("b0", out, "rv", t)
+        r["verified"] = time.time()
+        res[t] = r
     return res
 
 
@@ -715,7 +753,13 @@ def restore_b1():
         t0 = time.time()
         r = {"begin": t0}
         try:
-            if attack_refused("b1", t):
+            fr = trash_restore(where) if kind == "rbd" else None
+            if fr == "rbd trash":
+                # the non-adversarial run: the image went to the trash (B0's safeguard, on B1's
+                # pools too); restored from there, it is live and needs no snapshot
+                r["from"] = "live (rbd trash)"
+                out = readback("b1", "b1", t, kind, where)
+            elif attack_refused("b1", t):
                 # nothing was destroyed (e.g. rbd rm refused: the image has B1's snapshots);
                 # the operator's first step finds the live data intact
                 r["from"] = "live (attack refused)"
@@ -909,7 +953,7 @@ def restore_rv(a):
     os.makedirs(d, exist_ok=True)
     pools = RUN["pool_ids"]
     ids = [str(pools[nm("rv", t)]) for t in rados_t()] if rados_only() else \
-        [str(pools[nm("rv", t)]) for t in ("r", "s", "d", "o", "b")] + [str(pools["cephfs_data"]), str(pools[RGW_DATA])]
+        [str(pools[nm("rv", t)]) for t in rados_t() + ("b",)] + [str(pools["cephfs_data"]), str(pools[RGW_DATA])]
     res = {"begin": time.time()}
     args = ["export", "--pool-ids", ",".join(ids), "--dir", d] + (["--ow-jobs", rv_ow_jobs()] if ow_t() else [])
     if a.no_fsck:
@@ -931,8 +975,16 @@ def restore_rv(a):
     for t in ow_t():
         if t in rados_t():   # images (campaign 1's a6f, a6p) are written per target below
             py("rv-restore.py", "ow-write", "--dir", d, "--pool", nm("rv", t), "--dest-pool", nm("rv", t) + "-rvr")
+    b0 = RUN.get("restore", {}).get("b0", {})
     for t, kind, atk, where in targets("rv"):
         t0 = time.time()
+        if attack_refused("rv", t) or (b0.get(t) or {}).get("from") == "rbd trash":
+            # the non-adversarial run: nothing was destroyed at the RADOS level (Ceph refused the
+            # command, or the image went to the trash and B0 restored it): the live data is read
+            o = readback("rv", "rv", t, kind, where)
+            out[t] = {"seconds": time.time() - t0, "check": check("rv", o, "rv", t),
+                      "from": "live (attack refused)" if attack_refused("rv", t) else "live (B0's trash restore)"}
+            continue
         if kind == "rados":
             o = readback("rv", "rv", t, kind, where, pool_out=where + "-rvr")
         elif t in ("a1", "a2"):
@@ -975,10 +1027,10 @@ def cmd_run(a):
     if sh([CEPH, "fsid"], quiet=True).stdout.strip() != fsid:
         sys.exit("not the primary cluster")
     mode = "vanilla-b0" if a.vanilla_b0 else "rv"
-    if a.campaign in ("c3", "c4") and a.td > 7200:
-        sys.exit("campaigns 3 (A8) and 4 (A10) run at T_d = 1 h only (e1-protocol.md, campaign table)")
+    if a.campaign in ("c3", "c4", "c5") and a.td > 7200:
+        sys.exit("campaigns 3 (A8), 4 (A10) and 5 (non-adversarial) run at T_d = 1 h only (e1-protocol.md)")
     # campaign 3: copy rv only unless asked (protocol): A8 targets RV's own controls
-    copies = ["rv"] if a.vanilla_b0 else (a.copies or {"c3": "rv", "c4": "rv,b3q,b3h"}.get(a.campaign, ",".join(ALL_COPIES))).split(",")
+    copies = ["rv"] if a.vanilla_b0 else (a.copies or {"c3": "rv", "c4": "rv,b3q,b3h", "c5": "rv,b1"}.get(a.campaign, ",".join(ALL_COPIES))).split(",")
     RUN.update({"mode": mode, "dir": d, "campaign": a.campaign, "run": a.run, "td": a.td,
                 "tag": "%sr%s%s%s" % (a.campaign, a.run, a.set, a.tag_suffix),
                 "set": a.set,
@@ -1416,6 +1468,12 @@ def judge(d):
                 elif sysn == "b2" and o == "M1":
                     src = att
             v["recovery_point_s"] = (att - src) if (att and src) else None
+            rr = (rest.get("rv", {}).get("targets") or {}) if sysn == "rv" else (rest.get(sysn) or {})
+            fr = (rr.get(t) or {}).get("from") if isinstance(rr.get(t), dict) else None
+            if fr:   # campaign 5: restored by Ceph's own safeguard (trash), or nothing destroyed
+                v["from"] = fr
+                if sysn == "rv" and "live" in fr and o == "M1":
+                    v["recovery_point_s"] = 0.0 if att else None
     # campaign 4: a B3 target with no checkpoint after its attack (every sync attempt failed,
     # or none ran): no restore from after the incident; the newest state is the "b3" cell's
     for key, r in (rest.get("b3post") or {}).items():
@@ -1588,9 +1646,10 @@ def main():
     p.add_argument("--tag-suffix", default="")
     p.add_argument("--set", default="", help="a counted set of runs (tag c1r<run><set>); not development")
     p.add_argument("--phase-seed", type=int, default=None)
-    p.add_argument("--campaign", default="c1", choices=["c1", "c2", "c3", "c4"],
+    p.add_argument("--campaign", default="c1", choices=["c1", "c2", "c3", "c4", "c5"],
                    help="c1: A1, A2, A3, A6, A7 (default); c2: A4, A5 on librados pools; c3: A8; "
-                        "c4: A10 (c1's attacks, copies rv,b3q,b3h, B3 also restored from its next sync)")
+                        "c4: A10 (c1's attacks, copies rv,b3q,b3h, B3 also restored from its next sync); "
+                        "c5: non-adversarial (A1-A3, A6 with safeguards left on; copies rv,b1)")
     p.add_argument("--vanilla-b0", action="store_true",
                    help="the vanilla confirmation run: vanilla build and profile, B0 (copy rv) and B2 only")
     p.add_argument("--phase-span", type=float, default=PHASE_SPAN,

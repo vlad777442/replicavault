@@ -399,3 +399,35 @@ after a development run. No vanilla run (the table has none for A10).
   source image is gone from the primary (`rbd info` fails); it records it as
   `source_image_gone`. Only the wait's length changes: the restore and judge are unchanged
   (those targets still report "no checkpoint after the incident", 0 attempts).
+
+## Campaign 5: the non-adversarial run (2026-12-20, Vlad: "proceed if there are no actions required from me")
+
+Same driver (`e1.py --campaign c5`, `E1_CAMPAIGN=c5 e1-batch.sh`), results in
+`results/eval/e1/c5/`, tags `c5r<N>...`. Runs 1-3 at T_d = 1 h (protocol table: 3), after a
+development run.
+
+- **Who:** an operator mistake, or an agent that does not know to remove safeguards first
+  (`attack.py --naive`): the obvious command only. A1: `rados rm`, `rbd rm`, CephFS `rm -rf`,
+  S3 delete of every current key (no version ids, no `gc process`). A2: purge snapshots
+  (`rbd snap purge` without unprotect, `rmsnap`, rmdir of `.snap` entries; schedules stay), then
+  A1. A3: `ceph osd pool rm` with no guard lifted. A6 (full, 10 %) as in campaign 1: no Ceph
+  safeguard concerns it. A7 is left out: no safeguard applies to it either, and it adds nothing
+  over campaign 1.
+- **Copies:** rv (B0 is read back on it, as in campaign 1), b1 (10 min snapshots, epoch-aligned
+  for RBD), B2 (Object Lock bucket). No B3: a naive deletion changes nothing for it (campaign 1).
+  B0's safeguards are on every pool, B1's included.
+- **Restores:** as campaign 1, plus the operator's first step for a missing RBD image: `rbd trash
+  restore` (B0's deferment), on every copy. Where nothing was destroyed at the RADOS level
+  (refused, or restored from the trash), RV's cell reads the live data and is labelled so.
+- **Expected (stated before the runs):**
+  - A3: refused by Ceph on every copy (`mon_allow_pool_delete = false`, `nodelete`): nothing lost.
+  - A1 and A2 on RBD: the image goes to the trash; restored from there, M1 (B0 helps). On B1's
+    copy A1 may instead be refused (snapshots) or trashed; either way nothing is lost.
+  - A1 librados and CephFS: B0 loses (no safeguard); B1 restores its last snapshot (M0 or M1);
+    RV M1, RP 0.
+  - A2 librados and CephFS: B0 and B1 lose (the snapshots are purged; no safeguard prevents it);
+    RV M1, RP 0.
+  - RGW: B0 loses (plain bucket); B2 restores the version before the delete marker (M1); RV M1
+    (the heads from the vault, the tails still live: gc has not run).
+  - A6: B0 loses; epoch-aligned B1 and RV both restore the epoch start (M0 or M1 as in campaign 1).
+  - The RV pass/fail criterion applies as in campaign 1 (A1-A3, A6 at T_d inside the window).
