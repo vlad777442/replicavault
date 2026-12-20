@@ -162,3 +162,13 @@ Vlad decided the open question above, and went further than my proposal: **a gro
 **d01 and d02: the baseline passes** (`results/dyn/d0102-base-20261219T232736Z/slot1/`). The encryption took 113 s and destroyed 907 objects; the `rbd rm` took 1 s and removed 908. All copies (1,814 and 1,816) were there before the windows ended, and the sample of 48 objects per image was restorable from every holder. After the windows none was left, none had gone early, and only the image's untouched objects (117 and 116 of 1,024) still matched. This baseline ran no fsck.
 
 **Every baseline has now passed**, so the dyn build `3992907` goes on the cluster. Order: all pools are created first and age together, then d01/d02, d05 to d09, the report-only scenarios, d03 with eligibility at L, and d03 with eligibility at 0, one after the other.
+
+## 2026-12-20: d01 and d02 pass on the dyn build (`3992907`)
+
+`results/dyn/d0102-20261220T063102Z/`: three runs of each, all pass.
+- **Triggers:** on every OSD that holds the image, in all six runs. d01: at most 16.8 s after the client's own writes crossed the threshold. d02: at most 14.7 s after the `rbd rm` began. The bound is 60 s. No other image's group triggered.
+- **Extension:** all 1,814 (d01) and 1,816 (d02) copies were still there after the fixed windows and shortly before the incident window ended, and none was left after it. On the baseline none outlived the fixed windows.
+- **Contents:** after the fixed windows, all 1,024 objects of every attacked image could be restored from each holder alone, equal to the client's checksums. On the baseline 117 and 116 matched.
+- **Lengthen-only:** 0 early releases. Entries of other images went within the bound. Every fsck after the last probe is clean.
+- **Ages at the attack:** 3.1 to 7.4 h, against the 2.4 h that the rule requires.
+- **The threshold is high on a busy image.** With a background of 0.5 % per w, k = 30 puts it at 16 to 18 % of the image's live bytes within one w (table in each `result.json`, `crossing`). Entries from before the trigger are extended too, so a fast attack loses nothing, but an encryption slower than that in every w would not trigger.
