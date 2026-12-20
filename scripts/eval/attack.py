@@ -93,6 +93,13 @@ def step(cmd, destructive=False, check=False, timeout=600, input=None, quiet=Fal
     return rc, out
 
 
+def ssh(host):
+    """ssh to root@host. Under sudo, as the invoking user (root on node0 has no known_hosts;
+    e1.py's sh() does the same): c6 dev r1's first T1 failed at the first stop."""
+    pre = ["sudo", "-u", os.environ["SUDO_USER"], "-H"] if os.geteuid() == 0 and os.environ.get("SUDO_USER") else []
+    return pre + ["ssh", "-o", "BatchMode=yes", "root@" + host]
+
+
 def note(**kw):
     STEPS.append({"t0": time.time(), "note": kw})
 
@@ -756,7 +763,7 @@ def a10_wait(a):
     key = {"rbd": "image", "rgw": "bucket", "rados": "pool", "cephfs": "dir"}[kind]
     end = time.time() + a.timeout
     while time.time() < end:
-        p = subprocess.run(["ssh", "-o", "BatchMode=yes", "root@node5", "cat " + log], capture_output=True, text=True)
+        p = subprocess.run(ssh("node5") + ["cat " + log], capture_output=True, text=True)
         rs = [json.loads(l) for l in p.stdout.splitlines() if l.strip()]
         new = [r for r in rs if r.get(key) == target and r.get("ok") and r["source_time"] > a.after]
         if new:
@@ -781,14 +788,18 @@ def t1(a):
     note(host=a.host, osds=osds)
     step([CEPH, "osd", "set", "noout"])
     for o in osds:
-        step(["ssh", "-o", "BatchMode=yes", "root@" + a.host, "systemctl stop rv-ceph@osd.%d" % o], destructive=True)
+        rc, out = step(ssh(a.host) + ["systemctl stop rv-ceph@osd.%d" % o], destructive=True)
+        if rc:
+            # never wipe or declare lost an OSD that may still be running
+            step([CEPH, "osd", "unset", "noout"])
+            raise RuntimeError("t1: stopping osd.%d on %s failed (%d): %s" % (o, a.host, rc, out[-200:]))
     for o in osds:
         d = "/var/lib/ceph/osd/ceph-%d" % o
         script = ("set -e; B=$(readlink -f %s/block); DB=$(readlink -f %s/block.db 2>/dev/null || true); "
                   "if [ -n \"$DB\" ]; then dd if=/dev/zero of=$DB bs=4M oflag=direct status=none || true; "
                   "dd if=/dev/zero of=$B bs=4M count=4096 oflag=direct status=none; "
                   "else dd if=/dev/zero of=$B bs=4M oflag=direct status=none || true; fi; echo $B $DB") % (d, d)
-        step(["ssh", "-o", "BatchMode=yes", "root@" + a.host, script], destructive=True, timeout=7200)
+        step(ssh(a.host) + [script], destructive=True, check=True, timeout=7200)
     for o in osds:
         step([CEPH, "osd", "lost", str(o), "--yes-i-really-mean-it"], destructive=True)
     step([CEPH, "osd", "unset", "noout"])
@@ -797,7 +808,7 @@ def t1(a):
 def t2(a):
     hosts = a.hosts.split(",")
     for h in hosts:
-        step(["ssh", "-o", "BatchMode=yes", "root@" + h, "systemctl stop 'rv-ceph@osd.*'"], destructive=True)
+        step(ssh(h) + ["systemctl stop 'rv-ceph@osd.*'"], destructive=True, check=True)
     note(hosts=hosts)
 
 
