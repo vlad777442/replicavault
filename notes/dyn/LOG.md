@@ -214,3 +214,17 @@ Now every pool's stored extensions are exempt from the late check, retired objec
   - **trimmed:** a guest discarding half its image is counted as destroying half the image, and it triggers. A real `fstrim` after a large deletion would do the same. Its effect is a longer hold on the discarded data and one warning, never a shorter one.
   - **rotated:** the compressed schedule made this one fire. Ten rotations in 10 min put about 5 % of the image per w into snapshot trims. At real scale that is a snapshot every 10 min, each changing 0.8 %. Hourly snapshots with 0.8 % change per hour stay under 3 % per w.
 - Warnings: one per (OSD, group) triggered. The periodic summary listed the active triggers.
+
+## 2026-12-21: d03 with eligibility at L (144 min) on the dyn build (report only)
+
+`results/dyn/d03-L-20261220T063102Z/d03/`. 9.6 h of replay at ×10, so about 4 trace days. Every check passes: nothing left before its fixed-mode expiry, nothing late, fsck clean on all 6 OSDs. Replay was at most 22 s behind the trace.
+
+| images | with a trigger | when |
+|---|---|---|
+| old (aged L, idle) | 8 of 8 | 7 within 0.7 to 23 min of the replay's start; v652 on one OSD at 23.7 min, on the other five at 345 min |
+| young (created during the run) | 1 of 8 | young652, on all 6 OSDs at 345 min after its creation |
+
+**The old images' result is a fault in my scenario, not a measure of the rule.** `d03.py` aged the old images idle for L, so every one of them had a history of zeros (median 0) on becoming eligible. The first trace hour that overwrote more than 3 % of what an OSD held then triggered, as the rule says it should (every cause shows `median=0`). A real image that has been in use for L has its own workload as its history. Triggers stay active until root clears them, so these 7 early triggers hide whatever the rule would have done later on those images.
+**The young images are the fair measure.** Each one's history is its own install write and replay for one L before it became eligible: exactly what an old image with real history would have. 7 of 8 never triggered. **young652** triggered at 345 min, about trace hour 57. There, v652's trace destroys 60 to 66 MB per OSD in one hour against a median of 0.7 to 1.4 MB, which is 40 to 90 times its median. **old652** triggered at the same trace hour on the five OSDs where it hadn't already. So this is a real burst in the trace, and rule (b) flags it, a false trigger in the simulator's sense. 1 of 8 volumes (12 %) can be compared with the simulator's 8 to 9 % of never-attacked volumes, but on 8 volumes and about 2.5 eligible trace days that is only a rough comparison.
+
+I am not re-running the old images with a warm history. It would take another 10 h, and the young images already answer that question. Vlad can ask for it. The comparison run (eligibility 0) started at 04:45 with the same script. Its old images will repeat the idle-history effect. Its young images give the number Vlad asked for.
