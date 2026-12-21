@@ -290,3 +290,21 @@ All of these are rule (b) with k = 30 and w = 1 h; L = 3 d and L = 7 d perform t
     - Young deletes are 90–94 % of deletes in 045 and 058. Their recovery point is uniform below E (median 30 min, p95 56–57 min at E = 60), where today's rule gives 0.
   - **Alibaba:** unchanged by construction (no deletes). For image deletion, the bound on the lost share is a mean of 0.3 % at E = 60 and 6.1 % at E = 24 h.
   - **Finding:** at E ≤ 60 min, GC's 2-hour delay means the OSD never sees an RGW tail as young. Most of the RGW saving needs request-time knowledge from RGW.
+
+## 2026-12-21: S6 prepared (`sim/s6/`); the evaluation session runs it
+
+- **Vlad's settings:** `rc-eval` `8fa1b44`, `rv-full-wallep`, config A, epoch 600 s, windows 48 h; a 3 h slice at real speed; a librbd replayer from `scripts/dyn/d03.py` (branch `dyn`); full pre-fill; the prediction committed before the run; 10 % target. The evaluation session runs S6 and returns the results, so this session never logs in to the cluster.
+- **S6 validates retained bytes and records, not release** (SIM_REPORT §3).
+- **Slice, by a rule fixed before any candidate was seen** (`pick_slice.py`; the rule is in `s6/README.md`). `slicescan` covered 136,623 windows of 983 volumes; 17 volumes with split files over 1.5 GB (more than 125 M writes) were left out as too busy. 192 windows in 5 volumes pass. The seeded draw gave volume 132, day 27, 21:00–24:00.
+- **Original timestamps:** the split files keep whole seconds and whole blocks, so the slice was cut from the raw archive again (`rawslice.cc`).
+- **Two settings d03 leaves at their defaults matter here.** librbd's write-around cache acknowledges a write before the OSDs have it, and its `simple` scheduler merges writes in flight. The S6 replayer turns both off, so that the logged times bound when the OSDs applied each write.
+- **Two corrections to earlier work of mine:**
+  - **The RGW add-on's draft was wrong.** With all four PUTs in one epoch, version 1's head was created in that epoch, and nothing of it is retained. Version 1 is now written one epoch earlier.
+  - **MODEL §11, item 2, refined.** A PUT over an existing key removes and recreates the head in one op. Retained bytes are as modelled; there are extra empty records, one per PUT.
+- **Checks, all without the evaluation's cluster:**
+  - the S6 model equals `slicescan` on the slice, and equals `blksim` and a byte map on synthetic writes;
+  - `run_s6.py` runs every step, a failed scan with its resume, and `cleanup` on a simulated cluster. This found a bug in `cleanup` that would have left the 48 h policy in place;
+  - `replay.py` ran against real librbd on a throwaway vanilla 19.2.3 cluster on this host (Ubuntu's packages, unpacked and not installed; loopback only; removed afterwards). 2,500 writes were each issued within 0.6 ms of their time and logged once, and the image read back byte for byte;
+  - `rgw_check.py write` ran against a real RGW 19.2.3 there: 15 tails per version, 45 in GC, 16 objects left.
+- **Not tested before the run:** the real build's records, the scan over ssh, and the policy change on real hosts.
+- **Prediction, committed before the run:** per copy 2,154 records and 6,704,910,336 bytes, over 19 epochs (`s6/prediction.tsv`). The cut slice equals the split file's writes, 54,596 of 54,596.

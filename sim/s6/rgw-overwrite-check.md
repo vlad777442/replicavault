@@ -1,5 +1,7 @@
 # S6 add-on: one large-object RGW overwrite (draft; runs inside the S6 slot)
 
+> **Superseded by `rgw_check.py` (2026-12-21), which corrects two errors below.** (1) If all four PUTs fall in one epoch, version 1's head was created in that epoch, and nothing of it is retained. Version 1 must be written in an earlier epoch. (2) Each overwriting PUT also leaves an empty record, because it recreates the head (MODEL §11).
+
 **Purpose:** confirm MODEL §11 on the rc build. A large object PUT repeatedly within one epoch leaves:
 - one epoch record for its head;
 - every replaced version's tails, as vault entries from their GC removal.

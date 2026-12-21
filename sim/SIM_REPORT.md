@@ -1,6 +1,6 @@
 # ReplicaVault trace simulator: report (S7)
 
-**Status: draft, 2026-12-11.** Everything except §3 (S6, the validation against the cluster) is final for review. S6 waits for a cluster slot that Vlad will give once the evaluation session reports E1 config A complete. Until §3 is filled in, **no number in this report has been checked against the real system.** The model's rules come from the reports and code it cites, but how closely they match the running system is not yet measured.
+**Status: draft, 2026-12-11.** Everything except §3 (S6, the validation against the cluster) is final for review. S6 is prepared (`sim/s6/`), and the evaluation session runs it on its cluster (2026-12-21). Until §3 is filled in, **no number in this report has been checked against the real system.** The model's rules come from the reports and code it cites, but how closely they match the running system is not yet measured.
 
 Sources: `sim/TRACES.md` (traces), `sim/MODEL.md` (model; §-numbers below are MODEL's unless stated), `sim/LOG.md` (run log), `sim/results/` (derived results), `sim/figures/` (figures). RC = `results/rc/RC_REPORT.md`, OW = `results/ow/OW_REPORT.md`, P5 = proposal revision 5, PLAN = `notes/eval/plan.md` (all on `main`).
 
@@ -92,30 +92,38 @@ All are listed in `MODEL.md` §7. The ones that move numbers:
 
 ---
 
-## 3. Validation against the cluster (S6): **placeholder**
+## 3. Validation against the cluster (S6): **prepared, not run**
 
-**Not run.** S6 needs half a day of cluster time on the rc build. It is scheduled after the evaluation's campaign 3 and before the redeploy for E2 (Vlad, 2026-12-13). The evaluation session hands over the cluster, and Vlad confirms the start. No command has been run against the cluster.
+**Not run yet.** The evaluation session runs S6 on its cluster, in the slot after campaign 3 and before the redeploy for E2 (Vlad, 2026-12-13 and 12-21), and returns the results. Tools, slice and instructions: `sim/s6/` (`README.md`).
 
-**Plan** (CLAUDE-sim S6):
-1. **Replay** a 2–4 hour slice of one Alibaba volume onto an RBD image on the rc build, with a short epoch, using fio's iolog replay or a small librbd replayer.
-   - The volume and slice will be chosen before the run, from `sim/results/s3/pervol/alibaba-warm.tsv`: a volume with a high overwrite share and enough writes to fill the window in the slice.
-2. **Measure** vault bytes and record counts from the disk scan.
-3. **Simulate** the same slice with `blksim` and `blkpost`, using the same epoch, window and start state (the image is freshly written, so the slice runs in `lower` mode, or after a pre-fill).
-4. **Report** the difference. The target is agreement within 10 %. If the two disagree, the model is fixed, not the measurement.
-5. **Calibrate m_rec** (metadata bytes per record) from the meta collection's size.
-6. **RGW add-on**, if cheap (Vlad's decision 4): `sim/s6/rgw-overwrite-check.md`, about 15 min.
-   - PUT a 64 MiB key, then 3 more PUTs within one epoch.
-   - Run GC, then scan the disk.
-   - Expected: 1 head overwrite record and 45 tail vault entries (3 × 15 × 4 MiB). This checks MODEL §11 and the cause of direction 9's failure.
+**What it validates, and what it does not.** S6 compares the **bytes and records retained** by the overwrite rule (MODEL §1.1) with the disk. The windows are 48 h, so nothing expires before the scan. **Release is not validated:** expiry times, release throughput and the vault's steady-state size at a window T remain model results. So do delete entries on RBD, since the trace has no deletes.
 
-**To fill in after S6:**
+**Setup:**
+- **System:** build `rc-eval` (`8fa1b44`), profile `rv-full-wallep`, config A, epoch 600 s on the wall clock.
+- **Slice:** 3 h of Alibaba volume 132 (day 27, 21:00–24:00), drawn by a seeded rule fixed beforehand (`sim/s6/README.md`): 54,596 writes, 8.20 GiB written onto 2.79 GiB of distinct blocks, 24 % of it rewritten within its epoch. One volume and one evening: S6 tests the mechanism, not the fleet's mix.
+- **Pre-fill:** every block the slice touches is written before the replay, and the replay starts just after an epoch boundary. This is the `upper` mode's assumption, made true on the cluster.
+- **Replay:** at real speed through librbd, one write per trace write, with librbd's cache and write merging off. Issue and completion times are logged.
 
-| Quantity | Measured | Simulated | Difference |
-|---|---|---|---|
-| vault bytes (primary, retainer) | — | — | — |
-| records | — | — | — |
-| m_rec (bytes per record) | — | (input) | — |
-| RGW: head records / tail entries | — | 1 / 45 | — |
+**Three numbers, per epoch and per copy:**
+1. **predicted** from the trace alone, committed before the run (`sim/s6/prediction.json`);
+2. **simulated** from the logged issue times;
+3. **measured** by the disk scan (`scripts/owrestore.py`), on the primary and on the retainer.
+
+The target is agreement of 2 with 3 within 10 %, for bytes and for records. If they disagree, the model is fixed, not the measurement. Writes in flight at an epoch boundary are flagged, because their epoch is not known.
+
+**Checks made before the run, without the cluster:** on the slice, the S6 model equals `slicescan`, and on synthetic writes it equals `blksim`, record for record and block for block. The replayer was run against librbd 19.2.3 on a local vanilla cluster.
+
+**To fill in after S6** (per copy):
+
+| Quantity | Predicted from the trace | Simulated from the log | Primary | Retainer | Simulated vs measured |
+|---|---|---|---|---|---|
+| retained bytes (4 KiB units) | 6,704,910,336 (6.24 GiB) | — | — | — | — |
+| records | 2,154 | — | — | — | — |
+| (object, epoch) pairs identical | | | — | — | |
+| RGW: head records with data / tail entries | 1 / 45 | (same) | — | — | — |
+
+- **m_rec** (metadata bytes per record): S6 records the OSDs' metadata size before and after the replay. That gives a rough figure at best, because RocksDB compacts in between.
+- **RGW** (`sim/s6/rgw_check.py`): a 64 MiB key is PUT once, then three more times in the next epoch, then GC runs. This checks MODEL §11 and the cause of direction 9's failure.
 
 ---
 
