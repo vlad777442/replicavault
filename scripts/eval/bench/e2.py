@@ -32,7 +32,7 @@ def bench(*args, check=True, timeout=7200):
     return sh([sys.executable, BENCH] + [str(x) for x in args], check=check, timeout=timeout)
 
 
-def deploy(system):
+def deploy(system, interfaces=True):
     build, profile = SYSTEMS[system]
     if not os.path.exists(e1.STATE):
         sh(["bash", CREATE, "A", build, profile], user=True, timeout=3600)
@@ -57,9 +57,10 @@ def deploy(system):
     e1.wait_clean()
     # B3's daemons on node5 still poll the primary of the last E1 run; b3-install.sh starts them again
     e1.node5("systemctl stop b3-scheduler rv-ceph@rbd-mirror.node5", check=False)
-    sh(["bash", os.path.join(DEPLOY, "add-rgw.sh"), "primary"], user=True, timeout=1800)
-    sh(["bash", os.path.join(DEPLOY, "add-cephfs.sh"), "primary"], user=True, timeout=1800)
-    sh(["bash", os.path.join(BASE, "rgw-users.sh")], user=True)
+    if interfaces:
+        sh(["bash", os.path.join(DEPLOY, "add-rgw.sh"), "primary"], user=True, timeout=1800)
+        sh(["bash", os.path.join(DEPLOY, "add-cephfs.sh"), "primary"], user=True, timeout=1800)
+        sh(["bash", os.path.join(BASE, "rgw-users.sh")], user=True)
     sh([CEPH, "balancer", "on"])
     for p, app in POOLS:
         sh([CEPH, "osd", "pool", "create", p, "128"])
@@ -97,8 +98,9 @@ def record():
     e1.save()
 
 
-def fsck_all():
-    """Deep fsck of all OSDs at once, the cluster stopped (one per disk)."""
+def fsck_all(scan=None):
+    """Deep fsck of all OSDs at once, the cluster stopped (one per disk). scan(osds): called while
+    they are still stopped (E3's vault scan); its result is stored under "scan"."""
     osds = {str(o): cj("osd", "find", str(o))["host"] for o in cj("osd", "ls")}
     sh([CEPH, "osd", "set", "noout"])
     for h in sorted(set(osds.values())):
@@ -114,10 +116,11 @@ def fsck_all():
     for o, p in ps.items():
         out = p.communicate()[0]
         res[o] = {"host": osds[o], "rc": p.returncode, "out": out[-400:], "seconds": time.time() - t0}
+    scanned = scan(osds) if scan else None
     for o, h in osds.items():
         on(h, "systemctl reset-failed rv-ceph@osd.%s 2>/dev/null; systemctl start rv-ceph@osd.%s" % (o, o), timeout=900)
     sh([CEPH, "osd", "unset", "noout"])
-    return {"osds": res, "all_clean": all(r["rc"] == 0 for r in res.values()), "clean_after": e1.wait_clean()}
+    return {"scan": scanned, "osds": res, "all_clean": all(r["rc"] == 0 for r in res.values()), "clean_after": e1.wait_clean()}
 
 
 def run_one(a, w, k):
