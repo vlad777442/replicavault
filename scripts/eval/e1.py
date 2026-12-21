@@ -257,6 +257,15 @@ T1_DURABLE_S = 600           # t1d: deleted 10 min before the wipe (both copies 
 T1_AFTER_T2_S = 2100         # t1x: deleted 35 min before the wipe (t1asym: T2 = 30 min passed)
 T2_OUTAGE_S = 600            # t2: the hosts stay unavailable this long
 WINDOWS_SYM, WINDOWS_ASYM = "2h 2h 0", "2h 30m 0"
+# t1asymin (amendment 2026-12-21, Vlad): asymmetric windows, detection inside T2. t1d deleted,
+# node4 wiped 10 min later, freeze at T_d = 20 min (--td 1200); the restores wait until the
+# retainers' T2 deadline plus HOLD_CHECK_S, so the freeze's hold is what keeps their copies.
+T1IN_PGS = 32                # more PGs than the other variants' 8: placement less lumpy
+T1IN_NODE4_PRIMARY = 105     # of 300 objects per target: names chosen so 35 % have their primary on node4
+T1IN_MIN_SHARE = 0.25        # checked before any delete; below it the run stops (fix the setup)
+T2_WINDOW_S = 1800           # the retainer's window in WINDOWS_ASYM
+HOLD_CHECK_S = 180           # three release passes (60 s) past the T2 deadline
+ASYM = ("t1asym", "t1asymin")
 
 
 def rados_only():
@@ -278,7 +287,8 @@ def rados_t():
     if c5():
         return ("r", "s", "d")
     if c6():
-        return {"t1sym": ("t1n", "t1d"), "t1asym": ("t1n", "t1d", "t1x"), "t2": ("t2r",)}[RUN["trust"]]
+        return {"t1sym": ("t1n", "t1d"), "t1asym": ("t1n", "t1d", "t1x"), "t1asymin": ("t1n", "t1d"),
+                "t2": ("t2r",)}[RUN["trust"]]
     return ("r", "s", "d", "o")
 
 
@@ -353,7 +363,7 @@ def setup_cluster(a):
     sh([CEPH, "balancer", "on"])
     for c in RUN["copies"]:
         for t in rados_t():
-            sh([CEPH, "osd", "pool", "create", nm(c, t), "8"])
+            sh([CEPH, "osd", "pool", "create", nm(c, t), str(T1IN_PGS if RUN.get("trust") == "t1asymin" else 8)])
             sh([CEPH, "osd", "pool", "set", nm(c, t), "pg_autoscale_mode", "off"])
             sh([CEPH, "osd", "pool", "application", "enable", nm(c, t), "rados"])
         if rados_only():
@@ -367,6 +377,33 @@ def setup_cluster(a):
     ev("balancer_off")
 
 
+def t1in_names(c, t, where, n):
+    """t1asymin: object names chosen by placement (after balancing, balancer off): the first
+    T1IN_NODE4_PRIMARY names o000000... whose PG's primary is on T1_HOST, then the first others
+    (any placement), n in all. Written as a names file for wl.py rados-write --names-from."""
+    sys.path.insert(0, os.path.join(REPO, "scripts"))
+    import pgmap
+    pool = {p["pool_name"]: p for p in cj("osd", "pool", "ls", "detail")}[where]
+    j = cj("pg", "ls-by-pool", where)
+    acting = {x["pgid"]: x["acting"] for x in (j["pg_stats"] if isinstance(j, dict) else j)}
+    lost = set(int(o) for o in cj("osd", "ls-tree", T1_HOST))
+    want4, want_other = min(T1IN_NODE4_PRIMARY, n), n - min(T1IN_NODE4_PRIMARY, n)
+    on4, other = [], []
+    i = 0
+    while len(on4) < want4 or len(other) < want_other:
+        name = "o%06d" % i
+        prim = (acting.get(pgmap.pg_of(pool["pool_id"], pool["pg_num"], name, "")) or [None])[0]
+        (on4 if prim in lost else other).append(name)
+        i += 1
+        if i > 100000:
+            raise RuntimeError("t1asymin: cannot place %d names with primary on %s" % (want4, T1_HOST))
+    names = on4[:want4] + other[:want_other]
+    out = P("names-%s-%s.json" % (c, t))
+    json.dump({"items": {x: {} for x in names}, "node4_primary": want4, "candidates": i,
+               "pg_num": pool["pg_num"], "lost_osds": sorted(lost)}, open(out, "w"), indent=1)
+    return out
+
+
 def write_workload(a):
     sc = SCALE[a.scale]
     seed = RUN["tag"]
@@ -376,8 +413,11 @@ def write_workload(a):
             s = "%s-%s-%s" % (seed, c, t)
             if kind == "rados":
                 n, size = sc[t]
+                extra = []
+                if RUN.get("trust") == "t1asymin":
+                    extra = ["--names-from", t1in_names(c, t, where, n)]
                 wl("rados-write", "--pool", where, "--prefix", "o", "--count", str(n), "--size", str(size),
-                   "--seed", s, "--out", m0)
+                   "--seed", s, "--out", m0, *extra)
             elif kind == "rbd":
                 pool, img = where.split("/")
                 size, files, big = sc["img"]
@@ -1050,7 +1090,7 @@ def cmd_run(a):
         sys.exit("not the primary cluster")
     mode = "vanilla-b0" if a.vanilla_b0 else "rv"
     if a.campaign == "c6" and a.trust is None:
-        sys.exit("campaign 6 needs --trust t1sym|t1asym|t2")
+        sys.exit("campaign 6 needs --trust t1sym|t1asym|t1asymin|t2")
     if a.campaign in ("c3", "c4", "c5", "c6") and a.td > 7200:
         sys.exit("campaigns 3 (A8), 4 (A10) and 5 (non-adversarial) run at T_d = 1 h only (e1-protocol.md)")
     # campaign 3: copy rv only unless asked (protocol): A8 targets RV's own controls
@@ -1077,7 +1117,7 @@ def cmd_run(a):
                                % (mode, want[0], want[2], want[1], vers["osd"], RUN["profile"]))
         ev("build_checked", build=RUN["build"], profile=RUN["profile"], versions=vers["osd"])
         if c6():   # T1 after T2 needs asymmetric windows from before the first entry
-            RUN["windows"] = set_windows(WINDOWS_ASYM if a.trust == "t1asym" else WINDOWS_SYM)
+            RUN["windows"] = set_windows(WINDOWS_ASYM if a.trust in ASYM else WINDOWS_SYM)
             time.sleep(60)
         write_workload(a)
         RUN["m0_done"] = time.time()
@@ -1293,6 +1333,72 @@ def acting_sets(pools):
     return out
 
 
+def placement_check():
+    """Before any delete: per target, how many objects have their primary (acting rank 0), and
+    their retainer (rank 1), on T1_HOST's OSDs, from RUN["acting"]."""
+    lost = set(int(o) for o in cj("osd", "ls-tree", T1_HOST))
+    res, ok = {}, True
+    for key, objs in RUN["acting"].items():
+        n = len(objs)
+        prim = sum(1 for v in objs.values() if v["acting"] and v["acting"][0] in lost)
+        ret = sum(1 for v in objs.values() if v["acting"] and len(v["acting"]) > 1 and v["acting"][1] in lost)
+        res[key] = {"objects": n, "primary_on_host": prim, "retainer_on_host": ret, "share": prim / n if n else 0}
+        ok = ok and n > 0 and prim / n >= T1IN_MIN_SHARE
+    return {"host": T1_HOST, "osds": sorted(lost), "min_share": T1IN_MIN_SHARE, "targets": res, "ok": ok}
+
+
+def hold_check(t_set):
+    """t1asymin, after the T2 deadline plus HOLD_CHECK_S: from each surviving OSD's own log,
+    its 'policy frozen' line after the freeze was set, the t1d delete entries it vaulted, and any
+    release of them after that (release_delete; none expected: the freeze holds them). The
+    restore's disk scan then shows whether the copies are there."""
+    pools = {RUN["pool_ids"][nm(c, "t1d")]: c for c in RUN["copies"] if nm(c, "t1d") in RUN["pool_ids"]}
+    t_min = min(t_set.values())
+    out = {}
+    for h in state_get("osd_hosts").split():
+        if h == T1_HOST:
+            continue
+        # every OSD log on the host: ids move between hosts across redeploys; the pool ids and
+        # the freeze time select this run's lines
+        logs = on(h, "ls /var/log/ceph/ | grep -E '^ceph-osd\\.[0-9]+\\.log$'", check=False).stdout.split()
+        for o in sorted(int(x.split(".")[1]) for x in logs):
+            f = "/var/log/ceph/ceph-osd.%d.log" % o
+            pat = "|".join("pool=%d " % p for p in pools)
+            r = on(h, "grep -E 'replicavault: policy frozen' %s | tail -3; "
+                      "grep -E 'replicavault: (vaulted|released) .*(%s)' %s" % (f, pat, f), check=False)
+            frz, vaulted, released = None, {}, []
+            for line in r.stdout.splitlines():
+                ts = iso_ts(line.split()[0]) if line[:4].isdigit() else None
+                if ts is None:
+                    continue
+                if "policy frozen" in line:
+                    if ts >= t_min - 1 and frz is None:
+                        frz = ts
+                    continue
+                pid = int(line.split("pool=")[1].split()[0])
+                if " vaulted " in line:
+                    path = line.split("path=")[1].split()[0]
+                    vaulted.setdefault(pools[pid], {}).setdefault(path, []).append(ts)
+                elif "release_delete" in line:
+                    released.append({"copy": pools[pid], "t": ts})
+            if not vaulted and frz is None:
+                continue
+            # the retainer's copies (path=repop) have the T2 window; primary copies have 2 h
+            rep = [x for d in vaulted.values() for x in d.get("repop", [])]
+            deadline = min(rep) + T2_WINDOW_S if rep else None
+            out["%s:osd.%d" % (h, o)] = {
+                "host": h, "frozen_at": frz,
+                "vaulted": {c: {p: len(v) for p, v in d.items()} for c, d in vaulted.items()},
+                "retainer_deadline": deadline,
+                "margin_s": (deadline - frz) if (deadline and frz) else None,
+                "released_after_freeze": [x for x in released if frz is None or x["t"] >= frz],
+                "released_before_freeze": [x for x in released if frz is not None and x["t"] < frz]}
+    ok = all(v["frozen_at"] and not v["released_after_freeze"] and not v["released_before_freeze"] and
+             (v["margin_s"] is None or v["margin_s"] > 0) for v in out.values()) and bool(out)
+    return {"per_osd": out, "ok": ok,
+            "min_margin_s": min((v["margin_s"] for v in out.values() if v["margin_s"] is not None), default=None)}
+
+
 def incident_c6():
     """Campaign 6. t1sym / t1asym: t1x (t1asym only) deleted at the start, t1d T1_DURABLE_S
     before the wipe, t1n just before it; then root wipes T1_HOST's devices (attack.py t1) and
@@ -1303,9 +1409,15 @@ def incident_c6():
     tr = RUN["trust"]
     RUN["acting"] = acting_sets([(c, t, w) for c in RUN["copies"] for t, k, atk, w in targets(c)])
     allr = []
-    if tr in ("t1sym", "t1asym"):
+    if tr in ("t1sym", "t1asym", "t1asymin"):
+        if tr == "t1asymin":
+            RUN["placement_check"] = placement_check()
+            ev("placement_checked", **RUN["placement_check"])
+            if not RUN["placement_check"]["ok"]:
+                raise RuntimeError("t1asymin: primary-on-%s share below %.0f %% before the delete: %s"
+                                   % (T1_HOST, 100 * T1IN_MIN_SHARE, RUN["placement_check"]))
         t0 = time.time()
-        wipe_at = t0 + (T1_AFTER_T2_S if tr == "t1asym" else T1_DURABLE_S)
+        wipe_at = t0 + (T1_AFTER_T2_S if tr == "t1asym" else T1_DURABLE_S)   # t1asymin: as t1sym
         if tr == "t1asym":
             allr += incident(["t1x"])
         sleep_until(wipe_at - T1_DURABLE_S)
@@ -1528,6 +1640,15 @@ def restores_and_fsck(a, td):
             lat = {"error": repr(e)[:300]}
         RUN["freeze"] = {"set": t_set, "latency_s": lat}
         ev("frozen", latency=RUN["freeze"]["latency_s"])
+        if c6() and RUN.get("trust") == "t1asymin":
+            d_end = max(x["end"] or 0 for x in RUN["attacks"] if x["target"] == "t1d")
+            RUN["t2_deadline"] = d_end + T2_WINDOW_S
+            sleep_until(RUN["t2_deadline"] + HOLD_CHECK_S)
+            try:
+                RUN["hold"] = hold_check(t_set)
+            except Exception as e:  # noqa: BLE001 - a measurement bug must not cost the run its restores
+                RUN["hold"] = {"error": repr(e)[:300], "ok": False}
+            ev("hold_checked", ok=RUN["hold"].get("ok"), min_margin_s=RUN["hold"].get("min_margin_s"))
         RUN["restore"]["b3"] = restore_b3()
         ev("restored_b3")
         if c4():   # A10: the next sync after the incident, and a restore from it
@@ -1593,9 +1714,11 @@ def judge(d):
     camp6 = run.get("campaign") == "c6"
     for key, v in out.get("rv", {}).items():
         t = key.split("/")[1]
-        if camp6 and t not in ("t1d", "t2r"):
-            # EVAL_CRITERIA: T1 is pass/fail only while both copies are durable (t1d); t1n (near
-            # acknowledgement) and t1x (after T2, asymmetric windows) are reported
+        if camp6 and not (t == "t1d" and run.get("trust") == "t1sym"):
+            # EVAL_CRITERIA: T1 is pass/fail only while both copies are durable, symmetric
+            # windows (t1sym's t1d). Report only: t1n (near acknowledgement), every asymmetric
+            # run (amendment 2026-12-21: t1asym's t1d was judged, wrongly, and stopped the
+            # batch), and T2 (RV's restore after the hosts return is not RV surviving T2)
             continue
         if camp2:   # A4: the PG as it was (M1); A5: with the acknowledged overwrites (M2)
             want = "M2" if t == "p5" else "M1"
@@ -1867,7 +1990,7 @@ def main():
                    help="c1: A1, A2, A3, A6, A7 (default); c2: A4, A5 on librados pools; c3: A8; "
                         "c4: A10 (c1's attacks, copies rv,b3q,b3h, B3 also restored from its next sync); "
                         "c5: non-adversarial (A1-A3, A6 with safeguards left on; copies rv,b1)")
-    p.add_argument("--trust", default=None, choices=["t1sym", "t1asym", "t2"],
+    p.add_argument("--trust", default=None, choices=["t1sym", "t1asym", "t1asymin", "t2"],
                    help="campaign 6: T1 with symmetric or asymmetric windows, or T2")
     p.add_argument("--vanilla-b0", action="store_true",
                    help="the vanilla confirmation run: vanilla build and profile, B0 (copy rv) and B2 only")

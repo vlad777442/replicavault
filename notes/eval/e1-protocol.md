@@ -466,3 +466,46 @@ were placed relative to the wiped host.
   after the hosts return (they were not wiped).
 - **B5** (LVM snapshots under the OSDs) needs its own deployment (config `A5`, vanilla): its T1
   row runs after these, if time allows before the experiment expires.
+
+### Campaign 6, amendment 1 (2026-12-21, Vlad's decision after the counted t1asym run)
+
+**The t1asym expectation above was wrong, and stays as written.** It called t1asym's t1d
+"before T2" and expected RV to restore every t1d object. That was true at the wipe (10 min after
+the delete) but not at detection: T_d is 1 h after the incident start (t1x's delete), 35 min
+after t1d's, so the retainers' copies were released at 30 min, before the freeze. What decides
+the outcome is **the freeze relative to T2, not the wipe relative to T2.** The counted run lost
+111/300 t1d objects, exactly those whose primary was on node4; it restored the other 189,
+exactly those whose primary copy survived. This is EVAL_CRITERIA's report-only case
+"asymmetric windows after T2 (one copy left)", and its expected direction for T1 ("after T2
+with T1 > T2, it loses entries whose remaining copy was on the lost host") held.
+
+- **Pass/fail in campaign 6 is t1sym's t1d only.** The harness had also judged t1asym's t1d
+  (and T2's t2r); from harness `e1.py` after `21145be0` every asymmetric run and T2 are report
+  only. The judge.json files of runs already made are kept as written; the summary applies
+  this rule.
+- **Dev r3 (t1asym) is vacuous for host loss on t1d:** none of its t1d objects had its primary
+  on node4 (8 PGs per pool), so it tested nothing about losing the primary's copy. Kept, not
+  counted (`results/eval/e1/c6/dev/LABELS.md`).
+- **T2 is two results.** During the outage B3 restored and RV could not (the expected direction
+  "RV does not survive" holds: that is what T2 tests). RV's restore after the hosts returned
+  exists only because T2 is unavailability, not loss; it does not count as RV surviving T2.
+
+**A new run, `t1asymin`: asymmetric windows, detection inside T2.** Windows 2 h / 30 min as
+t1asym. t1d deleted; node4 wiped 10 min later (t1n deleted just before the wipe, as before);
+T_d = 20 min after t1d's delete (`--td 1200`), freeze then. RV's restore waits until the
+retainers' T2 deadline (t1d's delete + 30 min) plus 180 s (three release passes), so the copies
+it finds were kept by the freeze's hold, not by an unexpired window.
+- **Placement, before the delete:** 32 PGs per pool, and object names chosen by placement (the
+  first 105 names whose PG's primary is on node4, then the first 195 others): 35 % primary on
+  node4. The run checks the share from the acting sets just before the first delete, records it,
+  and stops without deleting if it is below 25 %.
+- **Freeze before T2, per holder:** from each surviving OSD's log, its "policy frozen" line, the
+  t1d delete entries it vaulted (primary and retainer copies), and any release of them
+  (release_delete); the margin is the retainers' deadline minus the freeze. "First held
+  release": the deadline passes with no release of those entries, and RV's disk scan afterwards
+  finds them.
+- **Expected (stated before the run):** RV restores all 300 t1d objects, including the ~105
+  whose primary was on node4 (from the retainer's copy, held by the freeze); t1n 300/300. The
+  freeze takes effect on every holder about 9.5 min before T2 (margin = 600 s minus the freeze
+  latency, up to 30 s), and no t1d entry is released. B3 restores M0 or M1 from its last
+  checkpoint. Report only, like every asymmetric run.
