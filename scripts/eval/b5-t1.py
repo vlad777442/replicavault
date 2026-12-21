@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 import random
+import re
 import sys
 import time
 
@@ -40,14 +41,12 @@ def snaps_since(t0):
     for h in ("node1", "node2", "node3", "node4"):
         r = on(h, "cat /var/log/rv-b5.jsonl 2>/dev/null", check=False)
         tags = set()
-        for line in r.stdout.split("\n"):
-            try:
-                x = json.loads(line)
-            except ValueError:
-                continue
-            tg = x.get("tag") or ""
-            if tg.startswith("auto_") and int(tg[5:]) >= t0:
-                tags.add(int(tg[5:]))
+        # rv-b5 writes frozen_s as bc prints it (".39"), not JSON: take the tag by pattern.
+        # A record line is printed even when lvcreate failed (node4 after the wipe: "Volume group
+        # not found"), so this is the timer's history, not proof of a snapshot; rv-b5 list is.
+        for m in re.finditer(r'"tag": "auto_(\d+)"', r.stdout):
+            if int(m.group(1)) >= t0:
+                tags.add(int(m.group(1)))
         out[h] = sorted(tags)
     return out
 
@@ -143,7 +142,18 @@ def main():
     RUN["td_at"] = t_d
     wait_until(t_d)
     ev("detection")
+    restore(t_sched)
+    RUN["final_fsck"] = e1.final_fsck()
+    ev("final_fsck", all_clean=RUN["final_fsck"]["all_clean"])
+    sh(["bash", SCHED, "remove"], user=True, check=False)
+    RUN["ended"] = time.time()
+    save()
+    judge(a.dir)
+
+
+def restore(t_sched):
     RUN["snapshots"] = snaps_since(int(t_sched))
+    RUN["snapshots_listed"] = {h: on(h, "rv-b5 list", check=False).stdout for h in ("node1", "node2", "node3", "node4")}
     RUN["restore"] = {}
     for t in TARGETS:
         before = RUN["attacks"]["b5-" + t]["incident_start"]
@@ -156,12 +166,20 @@ def main():
     for t in TARGETS:
         wl("rados-read", "--pool", pool(t), "--manifest", P("M1-b5-%s.json" % t), "--out", P("read-b0-%s.json" % t),
            check=False)
-    RUN["final_fsck"] = e1.final_fsck()
-    ev("final_fsck", all_clean=RUN["final_fsck"]["all_clean"])
-    sh(["bash", SCHED, "remove"], user=True, check=False)
-    RUN["ended"] = time.time()
     save()
-    judge(a.dir)
+
+
+def restore_only(d):
+    """Rerun the T_d restore of a run whose restore failed for a harness reason; the snapshots
+    are kept (the timer is removed at the end of the run), the live cluster is not touched."""
+    RUN.update(json.load(open(os.path.join(d, "run.json"))))
+    RUN["dir"] = os.path.abspath(d)
+    RUN.setdefault("restore_attempts", []).append({"restore": RUN.get("restore"), "snapshots": RUN.get("snapshots"),
+                                                   "t": time.time()})
+    ev("restore_rerun")
+    t_sched = [e["t"] for e in RUN["timeline"] if e["event"] == "b5_schedule_installed"][0]
+    restore(t_sched)
+    judge(d)
 
 
 def judge(d):
@@ -219,7 +237,9 @@ def judge(d):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--judge":
+    if len(sys.argv) == 3 and sys.argv[1] == "--restore-only":
+        restore_only(sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == "--judge":
         judge(sys.argv[2])
     else:
         main()

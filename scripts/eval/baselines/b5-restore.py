@@ -53,7 +53,7 @@ def main():
                     "even after every object is recovered")
     ap.add_argument("--keep", action="store_true", help="leave the scratch dirs and w_ snapshots")
     a = ap.parse_args()
-    if bool(a.tag) == (a.before is None):
+    if (a.tag is None) == (a.before is None):   # exactly one of the two
         ap.error("give --tag or --before")
     t_start = time.time()
     man = json.load(open(a.manifest))

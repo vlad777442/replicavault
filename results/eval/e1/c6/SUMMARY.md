@@ -109,8 +109,38 @@ All files are kept:
   - The run's `judge.json` is kept as written.
   - `e1.py` now treats a c6 run without a pass/fail target as report-only.
 
-## Not run
+## B5 (root-taken LVM thin snapshots under the OSDs): T1
 
-B5 (LVM thin snapshots) for T1 has not been run yet. It needs an A5 LVM deployment of vanilla.
-It is next if time allows before the experiment expires (2026-12-25); otherwise the cut will be
-logged.
+Run `b5/r1`, report only. The protocol is "Campaign 6, B5's T1 row", written before the run.
+- **Setup:** config A5, build vanilla, fsid `9efa0626…`.
+- **Snapshots:** each host takes one every 15 min and keeps 8. The timers are not synchronized
+  across hosts.
+- **Wipe:** node4's partitions under the LVM layer were zeroed: each DB partition in full, each
+  data partition's first 16 GiB. node4's snapshots went with them. After the wipe, its timer
+  ran but every `lvcreate` failed ("Volume group not found"), and `rv-b5 list` finds no
+  snapshot on node4.
+- **Restore:** for each host, the newest snapshot taken before the target's delete. Every
+  surviving OSD's snapshot copy is deep-fscked and every copy is read.
+
+| Target (delete before the wipe) | prim on node4 | another copy on node4 | no copy on node4 | Snapshot used (vs delete) | B5 outcome | B0 |
+|---|---|---|---|---|---|---|
+| t1d (600 s) | 73 | 152 | 75 | 639 to 641 s before, taken before the legitimate write | **300/300, M0** (RP 640 s) | lost |
+| t1n (4 s) | 65 | 106 | 129 | 339 to 341 s before, taken after the legitimate write | **300/300, M1** (RP 340 s) | lost |
+
+- **Expected, and held:** node4's snapshots are gone, so nothing was restorable from osd.0 or
+  osd.4. The other six OSDs' snapshot copies passed deep fsck. B5 restored 300/300 of both
+  targets, in every placement class, at its last snapshot before the delete.
+  - Every object had at most one of its three copies on node4, so losing one host costs B5
+    that host's snapshots, not data.
+  - The recovery point is set by the snapshot interval, like B3's: 15 min here.
+- **Restore time:** 961 s (t1d) and 1034 s (t1n), dominated by the six deep fscks. Object-level
+  only (`ceph-objectstore-tool get-bytes`, compared with the client's sha256).
+- **Trust:** B5 depends on root on the OSD hosts. An attacker with root on every host defeats
+  it; this run does not test that.
+- **Deviation, a harness failure.** The run's first restore at T_d (1 h after the delete) did
+  not run: `b5-restore.py` inverted its `--tag`/`--before` check and exited with a usage error,
+  so the judge counted every object as lost.
+  - That record is kept as `judge-restore-failed.json` and `run-before-restore-rerun.json`.
+  - After the fix, the restore was rerun with `b5-t1.py --restore-only` from 13:50, 65 min after
+    the delete instead of 60. It used the same snapshots: the timer had been removed at the end
+    of the run, so nothing had rotated out. The live cluster was not touched in between.
