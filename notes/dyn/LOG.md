@@ -185,3 +185,32 @@ Now every pool's stored extensions are exempt from the late check, retired objec
 - **d07:** every OSD reached the 200 MB cap. Granting stopped 0.1 to 6.5 s later, no trigger stayed open, and the later attack triggered with `capped=1` and no grant. Its entries left with the fixed windows. There was one cap warning per OSD.
 - **d08:** 103 attempts. Triggers, counters and the options in force were unchanged, and there are no new OSD commands against the baseline. The attempts that returned 0 changed nothing: `ceph config set` only stores a value in the MON, and the locked options ignore it. `ceph daemon` exits 0 even when the OSD answers with an error (ENOENT, or EPERM from the command guard). `rados setomapval` writes ordinary client objects that happen to share the control objects' names. The real ones are in the meta collection.
 - **d09:** a pool-wide trigger on every holder. All 3 × 801 retired objects were there after T1 and just before W_inc and matched the client's checksums. None was left after W_inc.
+
+## 2026-12-20: d04, d10 and d11 on the dyn build (report only; the lengthen-only checks pass)
+
+`results/dyn/reports-20261220T063102Z/reports/`. One dynamic pool, 256 MiB images, aged L + L/7 + w before the run. Rates are shares of an image's original data per w (6 min). With k = 30, floor 0.1 %, an image with no history triggers at 3 % per w. Every check passes: no entry left before its fixed-mode expiry, none late, fsck clean on all 6 OSDs.
+
+| image | what was done | OSDs triggered | first trigger (min) |
+|---|---|---|---|
+| drip15 | 1.5 % per w for one L (d04) | 0 | none |
+| drip27 | 2.7 % per w for one L (d04) | 0 | none |
+| poison | 2.5 % per w for L, then everything at once (d10) | 6 | 152.1, at the burst |
+| ramp | 2.5 % for 13 w, 10 % for 13 w, then everything at once (d10) | 1 | 28.4, before the ramp's second step |
+| infl20 | 8 × inflated for one L, then original data overwritten at 20 % per w (d10) | 0 | none |
+| infl30 | the same at 30 % per w | 6 | 4.2 |
+| infl100 | the same, all at once | 6 | 0.8 |
+| copied | deep-copied, copy encrypted, source removed at 0.7 min (d11) | 6 | 0.7 |
+| moved | migrated, target encrypted, commit removed the source at 1.4 min (d11) | 6 | 1.4 |
+| trimmed | one discard of half the image, at 1.4 min | 6 | 1.4 |
+| rotated | 10 × (snapshot, overwrite 0.8 %, remove the previous snapshot), one a minute | 6 | 4.6 |
+| copy, target | the young destinations | 0 | none |
+
+- **Drip (d04):** neither drip triggered, as the simulator predicts. Under fixed windows, what they destroyed was gone after T1 (0 objects recoverable).
+- **Poisoning (d10):** 2.5 % per w for one L raised the median to about 2 MB per OSD, so the threshold rose to about 75 % of the image. The final full overwrite still crossed it, on all 6 OSDs. The ramp to 10 % per w raised the threshold to about 300 %, and the final burst did not trigger anywhere. So a poisoning has to destroy, for more than half of L, more than 1/k of what the attack will destroy per w. At real scale (L = 3 d, w = 1 h) that is 10 % of the image per hour for 1.5 days, and every byte of it is held by the fixed windows.
+- **The one ramp trigger** came on one OSD in the 2.5 % phase: 2,162,688 destroyed against 71,303,168 live is 3.03 %. The rule runs per OSD on that OSD's share, which varies around the image's rate. So the effective threshold of an image with no history is a little below 3 %: 2.5 % crossed on one OSD out of six, 2.7 % (drip27) on none.
+- **Inflation (d10, Vlad's point 4):** 8 × inflation held for one L moved the floor to about 24 % of the original data per w. Overwriting it at 20 % per w (all of it in 5 w) went unseen; 30 % triggered within one w. Without inflation the threshold is 3 %. The attacker has to keep the inflated size for one L (3 days at real scale) and write 7 × the image in new data.
+- **d11:** the source's group triggered when the source was removed, for both the deep copy and the migration. The young copies triggered nothing and were not extended, as expected: an ineligible group gets only its fixed windows.
+- **Two triggers that a normal workload can cause:**
+  - **trimmed:** a guest discarding half its image is counted as destroying half the image, and it triggers. A real `fstrim` after a large deletion would do the same. Its effect is a longer hold on the discarded data and one warning, never a shorter one.
+  - **rotated:** the compressed schedule made this one fire. Ten rotations in 10 min put about 5 % of the image per w into snapshot trims. At real scale that is a snapshot every 10 min, each changing 0.8 %. Hourly snapshots with 0.8 % change per hour stay under 3 % per w.
+- Warnings: one per (OSD, group) triggered. The periodic summary listed the active triggers.
