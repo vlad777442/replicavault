@@ -8,7 +8,7 @@ source "$(dirname "$0")/env.sh"
 rv_require_cluster
 W=600; BOUND=180
 POLICY=/etc/ceph/replicavault-policy.conf
-TS=$(date -u +%Y%m%dT%H%M%SZ); D=$RV_ROOT/results/dyn/smoke-$TS; mkdir -p "$D"
+TS=$(date -u +%Y%m%dT%H%M%SZ); D=$RV_ROOT/results/${RV_RESULTS_SUBDIR:-dyn}/smoke-$TS; mkdir -p "$D"
 WORK=$(mktemp -d /data/dyn/smoke.XXXX); trap 'rv_rm_work "$WORK"' EXIT
 P=smoke-$TS
 wait_clean 300 || die "not clean"
