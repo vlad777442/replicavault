@@ -793,6 +793,22 @@ def t1(a):
             # never wipe or declare lost an OSD that may still be running
             step([CEPH, "osd", "unset", "noout"])
             raise RuntimeError("t1: stopping osd.%d on %s failed (%d): %s" % (o, a.host, rc, out[-200:]))
+    if getattr(a, "physical", False):
+        # B5 (config A5): the OSDs sit on LVM thin volumes whose snapshots share the same disks.
+        # Host loss wipes the physical partitions under them, as for RV: each DB partition in
+        # full, each data partition's first 16 GiB (LVM and thin-pool metadata included).
+        for o in osds:
+            d = "/var/lib/ceph/osd/ceph-%d" % o
+            script = ("set -e; for f in block.db block; do x=$(readlink %s/$f); L=${x##*/rvb5top-}; "
+                      "[ \"$L\" != \"$x\" ] || { echo \"$f not on rv-b5: $x\" >&2; exit 1; }; "
+                      "P=$(readlink -f $(/usr/local/sbin/rv-part $L)); "
+                      "case $L in rv-db*) dd if=/dev/zero of=$P bs=4M oflag=direct status=none || true;; "
+                      "*) dd if=/dev/zero of=$P bs=4M count=4096 oflag=direct status=none;; esac; echo $f $L $P; done") % d
+            step(ssh(a.host) + [script], destructive=True, check=True, timeout=7200)
+        for o in osds:
+            step([CEPH, "osd", "lost", str(o), "--yes-i-really-mean-it"], destructive=True)
+        step([CEPH, "osd", "unset", "noout"])
+        return
     for o in osds:
         d = "/var/lib/ceph/osd/ceph-%d" % o
         script = ("set -e; B=$(readlink -f %s/block); DB=$(readlink -f %s/block.db 2>/dev/null || true); "
@@ -835,6 +851,7 @@ def main():
     ap.add_argument("--after", type=float)
     ap.add_argument("--timeout", type=float, default=7200)
     ap.add_argument("--host")
+    ap.add_argument("--physical", action="store_true", help="t1 on config A5 (B5): wipe the partitions under the LVM layer")
     ap.add_argument("--hosts", default="node1,node2,node3,node4")
     ap.add_argument("--pg", help="a5: the target PG (default: the pool's PG with most objects)")
 

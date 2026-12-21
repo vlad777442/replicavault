@@ -41,7 +41,9 @@ def cj(*a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--tag", required=True)
+    ap.add_argument("--tag", help="one snapshot tag on every host (b5-verify)")
+    ap.add_argument("--before", type=float, help="per host, the newest auto_ snapshot taken before this "
+                    "time (epoch s): the scheduled timers are not synchronized across hosts")
     ap.add_argument("--pool", required=True)
     ap.add_argument("--manifest", required=True)
     ap.add_argument("--out", required=True)
@@ -51,12 +53,30 @@ def main():
                     "even after every object is recovered")
     ap.add_argument("--keep", action="store_true", help="leave the scratch dirs and w_ snapshots")
     a = ap.parse_args()
+    if bool(a.tag) == (a.before is None):
+        ap.error("give --tag or --before")
     t_start = time.time()
     man = json.load(open(a.manifest))
     want = {n: it for n, it in man["items"].items() if it.get("exists", True)}
     pid = [p["pool_id"] for p in cj("osd", "pool", "ls", "detail") if p["pool_name"] == a.pool][0]
     osds = a.osds.split(",") if a.osds else [str(o) for o in cj("osd", "ls")]
-    got, per_osd = {}, {}
+    got, per_osd, copies, tags = {}, {}, {}, {}
+
+    def host_tag(h):
+        if a.tag:
+            return a.tag
+        if h not in tags:
+            r = on(h, "rv-b5 list", check=False)
+            tl = {}
+            for line in r.stdout.decode().split("\n"):
+                if line.strip():
+                    x = json.loads(line)
+                    if x["tag"].startswith("auto_"):
+                        tl[x["tag"]] = int(x["tag"][5:])
+            ok = [t for t, ts in tl.items() if ts < a.before]
+            tags[h] = {"tag": max(ok, key=tl.get) if ok else None, "rc": r.returncode,
+                       "err": r.stderr.decode(errors="replace")[-300:], "all": sorted(tl)}
+        return tags[h]["tag"]
     for o in osds:
         if len(got) == len(want) and not a.all_osds:
             break
@@ -68,10 +88,16 @@ def main():
             rec["error"] = "osd.%s is not on rv-b5 devices: %s" % (o, links)
             per_osd[o] = rec
             continue
-        d = "/var/tmp/b5r/%s-osd.%s" % (a.tag, o)
+        tag = host_tag(h)
+        rec["tag"] = tag
+        if tag is None:
+            rec["error"] = "no snapshot before the incident on %s: %s" % (h, tags.get(h))
+            per_osd[o] = rec
+            continue
+        d = "/var/tmp/b5r/%s-osd.%s" % (tag, o)
         try:
-            blk = on(h, "rv-b5 expose %s %s" % (a.tag, labels[0])).stdout.decode().strip()
-            db = on(h, "rv-b5 expose %s %s" % (a.tag, labels[1])).stdout.decode().strip()
+            blk = on(h, "rv-b5 expose %s %s" % (tag, labels[0])).stdout.decode().strip()
+            db = on(h, "rv-b5 expose %s %s" % (tag, labels[1])).stdout.decode().strip()
             on(h, "set -e; rm -rf %s; mkdir -p %s; ln -s %s %s/block; ln -s %s %s/block.db; "
                   "for f in type fsid ceph_fsid whoami keyring; do cp /var/lib/ceph/osd/ceph-%s/$f %s/ 2>/dev/null || true; done"
                % (d, d, blk, d, db, d, o, d))
@@ -86,7 +112,7 @@ def main():
             for line in r.stdout.decode().split("\n"):
                 if line.startswith("["):
                     pg, oid = json.loads(line)
-                    if pg.split(".")[0] == str(pid) and oid.get("snapid", -2) == -2 and oid["oid"] in want and oid["oid"] not in got:
+                    if pg.split(".")[0] == str(pid) and oid.get("snapid", -2) == -2 and oid["oid"] in want and (a.all_osds or oid["oid"] not in got):
                         objs.append((pg, oid))
             rec["listed"] = len(objs)
             for pg, oid in objs:
@@ -96,6 +122,9 @@ def main():
                 if r.returncode != 0:
                     continue
                 hsh = hashlib.sha256(r.stdout).hexdigest()
+                copies.setdefault(oid["oid"], []).append({"osd": o, "tag": tag, "sha256": hsh})
+                if oid["oid"] in got:
+                    continue
                 got[oid["oid"]] = {"osd": o, "pgid": pg, "size": len(r.stdout), "sha256": hsh,
                                    "matches": hsh == want[oid["oid"]].get("sha256")}
             rec["read"] = time.time()
@@ -103,10 +132,10 @@ def main():
             rec["error"] = repr(ex)[-400:]
         finally:
             if not a.keep:
-                on(h, "rm -rf %s; rv-b5 hide %s %s; rv-b5 hide %s %s" % (d, a.tag, labels[0], a.tag, labels[1]), check=False)
+                on(h, "rm -rf %s; rv-b5 hide %s %s; rv-b5 hide %s %s" % (d, tag, labels[0], tag, labels[1]), check=False)
         per_osd[o] = rec
     ok = sum(1 for g in got.values() if g["matches"])
-    out = {"tag": a.tag, "pool": a.pool, "pool_id": pid, "manifest": a.manifest, "expected": len(want),
+    out = {"tag": a.tag, "before": a.before, "host_tags": tags, "copies": copies, "pool": a.pool, "pool_id": pid, "manifest": a.manifest, "expected": len(want),
            "recovered": len(got), "matching": ok, "missing": sorted(set(want) - set(got)),
            "mismatching": sorted(n for n, g in got.items() if not g["matches"]),
            "seconds": time.time() - t_start, "per_osd": per_osd, "objects": got,
