@@ -52,7 +52,7 @@ sdc     447.1G    0 INTEL SSDSC2BB48
 
 ## Cluster
 
-- **fsid `b3e26448-b9f4-4430-8fc2-f32dce2da1c9`,** also in `scripts/dyn/fsid`. Every script sources `scripts/dyn/env.sh`, which refuses to run on another node and sets this fsid for `rv_require_cluster`.
+- **fsid `d0bead6a-990b-4f7c-ba84-b337b032a0d4` since 2026-12-21** (fresh cluster for the regression, same partitions and `make-cluster.sh`), also in `scripts/dyn/fsid`. Phases 0 to 3 ran on fsid `b3e26448-b9f4-4430-8fc2-f32dce2da1c9`; its directory, logs and binaries are kept in `/data/dyn-p3/`, with the policy file as it stood at the end of Phase 3 (`policy-end-phase3.conf`). The rc-eval binary in `/data/dyn/bin` was copied back from there, because `make-cluster.sh` copies whatever the build tree holds, and that tree now holds the dyn build. Every script sources `scripts/dyn/env.sh`, which refuses to run on another node and sets this fsid for `rv_require_cluster`.
 - `scripts/dyn/make-cluster.sh` creates it in `/data/dyn`: 1 MON, 1 MGR, 6 OSDs, base port 45000, balancer off, pool `rvtest` (32 PGs, size 3, min_size 2).
 - **Every OSD reports** `bluefs_db_rotational=0`, `bluestore_bdev_rotational=1`, `bluestore_allocation_from_file=1`.
 - **Configuration:** the evaluation's profile `rv-full-wallep.conf`, so `rv_epoch_clock = wall`, `rv_epoch_seconds = 600`, a reclaim pass every 60 s.
