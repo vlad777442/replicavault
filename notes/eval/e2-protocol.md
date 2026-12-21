@@ -35,6 +35,8 @@ A run fails if the tool fails, an OSD is down, or more than 0.1 % of its operati
 
 rbd randwrite 4 KiB, rbd mix, rados write and rados delete, each over two full intervals (`plan.md`). At 15 min that is 30 min per run, about 10 h per system for 5 runs. **At 1 h it is 2 h per run, about 40 h per system.** The harness for these rows is not written yet.
 
+**Run counts (Vlad, 2026-12-21, before any of these runs):** 5 at 15 min; 2 at 1 h, about 16 h per system, with more added if time allows. The 1 h rows are below the 5 runs `EVAL_CRITERIA.md` asks for, a deviation the report must state. With 2 runs, report both values and no confidence interval. Whether more runs are added depends only on machine time, never on the results.
+
 ## Changes before the first counted run (2026-12-21)
 
 The smoke test (`vanilla`, 17 of 17 workloads, fsck clean, kept outside `results/`) showed that the first draft would have confounded systems with PG placement. A redeploy gives the pools new ids, and OSD ids depended on which host finished first, so each leg would have had its own placement. In the smoke test's, one OSD was primary for 1.63 times its share of `bench-rbd`. All five rounds of a leg share one placement, so the confidence intervals would not have shown it. Hence the new cluster per leg and the fixed layout. **Limit:** the absolute numbers are those of one placement. It was settled in the second smoke test (`rv-full`, 17 of 17, fsck clean): on `bench-rbd` the busiest OSD is primary for 22 of 128 PGs, against 16 if even.
