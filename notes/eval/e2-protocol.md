@@ -1,0 +1,36 @@
+# E2 protocol, config A (written 2026-12-21, before any E2 measurement)
+
+`EVAL_CRITERIA.md` (Protocol) and `plan.md` §4.2 govern. This file fixes what they leave open. E2 is report only. Driver: `scripts/eval/bench/e2.py`; one run = `bench.py run`; results in `results/eval/e2/A/<system>/`.
+
+## Systems and order
+
+| Leg | System | Build | Profile |
+|---|---|---|---|
+| 1 | `vanilla` | vanilla | vanilla |
+| 2 | `rv-full` | rc-eval | rv-full-wallep (the system evaluated as RV, criteria change 1) |
+| 3 | `vanilla-nodefer` | vanilla | vanilla-nodefer (`bluestore_prefer_deferred_size_hdd = 0`) |
+| 4 | `rv-noow` | rc-eval | rv-noow (overwrite retention off) |
+| 5–8 | B1 and B3 at 15 min and 1 h | vanilla | vanilla; four workloads only (below) |
+
+- The order puts the main comparison first, in case the experiment ends early. S6 fits after leg 2 once its bundle exists; otherwise the legs continue.
+- `rv-noow` uses rc-eval, not rc, so both RV legs run the same binary.
+- Policy: `policy-default.conf`, windows 2 h / 2 h. A leg lasts longer than that, so entries are released during the later rounds: the steady state an operator would see.
+
+## One leg
+
+1. Fresh OSDs (`redeploy-osds.sh`; `create-cluster.sh` for the first), then RGW on node4, CephFS (MDS on node2, node3) and the S3 users.
+2. Bench pools of 128 PGs, autoscaler off. Balancer on until settled, then off. `noscrub` and `nodeep-scrub` set on every system: when a scrub of a fresh pool starts is random, and would add noise that has nothing to do with the system.
+3. Fill a **100 GiB** RBD image with sequential 1 MiB writes. The OSDs' caches total about 32 GB (8 × 4 GB), so a smaller image would be read from memory.
+4. **Five rounds.** Each runs all 17 workloads in this order: rbd randwrite, randread, mix (4 KiB); seqwrite and seqread 64 KiB, then 1 MiB; rados write, seq, rand; rados delete; cephfs create, stat, unlink; rgw put, get, delete. Rounds rather than five repeats in a row, so slow drift (fill level, vault size, fragmentation) spreads over every workload the same way.
+5. 30 s warm-up, 120 s measured. `rados-delete` is measured by count: 300,000 objects of 4 KiB, refilled before each round, the first 10 % as warm-up.
+6. At the end: OSD crashes listed; every OSD stopped, then a deep fsck of all eight at once (separate disks); OSDs restarted.
+
+Fragmentation from the random writes is still there when the sequential reads run, on every system. E3 measures that effect by itself.
+
+## Failures
+
+A run fails if the tool fails, an OSD is down, or more than 0.1 % of its operations return errors (every error count is recorded). A failed run keeps its file as `…-failed<n>.json` and is repeated once in place. A second failure stops the leg.
+
+## B1 and B3 rows
+
+rbd randwrite 4 KiB, rbd mix, rados write and rados delete, each over two full intervals (`plan.md`). At 15 min that is 30 min per run, about 10 h per system for 5 runs. **At 1 h it is 2 h per run, about 40 h per system.** The harness for these rows is not written yet.
