@@ -10,12 +10,16 @@ source "$HERE/env.sh"; rv_require_cluster
 name=${1:?usage: $0 NAME [STEP...]}; shift
 OUTD=$ROOT/results/dyn/regression-$name; mkdir -p "$OUTD"
 export RV_RESULTS_SUBDIR=dyn/regression-$name RC_COT=$CEPH_BUILD/bin/ceph-objectstore-tool RC_POLICY=/etc/ceph/replicavault-policy.conf
+# the earlier phases' scripts call the scan tools *.ow (the tree they were built from): here
+# that is the dyn tree's own tools
+for t in ceph-objectstore-tool ceph-bluestore-tool; do ln -sfn "$(readlink -f "$CEPH_BUILD/bin/$t")" "$CEPH_BUILD/bin/$t.ow"; done
+# the unit tests must not read the cluster's ceph.conf (lib.sh exports CEPH_CONF)
 steps=("$@"); [[ ${#steps[@]} -gt 0 ]] || steps=(units smoke r01 r04 r05 r06 o04 g01)
 S=$ROOT/scripts/scenarios
 for s in "${steps[@]}"; do
   log "regression $name: $s"; t=$SECONDS
   case $s in
-    units) d=$(mktemp -d /data/dyn/ut.XXXX); (cd "$d" && /data/ceph/build/bin/ceph_test_objectstore --gtest_filter='*RV*' \
+    units) d=$(mktemp -d /data/dyn/ut.XXXX); (cd "$d" && env -u CEPH_CONF /data/ceph/build/bin/ceph_test_objectstore --gtest_filter='*RV*' \
              --plugin_dir /data/ceph/build/lib) > "$OUTD/unit-tests.txt" 2>&1; rc=$?; rm -r "$d" ;;
     smoke) RV_RESULTS_SUBDIR=$RV_RESULTS_SUBDIR "$HERE/smoke.sh"; rc=$? ;;
     r01) "$S/r01-expiry.sh"; rc=$? ;;
