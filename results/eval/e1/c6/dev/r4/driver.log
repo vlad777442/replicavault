@@ -1,0 +1,32 @@
+[20:05:03] begin 
+[20:09:09] redeployed {"clean": true}
+[20:09:42] interfaces_added 
+[20:12:32] balanced {"upmaps": 3, "seconds": 159.07816314697266}
+[20:12:32] balancer_off 
+[20:12:32] build_checked {"build": "rc-eval", "profile": "rv-full-wallep", "versions": {"ceph version 19.2.3-24-g8fa1b44 (8fa1b4498c1d37530408bbc7c6e2891db2189c9b) squid (stable)": 8}}
+[20:13:43] workload_written 
+[20:14:05] b0_applied {"pools": 2}
+[20:14:17] b3_setup {"copies": ["b3q"]}
+[20:14:41] b3_first_checkpoints 
+[20:14:56] phase_drawn {"seed": 3006669545, "u": 3450.888821177673, "span": 3600, "t_ref": 1797819296.5096905, "planned_attack": 1797823047.3985116, "legit_lead": 180, "planned_phase_in_epoch": 447.3985116481781, "planned_phase_in_15m": 147.3985116481781, "planned_phase_in_1h": 1047.398511648178, "planned_phase_in_1d": 11
+[21:14:31] legit_writes_start 
+[21:14:34] legit_writes_done 
+[21:17:29] attacked {"copy": "rv", "target": "t2r", "attack": "a1-rados", "rc": 0, "start": 1797823049.0868235, "end": 1797823049.8998141}
+[21:17:31] attacked {"copy": "b3q", "target": "t2r", "attack": "a1-rados", "rc": 0, "start": 1797823050.4653993, "end": 1797823051.2820127}
+[21:22:40] t2_down {"rc": 0, "down_at": 1797823351.9023442}
+[21:22:58] restored_b3_secondary 
+[21:42:37] osds_down {"at": "t2_returned", "down": [0, 2, 3, 4, 6, 7]}
+[22:42:39] t2_returned {"returned_at": 1797823956.144192, "all_up": false, "clean_after_return": false}
+[22:42:39] incident_done {"start": 1797823049.0868235, "end": 1797823051.2820127}
+[22:42:40] pg_flags {"at": "incident_done", "health": "HEALTH_WARN", "pgs": [{"pgid": "2416.0", "pool": ".mgr", "state": "undersized+degraded+peered"}, {"pgid": "2417.0", "pool": ".rgw.root", "state": "undersized+peered"}, {"pgid": "2417.1", "pool": ".rgw.root", "state": "undersized+peered"}, {"pgid": "2417.2", "pool":
+[22:45:45] osds_down {"at": "incident_done", "down": [0, 2, 3, 4, 6, 7]}
+Traceback (most recent call last):
+  File "/users/vlad777/research/replicavault/scripts/eval/e1.py", line 1889, in <module>
+    main()
+  File "/users/vlad777/research/replicavault/scripts/eval/e1.py", line 1881, in main
+    cmd_run(a)
+  File "/users/vlad777/research/replicavault/scripts/eval/e1.py", line 1137, in cmd_run
+    osds_up("incident_done", fatal=True)
+  File "/users/vlad777/research/replicavault/scripts/eval/e1.py", line 1264, in osds_up
+    raise RuntimeError("OSDs down at %s: %s (the run stops; see notes/log.md 2026-12-14)" % (where, down))
+RuntimeError: OSDs down at incident_done: [0, 2, 3, 4, 6, 7] (the run stops; see notes/log.md 2026-12-14)

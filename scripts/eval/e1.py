@@ -1345,10 +1345,15 @@ def incident_c6():
             sleep_until(RUN["t2"]["down_at"] + T2_OUTAGE_S)
         finally:
             for h in state_get("osd_hosts").split():
-                on(h, "systemctl reset-failed 'rv-ceph@osd.*' 2>/dev/null; systemctl start --all 'rv-ceph@osd.*' || "
-                      "for d in /var/lib/ceph/osd/ceph-*; do systemctl start rv-ceph@osd.${d##*-}; done", check=False)
+                # one unit per OSD directory: a glob ('rv-ceph@osd.*') matches only loaded units, and
+                # stopped instances are unloaded, so it started nothing (c6 dev r4)
+                on(h, "for d in /var/lib/ceph/osd/ceph-*; do i=${d##*-}; systemctl reset-failed rv-ceph@osd.$i 2>/dev/null; "
+                      "systemctl start rv-ceph@osd.$i; done", check=False)
             RUN["t2"]["returned_at"] = time.time()
             RUN["t2"]["all_up"] = osds_up("t2_returned", wait_s=600)
+            if not RUN["t2"]["all_up"]:
+                save()
+                raise RuntimeError("T2: OSDs not up 600 s after the hosts returned")
             RUN["t2"]["clean_after_return"] = wait_clean(timeout=3600)
             ev("t2_returned", **{k: RUN["t2"][k] for k in ("returned_at", "all_up", "clean_after_return")})
     starts = [x["start"] for x in allr if x["start"]]
