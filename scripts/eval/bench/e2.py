@@ -32,10 +32,58 @@ def bench(*args, check=True, timeout=7200):
     return sh([sys.executable, BENCH] + [str(x) for x in args], check=check, timeout=timeout)
 
 
-def deploy(system, interfaces=True):
+def pg_layout():
+    """pool ids, and every PG's acting set (primary first), keyed by pool name"""
+    ids = {p["pool_name"]: p["pool_id"] for p in cj("osd", "pool", "ls", "detail")}
+    names = {str(i): n for n, i in ids.items()}
+    pgs = {}
+    for x in cj("pg", "dump", "pgs_brief")["pg_stats"]:
+        i, ps = x["pgid"].split(".")
+        pgs[names[i] + "." + ps] = x["acting"]
+    return {"pool_ids": ids, "acting": pgs}
+
+
+def layout_diff(ref, now):
+    return {"pool_ids": {n: (i, now["pool_ids"].get(n)) for n, i in ref["pool_ids"].items() if now["pool_ids"].get(n) != i},
+            "pgs": sum(now["acting"].get(k) != v for k, v in ref["acting"].items())}
+
+
+def balance(layout):
+    """The first deployment runs the balancer and saves the result; every later one gets the same PG
+    placement, so that systems do not differ by which OSDs happen to be the busiest."""
+    if layout and os.path.exists(layout):
+        ref = json.load(open(layout))
+        sh([CEPH, "balancer", "off"])
+        for u in cj("osd", "dump")["pg_upmap_items"]:
+            sh([CEPH, "osd", "rm-pg-upmap-items", u["pgid"]])
+        for u in ref["upmap_items"]:
+            sh([CEPH, "osd", "pg-upmap-items", u["pgid"]] + [str(m[k]) for m in u["mappings"] for k in ("from", "to")])
+        time.sleep(10)
+        e1.wait_clean()
+        d = layout_diff(ref, pg_layout())
+        ev("layout_applied", upmaps=len(ref["upmap_items"]), differ=d)
+        if d["pool_ids"] or d["pgs"]:
+            raise SystemExit("STOP: the PG layout is not that of " + layout)
+        return
+    sh([CEPH, "balancer", "on"])
+    ev("balanced", **e1.wait_balanced())
+    sh([CEPH, "balancer", "off"])
+    if layout:
+        with open(layout, "w") as f:
+            json.dump(dict(pg_layout(), upmap_items=cj("osd", "dump")["pg_upmap_items"]), f, indent=1)
+
+
+def deploy(system, interfaces=True, fresh=False, layout=None):
+    """fresh: tear the cluster down and create a new one (E2); otherwise redeploy its OSDs (E3)."""
     build, profile = SYSTEMS[system]
+    if fresh and os.path.exists(e1.STATE):
+        fsid = e1.state_get("fsid")
+        if sh([CEPH, "fsid"], quiet=True).stdout.strip() != fsid:
+            raise SystemExit("the running cluster is not " + fsid)
+        sh(["bash", os.path.join(DEPLOY, "teardown.sh"), "--fsid", fsid], user=True, timeout=3600)
+        ev("torn_down", fsid=fsid)
     if not os.path.exists(e1.STATE):
-        sh(["bash", CREATE, "A", build, profile], user=True, timeout=3600)
+        sh(["env", "OSD_SERIAL=1", "bash", CREATE, "A", build, profile], user=True, timeout=3600)
         fsid = e1.state_get("fsid")
         ev("cluster_created", fsid=fsid)
     else:
@@ -61,15 +109,13 @@ def deploy(system, interfaces=True):
         sh(["bash", os.path.join(DEPLOY, "add-rgw.sh"), "primary"], user=True, timeout=1800)
         sh(["bash", os.path.join(DEPLOY, "add-cephfs.sh"), "primary"], user=True, timeout=1800)
         sh(["bash", os.path.join(BASE, "rgw-users.sh")], user=True)
-    sh([CEPH, "balancer", "on"])
     for p, app in POOLS:
         sh([CEPH, "osd", "pool", "create", p, "128"])
         sh([CEPH, "osd", "pool", "set", p, "pg_autoscale_mode", "off"])
         sh([CEPH, "osd", "pool", "application", "enable", p, app])
     sh([e1.RBD, "pool", "init", "bench-rbd"])
     e1.wait_clean()
-    ev("balanced", **e1.wait_balanced())
-    sh([CEPH, "balancer", "off"])
+    balance(layout)
     for f in ("noscrub", "nodeep-scrub"):
         sh([CEPH, "osd", "set", f])
     for f in ("bench-rados-count", "bench-cephfs-files.json", "bench-rgw-keys.json"):   # an earlier leg's
@@ -165,7 +211,7 @@ def cmd_leg(a):
     RUN.update({"dir": a.out, "experiment": "E2", "system": a.system, "smoke": a.smoke, "started": time.time(),
                 "repo_commit": sh(["git", "-C", e1.REPO, "rev-parse", "HEAD"], check=False, user=True).stdout.strip()})
     if not a.resume:
-        deploy(a.system)
+        deploy(a.system, fresh=True, layout=os.path.join(os.path.dirname(a.out), "layout.json"))
         t0 = time.time()
         bench("prep", "--workload", "rbd-randwrite-4k", "--image-size", "2G" if a.smoke else "100G")
         ev("image_filled", seconds=time.time() - t0)
@@ -177,6 +223,7 @@ def cmd_leg(a):
             run_one(a, w, k)
         RUN.setdefault("df", {})[str(k)] = {"df": cj("df"), "osd_df": cj("osd", "df")}
         ev("round_done", k=k, health=sh([CEPH, "health"], quiet=True).stdout.strip())
+    RUN["layout_at_end"] = pg_layout()       # with the pools RGW creates on first use
     RUN["crashes"] = sh([CEPH, "crash", "ls", "-f", "json"], check=False).stdout[-2000:]
     RUN["final_fsck"] = fsck_all()
     ev("final_fsck", all_clean=RUN["final_fsck"]["all_clean"])

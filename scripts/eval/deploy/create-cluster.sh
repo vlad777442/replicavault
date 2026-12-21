@@ -126,6 +126,8 @@ for h in "${OSD_HOSTS[@]}"; do
       id=$(create_osd "$h" "$blk" "$db" </dev/null); log "$h osd.$id block=$blk db=$db"
     done
   ) & pids+=($!)
+  # OSD_SERIAL=1: one host after another, so OSD and CRUSH bucket ids are the same on every creation (E2)
+  [[ ${OSD_SERIAL:-0} == 1 ]] && { wait "${pids[-1]}" || die "OSD creation failed on $h"; unset 'pids[-1]'; }
 done
 for p in "${pids[@]}"; do wait "$p" || die "OSD creation failed"; done
 

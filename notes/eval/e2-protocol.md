@@ -18,8 +18,8 @@
 
 ## One leg
 
-1. Fresh OSDs (`redeploy-osds.sh`; `create-cluster.sh` for the first), then RGW on node4, CephFS (MDS on node2, node3) and the S3 users.
-2. Bench pools of 128 PGs, autoscaler off. Balancer on until settled, then off. `noscrub` and `nodeep-scrub` set on every system: when a scrub of a fresh pool starts is random, and would add noise that has nothing to do with the system.
+1. A new cluster (`teardown.sh`, then `create-cluster.sh` with `OSD_SERIAL=1`), then RGW on node4, CephFS (MDS on node2, node3) and the S3 users.
+2. Bench pools of 128 PGs, autoscaler off. **Every leg has the same PG placement** (`results/eval/e2/A/layout.json`): the balancer settled it once, in a smoke test before any counted run; each leg reapplies its upmaps, and stops if any PG's acting set differs. `noscrub` and `nodeep-scrub` set on every system: when a scrub of a fresh pool starts is random, and would add noise that has nothing to do with the system.
 3. Fill a **100 GiB** RBD image with sequential 1 MiB writes. The OSDs' caches total about 32 GB (8 × 4 GB), so a smaller image would be read from memory.
 4. **Five rounds.** Each runs all 17 workloads in this order: rbd randwrite, randread, mix (4 KiB); seqwrite and seqread 64 KiB, then 1 MiB; rados write, seq, rand; rados delete; cephfs create, stat, unlink; rgw put, get, delete. Rounds rather than five repeats in a row, so slow drift (fill level, vault size, fragmentation) spreads over every workload the same way.
 5. 30 s warm-up, 120 s measured. `rados-delete` is measured by count: 300,000 objects of 4 KiB, refilled before each round, the first 10 % as warm-up.
@@ -34,3 +34,7 @@ A run fails if the tool fails, an OSD is down, or more than 0.1 % of its operati
 ## B1 and B3 rows
 
 rbd randwrite 4 KiB, rbd mix, rados write and rados delete, each over two full intervals (`plan.md`). At 15 min that is 30 min per run, about 10 h per system for 5 runs. **At 1 h it is 2 h per run, about 40 h per system.** The harness for these rows is not written yet.
+
+## Changes before the first counted run (2026-12-21)
+
+The smoke test (`vanilla`, 17 of 17 workloads, fsck clean, kept outside `results/`) showed that the first draft would have confounded systems with PG placement. A redeploy gives the pools new ids, and OSD ids depended on which host finished first, so each leg would have had its own placement. In the smoke test's, one OSD was primary for 1.63 times its share of `bench-rbd`. All five rounds of a leg share one placement, so the confidence intervals would not have shown it. Hence the new cluster per leg and the fixed layout. **Limit:** the absolute numbers are those of one placement. It was settled in the second smoke test (`rv-full`, 17 of 17, fsck clean): on `bench-rbd` the busiest OSD is primary for 22 of 128 PGs, against 16 if even.
