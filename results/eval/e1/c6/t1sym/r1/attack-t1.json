@@ -1,0 +1,103 @@
+{
+ "attack": "t1",
+ "args": {
+  "attack": "t1",
+  "mode": "full",
+  "timeout": 7200,
+  "host": "node4",
+  "hosts": "node1,node2,node3,node4",
+  "out": "/users/vlad777/research/replicavault/results/eval/e1/c6/t1sym/r1/attack-t1.json"
+ },
+ "fsid": "93d06126-dd6a-45ae-8bf8-f17c0091e5e3",
+ "build": "/opt/ceph-rc-eval",
+ "node": "node0",
+ "started": 1797836929.2707925,
+ "finished": 1797837431.7635527,
+ "incident_start": 1797836930.192573,
+ "incident_end": 1797837430.7561736,
+ "error": null,
+ "steps": [
+  {
+   "t0": 1797836929.270802,
+   "t1": 1797836929.6922464,
+   "cmd": "ceph osd tree --format json",
+   "rc": 0,
+   "destructive": false,
+   "out": ""
+  },
+  {
+   "t0": 1797836929.6924481,
+   "note": {
+    "host": "node4",
+    "osds": [
+     4,
+     0
+    ]
+   }
+  },
+  {
+   "t0": 1797836929.6924524,
+   "t1": 1797836930.1925278,
+   "cmd": "ceph osd set noout",
+   "rc": 0,
+   "destructive": false,
+   "out": "noout is set"
+  },
+  {
+   "t0": 1797836930.192573,
+   "t1": 1797836932.8502598,
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node4 systemctl stop rv-ceph@osd.4",
+   "rc": 0,
+   "destructive": true,
+   "out": ""
+  },
+  {
+   "t0": 1797836932.850361,
+   "t1": 1797836934.7469406,
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node4 systemctl stop rv-ceph@osd.0",
+   "rc": 0,
+   "destructive": true,
+   "out": ""
+  },
+  {
+   "t0": 1797836934.7469923,
+   "t1": 1797837178.9348938,
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node4 set -e; B=$(readlink -f /var/lib/ceph/osd/ceph-4/block); DB=$(readlink -f /var/lib/ceph/osd/ceph-4/block.db 2>/dev/null || true); if [ -n \"$DB\" ]; then dd if=/dev/zero of=$DB bs=4M oflag=direct status=none || true; dd if=/dev/zero of=$B bs=4M count=4096 oflag=direct status=none; else dd if=/dev/zero of=$B bs=4M oflag=direct status=none || true; fi; echo $B $DB",
+   "rc": 0,
+   "destructive": true,
+   "out": "/dev/sda4 /dev/sdc3\ndd: error writing '/dev/sdc3': No space left on device"
+  },
+  {
+   "t0": 1797837178.9349437,
+   "t1": 1797837429.0997553,
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node4 set -e; B=$(readlink -f /var/lib/ceph/osd/ceph-0/block); DB=$(readlink -f /var/lib/ceph/osd/ceph-0/block.db 2>/dev/null || true); if [ -n \"$DB\" ]; then dd if=/dev/zero of=$DB bs=4M oflag=direct status=none || true; dd if=/dev/zero of=$B bs=4M count=4096 oflag=direct status=none; else dd if=/dev/zero of=$B bs=4M oflag=direct status=none || true; fi; echo $B $DB",
+   "rc": 0,
+   "destructive": true,
+   "out": "/dev/sdb1 /dev/sdc2\ndd: error writing '/dev/sdc2': No space left on device"
+  },
+  {
+   "t0": 1797837429.0997787,
+   "t1": 1797837429.7492003,
+   "cmd": "ceph osd lost 4 --yes-i-really-mean-it",
+   "rc": 0,
+   "destructive": true,
+   "out": "marked osd lost in epoch 60427"
+  },
+  {
+   "t0": 1797837429.7492182,
+   "t1": 1797837430.7561736,
+   "cmd": "ceph osd lost 0 --yes-i-really-mean-it",
+   "rc": 0,
+   "destructive": true,
+   "out": "marked osd lost in epoch 60429"
+  },
+  {
+   "t0": 1797837430.75619,
+   "t1": 1797837431.763374,
+   "cmd": "ceph osd unset noout",
+   "rc": 0,
+   "destructive": false,
+   "out": "noout is unset"
+  }
+ ]
+}
