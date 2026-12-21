@@ -228,3 +228,14 @@ Now every pool's stored extensions are exempt from the late check, retired objec
 **The young images are the fair measure.** Each one's history is its own install write and replay for one L before it became eligible: exactly what an old image with real history would have. 7 of 8 never triggered. **young652** triggered at 345 min, about trace hour 57. There, v652's trace destroys 60 to 66 MB per OSD in one hour against a median of 0.7 to 1.4 MB, which is 40 to 90 times its median. **old652** triggered at the same trace hour on the five OSDs where it hadn't already. So this is a real burst in the trace, and rule (b) flags it, a false trigger in the simulator's sense. 1 of 8 volumes (12 %) can be compared with the simulator's 8 to 9 % of never-attacked volumes, but on 8 volumes and about 2.5 eligible trace days that is only a rough comparison.
 
 I am not re-running the old images with a warm history. It would take another 10 h, and the young images already answer that question. Vlad can ask for it. The comparison run (eligibility 0) started at 04:45 with the same script. Its old images will repeat the idle-history effect. Its young images give the number Vlad asked for.
+
+## 2026-12-21: d03 with eligibility at 0, the comparison run (report only)
+
+`results/dyn/d03-0-20261220T063102Z/d03/`. Same script, volumes and length as the run at L, but with `eligible_after 0`. Every check passes and fsck is clean. Replay was at most 35 s behind.
+
+| images | with a trigger | at L (above) |
+|---|---|---|
+| old (aged L, idle) | 8 of 8 | 8 of 8 |
+| young (created during the run) | **8 of 8** | **1 of 8** |
+
+At eligibility 0 every young image triggered, 7 of them within 0.9 to 20 min of their creation, on 2 to 4 OSDs each, all with `median=0`. Each was the first trace hour that overwrote more than 3 % of an OSD's share, just after the install write. young652 triggered at 166 and 345 min: its first early hours destroyed less than the floor, and the later trigger is the burst seen in the run at L. This is what design §15 (`notes/dyn/design.md:417`) predicted from the code: without a full L of history, the median is 0 and the rule falls back to its floor, which a new image's first ordinary overwrites cross. Eligibility at L brings young images from 8 of 8 to 1 of 8, and that one is a real burst in the trace. As in the run at L, the old images' 8 of 8 is the idle-history effect, not a measure of the rule.
