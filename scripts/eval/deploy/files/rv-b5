@@ -116,6 +116,14 @@ teardown)
     lvm_ vgremove -q -y -f "$vg" >/dev/null
     lvm_ pvremove -q -y "$pv" >/dev/null
   done
+  # a host whose LVM metadata was wiped (attack.py t1 --physical) has no VG left to remove, but
+  # the kernel still maps its volumes: remove the rvb5 mappings, top of the stack first
+  for _ in 1 2 3 4 5 6; do
+    left=$(dmsetup ls 2>/dev/null | awk 'index($1, "rvb5--") == 1 {print $1}')
+    [ -n "$left" ] || break
+    for d in $left; do dmsetup remove "$d" 2>/dev/null || true; done
+  done
+  [ -z "$(dmsetup ls 2>/dev/null | awk 'index($1, "rvb5") == 1')" ] || { echo "rvb5 mappings left" >&2; exit 1; }
   ;;
 *) sed -n '2,17p' "$0"; exit 1 ;;
 esac

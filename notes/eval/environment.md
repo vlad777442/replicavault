@@ -4,7 +4,7 @@ Surveyed 2026-12-04 from node0. CloudLab Wisconsin experiment **`vlad777-330408`
 
 **These six nodes are the only ones this phase may use (ground rule 1).** "node5" in earlier phases' notes is a different machine (the old vstart host). This experiment's node5 is a fresh node.
 
-**Experiment expiration: 2026-12-25 11:00** (Vlad, 2026-12-18; time zone as CloudLab shows it). Extended from 2026-12-11 and ~2026-12-18. Warn on 2026-12-23 (rule 12). The node manifest still shows the original expiry, so the date cannot be checked from the nodes. Update this line when it changes.
+**Experiment expiration: 2026-12-25 11:00** (Vlad, 2026-12-18; time zone as CloudLab shows it). Extended from 2026-12-11 and ~2026-12-18. Warn on 2026-12-23 (rule 12). The node manifest still shows the original expiry, but **`geni-get status` on node0 shows the live one** (`geni_expires`): 2026-12-25 10:09:36 for all six nodes, read 2026-12-21, so not extended as of then (the field gives no time zone; 11:00 CST is the same hour if it is Mountain time). Update this line when it changes.
 
 ## Roles
 
@@ -102,3 +102,8 @@ Fix (deployment scripts only): `scripts/eval/deploy/files/rv-part`, installed in
 
 fsid `722360c5-9355-4f0c-9ed7-1da254bf80a0`, config A, **build vanilla** (profile vanilla), for B0 and the attack driver's validation. The previous primary (`183e4885…`, rc-eval) was torn down with every test pool, RGW and CephFS. node5's mirrored test pools `v1test` and `b3s` were deleted, and its `/etc/ceph/primary` keys removed, since they belonged to the old cluster.
 
+## Disk image (node1)
+
+**Not taken yet.** Prepared 2026-12-21 20:45Z: primary cluster torn down, so node1 has no Ceph daemon, keyring, `ceph.conf` or device mapping. The image (root partition, 8.4 GB used) holds the packages, `/opt/ceph-{vanilla,rc,rc-eval}` (each BUILDINFO equal to node0's), the `rv-*` tools and `rv-ceph@.service`. It does not hold the source and build trees (`/build` on node0) or this repository. `/etc/fstab` mounts `rv-mon` with `nofail`, so a node without that partition still boots; run `prep-disks.sh` there first.
+
+Imaging reboots node1 and runs CloudLab's `prepare`, which deletes `/root/.ssh` and top-level files in `/var/log`. node1's Ceph logs (2.1 GB, checksums verified), `fstab` and `authorized_keys` are copied to `node0:/build/vlad777/node-logs/node1-20261221/`. After the reboot, check root ssh from node0, `/etc/fstab`'s `rv-mon` line and mount, and the partition names. Image name: record here.
