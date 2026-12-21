@@ -1858,7 +1858,10 @@ def judge(d):
                # the pass/fail criterion is at T_d = 1 h; at 3 h RV's result is report-only
                "mode": run.get("mode", "rv"),
                "td": run.get("td"),
-               "rv_criterion_applies": (run.get("td") or 0) <= 3600 and run.get("mode", "rv") == "rv",
+               # c6 amendment 1: only t1sym t1d is pass/fail; a c6 run with no pass/fail target is
+               # report-only, not a STOP (t1asymin r1 printed STOP with an empty failure list)
+               "rv_criterion_applies": (run.get("td") or 0) <= 3600 and run.get("mode", "rv") == "rv"
+               and not (run.get("campaign") == "c6" and not verdict),
                "early_release": run.get("early_release"),
                "final_fsck_all_clean": (run.get("final_fsck") or {}).get("all_clean")}
     json.dump(summary, open(os.path.join(d, "judge.json"), "w"), indent=1, sort_keys=True)
