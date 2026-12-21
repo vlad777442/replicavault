@@ -509,3 +509,42 @@ it finds were kept by the freeze's hold, not by an unexpired window.
   freeze takes effect on every holder about 9.5 min before T2 (margin = 600 s minus the freeze
   latency, up to 30 s), and no t1d entry is released. B3 restores M0 or M1 from its last
   checkpoint. Report only, like every asymmetric run.
+
+### Campaign 6, B5's T1 row (2026-12-21, written before the run)
+
+The plan's one representative B5 experiment for the trust table: T1 against B5, report only.
+B3 and RV have their T1 rows above; B5 needs its own deployment.
+- **Deployment.** Config A5 (config A on B5's LVM thin volumes, `files/rv-b5`), build vanilla
+  (B5 is vanilla Ceph plus root-taken snapshots), fresh from `create-cluster.sh A5 vanilla`.
+- **Schedule, as an operator would set it to cover detection at 1 h.** `b5-schedule.sh install
+  15min 8`: a root timer per host, every 15 min (B3's interval), keeping the newest 8 (2 h). The
+  timers are not synchronized across hosts. Keeping 4, as in the verification, would rotate
+  out the last pre-incident snapshot by T_d = 1 h, so the schedule keeps 8.
+- **Workload and timeline** (`scripts/eval/b5-t1.py`).
+  - Pools `b5-t1d` and `b5-t1n`, 32 PGs, size 3. Each gets 300 objects of 64 KiB (M0), as in the
+    RV runs.
+  - After the first scheduled snapshot plus a seeded random delay of 0 to 900 s: a legitimate
+    overwrite of 20 % of each pool's objects (M1).
+  - 180 s later t1d is deleted. 600 s after that, t1n is deleted, then node4 is wiped at once.
+  - **The wipe** (`attack.py t1 --physical`). This is the RV wipe applied to the partitions
+    under B5's LVM layer, so node4's snapshots go with it: each DB partition in full, each data
+    partition's first 16 GiB. Then `osd lost`, `osd out` and active+clean.
+  - The acting set of every object is recorded just before the delete.
+- **T_d = 1 h after t1d's delete.** For each target, `b5-restore.py --before <the target's
+  delete start> --all-osds`: on each host, the newest snapshot taken before the delete. Every
+  OSD's snapshot copy is deep-fscked, and every copy of every manifest object is read and
+  compared with the client's checksums. An object's outcome is the newest state among its
+  copies: M1, else M0, else lost.
+- **Recovery point:** the delete start minus the time of the snapshot the outcome came from.
+- **B0** is read back on both pools as the loss control. A deep fsck of every surviving live
+  OSD closes the run.
+- **Expected:**
+  - node4's snapshots are destroyed, so nothing is restorable from its two OSDs.
+  - B5 still restores 300/300 of t1d and t1n from node1 to node3's snapshots. Every object has
+    at most one of its three copies on node4.
+  - Each object comes back M1 if a surviving host took a snapshot between the legitimate write
+    and the delete, otherwise M0, with a recovery point of up to about 15 min.
+  - **Losing one host does not make B5 lose data**, because the snapshots are spread over hosts
+    like the replicas. What B5 loses is that host's snapshots. B5's trust row is root on the
+    hosts, outside the Ceph admin; this run does not test that.
+- If the run cannot finish before the experiment expires, its cut is logged.
