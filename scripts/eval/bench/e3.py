@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """E3, config A: sequential read of an RBD image before and after random overwrites
-(notes/eval/e3-protocol.md). One replicate = fresh OSDs, one 100 GiB image, and the points
+(notes/eval/e3-protocol.md). One replicate = a new cluster with one fixed
+PG placement (<out>/../../layout.json), one 100 GiB image, and the points
   p0       after the sequential fill
   p1, p3   after 1 and 3 epochs (10 min each) of 4 KiB random overwrites at a fixed rate, the
            same on every system, so every system's image takes the same number of overwrites
@@ -94,7 +95,8 @@ def main():
     RUN.update({"dir": a.out, "experiment": "E3", "system": a.system, "run": a.run, "rate": a.rate, "smoke": a.smoke,
                 "started": time.time(),
                 "repo_commit": sh(["git", "-C", e1.REPO, "rev-parse", "HEAD"], check=False, user=True).stdout.strip()})
-    e2.deploy(a.system, interfaces=False)
+    e2.deploy(a.system, interfaces=False, fresh=True,
+              layout=os.path.join(os.path.dirname(os.path.dirname(a.out)), "layout.json"))
     install_policy("policy-e3.conf")
     bench("prep", "--workload", "rbd-seqread-1m", "--image-size", "2G" if a.smoke else "100G")
     ev("image_filled")
