@@ -1,0 +1,1368 @@
+From f46c2685a44d2ec196e4341679fd5bffb87dd55d Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Sat, 19 Dec 2026 13:19:47 -0600
+Subject: [PATCH 3/5] replicavault: dyn: rule (b), live census and durable
+ triggers
+
+Evaluated before every reclaimer pass and during long ones. A trigger is committed before it is in force; if it cannot be stored or read, nothing it could apply to is released. Windows are not extended yet.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZFfg7MXJTGuKzaQLCo
+---
+ src/os/CMakeLists.txt              |   1 +
+ src/os/RVGroups.cc                 | 422 +++++++++++++++++++++++++----
+ src/os/RVGroups.h                  |  66 +++++
+ src/os/RVPolicy.cc                 |   3 +-
+ src/os/RVTriggers.cc               | 213 +++++++++++++++
+ src/os/RVTriggers.h                |  89 ++++++
+ src/osd/OSD.cc                     |  59 +++-
+ src/test/objectstore/store_test.cc | 257 ++++++++++++++++++
+ 8 files changed, 1051 insertions(+), 59 deletions(-)
+ create mode 100644 src/os/RVTriggers.cc
+ create mode 100644 src/os/RVTriggers.h
+
+diff --git a/src/os/CMakeLists.txt b/src/os/CMakeLists.txt
+index c846431..7535d02 100644
+--- a/src/os/CMakeLists.txt
++++ b/src/os/CMakeLists.txt
+@@ -5,6 +5,7 @@ set(libos_srcs
+   RVGroups.cc
+   RVPolicy.cc
+   RVReclaim.cc
++  RVTriggers.cc
+   DBObjectMap.cc
+   memstore/MemStore.cc
+   kstore/KStore.cc
+diff --git a/src/os/RVGroups.cc b/src/os/RVGroups.cc
+index e2ee141..41ab943 100644
+--- a/src/os/RVGroups.cc
++++ b/src/os/RVGroups.cc
+@@ -3,10 +3,13 @@
+ 
+ #include "os/RVGroups.h"
+ 
++#include <algorithm>
++#include <chrono>
+ #include <cinttypes>
+ #include <cstdio>
+ #include <iterator>
+ #include <sstream>
++#include <thread>
+ #include <vector>
+ 
+ #include "common/Cond.h"
+@@ -34,48 +37,6 @@ constexpr uint64_t NS = 1000000000ull;
+ 
+ const char *const COLUMN_NAMES[GC_MAX] = {"del", "ow", "trim", "stray"};
+ 
+-string hex(const string &s)
+-{
+-  static const char *const digits = "0123456789abcdef";
+-  string out;
+-  out.reserve(s.size() * 2);
+-  for (unsigned char c : s) {
+-    out += digits[c >> 4];
+-    out += digits[c & 15];
+-  }
+-  return out;
+-}
+-
+-bool unhex(const string &s, string *out)
+-{
+-  auto val = [](char c) {
+-    return c >= '0' && c <= '9' ? c - '0'
+-      : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+-  };
+-  if (s.empty() || s.size() % 2) {
+-    return false;
+-  }
+-  out->clear();
+-  for (size_t i = 0; i < s.size(); i += 2) {
+-    int h = val(s[i]), l = val(s[i + 1]);
+-    if (h < 0 || l < 0) {
+-      return false;
+-    }
+-    *out += char(h << 4 | l);
+-  }
+-  return true;
+-}
+-
+-bool to_u64(const string &s, int base, uint64_t *v)
+-{
+-  if (s.empty() || !isxdigit((unsigned char)s[0])) {
+-    return false;
+-  }
+-  char *end = nullptr;
+-  *v = strtoull(s.c_str(), &end, base);
+-  return !*end;
+-}
+-
+ bool starts_with(const string &s, const string &p)
+ {
+   return s.compare(0, p.size(), p) == 0;
+@@ -89,6 +50,32 @@ string bucket_prefix(int64_t pool, uint64_t w_s, uint64_t bucket)
+   return buf;
+ }
+ 
++string census_prefix(int64_t pool, uint64_t vt)
++{
++  char buf[64];
++  snprintf(buf, sizeof(buf), "l.%" PRId64 ".%016" PRIx64 ".", pool, vt);
++  return buf;
++}
++
++bool parse_census_key(const string &k, int64_t *pool, uint64_t *vt,
++		      string *group)
++{
++  std::vector<string> f;
++  std::istringstream in(k);
++  string part;
++  while (std::getline(in, part, '.')) {
++    f.push_back(part);
++  }
++  uint64_t p;
++  if (f.size() != 4 || f[0] != "l" || !rv_parse_u64(f[1], 10, &p) ||
++      f[2].size() != 16 || !rv_parse_u64(f[2], 16, vt) ||
++      !rv_unhex_name(f[3], group)) {
++    return false;
++  }
++  *pool = int64_t(p);
++  return true;
++}
++
+ string head_key(int64_t pool)
+ {
+   return "p." + std::to_string(pool);
+@@ -114,11 +101,55 @@ bool decode_head(const string &s, GroupConfig *c, uint64_t *since)
+     }
+     m[f.substr(0, eq)] = f.substr(eq + 1);
+   }
+-  return m.size() == 3 && to_u64(m["w"], 10, &c->w_s) &&
+-    parse_group_mode(m["group"], &c->mode) && to_u64(m["since"], 10, since);
++  return m.size() == 3 && rv_parse_u64(m["w"], 10, &c->w_s) &&
++    parse_group_mode(m["group"], &c->mode) && rv_parse_u64(m["since"], 10, since);
++}
++
++} // anonymous namespace
++
++string rv_hex_name(const string &s)
++{
++  static const char *const digits = "0123456789abcdef";
++  string out;
++  out.reserve(s.size() * 2);
++  for (unsigned char c : s) {
++    out += digits[c >> 4];
++    out += digits[c & 15];
++  }
++  return out;
+ }
+ 
+-int commit(ObjectStore *store, ObjectStore::CollectionHandle &ch,
++bool rv_unhex_name(const string &s, string *out)
++{
++  auto val = [](char c) {
++    return c >= '0' && c <= '9' ? c - '0'
++      : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
++  };
++  if (s.empty() || s.size() % 2) {
++    return false;
++  }
++  out->clear();
++  for (size_t i = 0; i < s.size(); i += 2) {
++    int h = val(s[i]), l = val(s[i + 1]);
++    if (h < 0 || l < 0) {
++      return false;
++    }
++    *out += char(h << 4 | l);
++  }
++  return true;
++}
++
++bool rv_parse_u64(const string &s, int base, uint64_t *v)
++{
++  if (s.empty() || !isxdigit((unsigned char)s[0])) {
++    return false;
++  }
++  char *end = nullptr;
++  *v = strtoull(s.c_str(), &end, base);
++  return !*end;
++}
++
++int rv_commit(ObjectStore *store, ObjectStore::CollectionHandle &ch,
+ 	   ObjectStore::Transaction &&t)
+ {
+   C_SaferCond done;
+@@ -127,8 +158,6 @@ int commit(ObjectStore *store, ObjectStore::CollectionHandle &ch,
+   return r < 0 ? r : done.wait();
+ }
+ 
+-} // anonymous namespace
+-
+ const char *group_mode_name(GroupMode m)
+ {
+   switch (m) {
+@@ -209,7 +238,7 @@ bool decode_group_row(const string &s, GroupRow *r)
+     while (c < GC_MAX && f.compare(0, eq, COLUMN_NAMES[c]) != 0) {
+       ++c;
+     }
+-    if (c == GC_MAX || !to_u64(f.substr(eq + 1), 10, &out.bytes[c])) {
++    if (c == GC_MAX || !rv_parse_u64(f.substr(eq + 1), 10, &out.bytes[c])) {
+       return false;
+     }
+   }
+@@ -220,7 +249,7 @@ bool decode_group_row(const string &s, GroupRow *r)
+ string group_key(int64_t pool, uint64_t w_s, uint64_t bucket,
+ 		 const string &group)
+ {
+-  return bucket_prefix(pool, w_s, bucket) + hex(group);
++  return bucket_prefix(pool, w_s, bucket) + rv_hex_name(group);
+ }
+ 
+ bool parse_group_key(const string &k, int64_t *pool, uint64_t *w_s,
+@@ -233,9 +262,9 @@ bool parse_group_key(const string &k, int64_t *pool, uint64_t *w_s,
+     f.push_back(part);
+   }
+   uint64_t p;
+-  if (f.size() != 5 || f[0] != "g" || !to_u64(f[1], 10, &p) ||
+-      !to_u64(f[2], 10, w_s) || f[3].size() != 16 ||
+-      !to_u64(f[3], 16, bucket) || !unhex(f[4], group)) {
++  if (f.size() != 5 || f[0] != "g" || !rv_parse_u64(f[1], 10, &p) ||
++      !rv_parse_u64(f[2], 10, w_s) || f[3].size() != 16 ||
++      !rv_parse_u64(f[3], 16, bucket) || !rv_unhex_name(f[4], group)) {
+     return false;
+   }
+   *pool = int64_t(p);
+@@ -304,8 +333,15 @@ int GroupCounters::configure(ObjectStore *store,
+ 	  lderr(cct) << "undecodable " << k << " '" << v.to_str()
+ 		     << "', ignored" << dendl;
+ 	}
++      } else if (uint64_t vt, n; parse_census_key(k, &pool, &vt, &group)) {
++	auto p = stored.find(pool);
++	if (p == stored.end()) {
++	  drop.insert(pool);
++	} else if (rv_parse_u64(v.to_str(), 10, &n)) {
++	  p->second.census[vt][group] = n;
++	}
+       } else if (uint64_t p; k.compare(0, 2, "p.") == 0 &&
+-		 to_u64(k.substr(2), 10, &p) && !stored.count(int64_t(p))) {
++		 rv_parse_u64(k.substr(2), 10, &p) && !stored.count(int64_t(p))) {
+ 	drop.insert(int64_t(p));
+       }
+     }
+@@ -344,9 +380,11 @@ int GroupCounters::configure(ObjectStore *store,
+       // '/' follows '.': every "g.<pool>." key
+       const string g = "g." + std::to_string(pool);
+       t.omap_rmkeyrange(coll_t::meta(), oid, g + ".", g + "/");
++      const string c = "l." + std::to_string(pool);
++      t.omap_rmkeyrange(coll_t::meta(), oid, c + ".", c + "/");
+       t.omap_rmkeys(coll_t::meta(), oid, std::set<string>{head_key(pool)});
+     }
+-    int r = commit(store, ch, std::move(t));
++    int r = rv_commit(store, ch, std::move(t));
+     if (r < 0) {
+       lderr(cct) << "forget pools " << drop << ": " << cpp_strerror(r) << dendl;
+       return r;
+@@ -399,7 +437,9 @@ void GroupCounters::add(int64_t pool, const string &name, GroupColumn col,
+   }
+   string group = group_of(ps.cfg.mode, name);
+   if (group != GROUP_OTHER && !ps.groups.count(group) &&
+-      ps.groups.size() >= max_groups) {
++      ps.groups.size() >= max_groups &&
++      // a group with live data keeps its place, whatever names are invented
++      (ps.census.empty() || !ps.census.rbegin()->second.count(group))) {
+     group = GROUP_OVERFLOW;
+   }
+   ps.groups[group][bucket].bytes[col] += bytes;
+@@ -472,7 +512,7 @@ int GroupCounters::flush(ObjectStore *store, uint64_t now_vt)
+     if (!upd.empty()) {
+       t.omap_setkeys(coll_t::meta(), oid, upd);
+     }
+-    r = commit(store, ch, std::move(t));
++    r = rv_commit(store, ch, std::move(t));
+   }
+   if (r < 0) {
+     lderr(cct) << "flush: " << cpp_strerror(r) << dendl;
+@@ -490,6 +530,276 @@ int GroupCounters::flush(ObjectStore *store, uint64_t now_vt)
+   return 0;
+ }
+ 
++bool rule_triggers(uint64_t signal, std::vector<uint64_t> nonzero, uint64_t n,
++		   uint64_t k, uint64_t floor_ppm, uint64_t live,
++		   uint64_t *median2)
++{
++  // the sorted series is n - nonzero.size() zeros, then these
++  std::sort(nonzero.begin(), nonzero.end());
++  const uint64_t zeros = n - std::min<uint64_t>(n, nonzero.size());
++  auto at = [&](uint64_t i) { return i < zeros ? 0 : nonzero[i - zeros]; };
++  *median2 = !n ? 0 : n % 2 ? 2 * at(n / 2) : at(n / 2 - 1) + at(n / 2);
++  if (!signal) {
++    return false;
++  }
++  using u128 = unsigned __int128;
++  const u128 base = std::max(u128(*median2) * 1000000,
++			     u128(2) * floor_ppm * live);
++  return u128(signal) * 2 * 1000000 >= base * k;
++}
++
++string Firing::cause() const
++{
++  std::ostringstream o;
++  o << "rule bucket=" << bucket << " destroyed=" << signal << " median="
++    << median2 / 2 << (median2 % 2 ? ".5" : "") << " live=" << live;
++  return o.str();
++}
++
++bool GroupCounters::PoolState::find_live(const string &group,
++					 uint64_t *bytes) const
++{
++  bool found = false;
++  for (auto &[vt, c] : census) {
++    if (auto g = c.find(group); g != c.end()) {
++      *bytes = found ? std::min(*bytes, g->second) : g->second;
++      found = true;
++    }
++  }
++  return found;
++}
++
++bool GroupCounters::live(int64_t pool, const string &group, uint64_t *bytes)
++{
++  std::lock_guard l(lock);
++  auto p = pools.find(pool);
++  return p != pools.end() && p->second.find_live(group, bytes);
++}
++
++std::vector<Firing> GroupCounters::evaluate(uint64_t now_vt)
++{
++  std::vector<Firing> out;
++  if (!active() || !now_vt) {
++    return out;
++  }
++  std::lock_guard l(lock);
++  for (auto &[pool, ps] : pools) {
++    const uint64_t L = ps.span_ns(), w = ps.cfg.w_s * NS;
++    if (!ps.since || now_vt < ps.since || now_vt - ps.since < L / 7 * 3) {
++      continue;
++    }
++    const uint64_t cur = now_vt / w, first = ps.since / w;
++    for (auto &[group, rows] : ps.groups) {
++      if (group == GROUP_OTHER) {
++	continue;
++      }
++      for (uint64_t b : {cur, cur - 1}) {
++	auto row = rows.find(b);
++	uint64_t live;
++	if (row == rows.end() || !row->second.signal() || b <= first ||
++	    !ps.find_live(group, &live)) {
++	  continue;
++	}
++	const uint64_t n = std::min(ps.cfg.history, b - first);
++	std::vector<uint64_t> nonzero;
++	for (auto i = rows.lower_bound(b - n); i != row; ++i) {
++	  if (i->second.signal()) {
++	    nonzero.push_back(i->second.signal());
++	  }
++	}
++	Firing f;
++	if (rule_triggers(row->second.signal(), std::move(nonzero), n,
++			  ps.cfg.k, ps.cfg.floor_ppm, live, &f.median2)) {
++	  f.pool = pool;
++	  f.group = group;
++	  f.vt = now_vt;
++	  f.incident_s = ps.cfg.incident_s;
++	  f.history_ns = L;
++	  f.bucket = b;
++	  f.signal = row->second.signal();
++	  f.live = live;
++	  out.push_back(std::move(f));
++	  break;
++	}
++      }
++    }
++  }
++  return out;
++}
++
++std::set<int64_t> GroupCounters::census_due(uint64_t now_vt)
++{
++  std::set<int64_t> out;
++  if (!active() || !now_vt) {
++    return out;
++  }
++  std::lock_guard l(lock);
++  for (auto &[pool, ps] : pools) {
++    const uint64_t w = ps.cfg.w_s * NS;
++    const uint64_t last = ps.census.empty() ? 0 : ps.census.rbegin()->first;
++    if (!last || now_vt >= last + ps.span_ns() / 7) {
++      out.insert(pool);
++      continue;
++    }
++    if (now_vt < last + w) {
++      continue;
++    }
++    for (auto &[group, rows] : ps.groups) {
++      uint64_t live;
++      if (group != GROUP_OTHER && group != GROUP_OVERFLOW &&
++	  rows.rbegin()->first + 1 >= now_vt / w &&
++	  rows.rbegin()->second.signal() && !ps.find_live(group, &live)) {
++	out.insert(pool);
++	break;
++      }
++    }
++  }
++  return out;
++}
++
++int GroupCounters::census(ObjectStore *store, const std::set<int64_t> &want,
++			  uint64_t now_vt, const CensusConfig &cc)
++{
++  map<int64_t, GroupMode> modes;
++  size_t limit;
++  {
++    std::lock_guard l(lock);
++    for (auto pool : want) {
++      if (auto p = pools.find(pool); p != pools.end()) {
++	modes[pool] = p->second.cfg.mode;
++      }
++    }
++    limit = max_groups;
++  }
++  std::vector<coll_t> colls;
++  int r = store->list_collections(colls);
++  if (r < 0) {
++    return r;
++  }
++  map<int64_t, map<string, uint64_t>> live;
++  for (auto &[pool, m] : modes) {
++    live[pool][GROUP_OTHER];
++  }
++  uint64_t objects = 0;
++  for (auto &c : colls) {
++    spg_t pgid;
++    if (!c.is_pg(&pgid) || !modes.count(pgid.pool()) ||
++	(cc.counts_pg && !cc.counts_pg(pgid))) {
++      continue;
++    }
++    auto ch = store->open_collection(c);
++    if (!ch) {
++      continue;		// removed meanwhile
++    }
++    const GroupMode mode = modes[pgid.pool()];
++    auto &sum = live[pgid.pool()];
++    ghobject_t next;
++    while (!next.is_max()) {
++      std::vector<ghobject_t> ls;
++      r = store->collection_list(ch, next, ghobject_t::get_max(), 256, &ls,
++				 &next);
++      if (r == -ENOENT) {
++	break;
++      }
++      if (r < 0) {
++	lderr(cct) << "census: list " << c << ": " << cpp_strerror(r) << dendl;
++	return r;
++      }
++      if (ls.empty()) {
++	break;
++      }
++      for (auto &g : ls) {
++	if (cc.stop && cc.stop->load()) {
++	  return -EINTR;
++	}
++	if (cc.tick) {
++	  cc.tick();
++	}
++	if (!g.is_no_gen() || g.is_pgmeta() || g.hobj.is_temp() ||
++	    g.hobj.snap != CEPH_NOSNAP) {
++	  continue;
++	}
++	map<uint64_t, uint64_t> ext;
++	r = store->fiemap(ch, g, 0, UINT32_MAX, ext);
++	if (r < 0) {
++	  continue;	// deleted meanwhile
++	}
++	uint64_t n = 0;
++	for (auto &[off, len] : ext) {
++	  n += len;
++	}
++	sum[group_of(mode, g.hobj.oid.name)] += n;
++	if (++objects % 20 == 0 && cc.objects_per_s) {
++	  std::this_thread::sleep_for(
++	    std::chrono::microseconds(20 * 1000000 / cc.objects_per_s));
++	}
++      }
++    }
++  }
++  map<string, bufferlist> upd;
++  for (auto &[pool, sum] : live) {
++    if (sum.size() > limit) {
++      // names are the client's to choose: the largest keep their own figure
++      std::vector<std::pair<uint64_t, string>> v;
++      for (auto &[g, n] : sum) {
++	if (g != GROUP_OTHER) {
++	  v.emplace_back(n, g);
++	}
++      }
++      std::sort(v.rbegin(), v.rend());
++      for (size_t i = limit; i < v.size(); ++i) {
++	sum[GROUP_OVERFLOW] += v[i].first;
++	sum.erase(v[i].second);
++      }
++    }
++    for (auto &[g, n] : sum) {
++      upd[census_prefix(pool, now_vt) + rv_hex_name(g)].append(
++	std::to_string(n));
++    }
++  }
++  if (upd.empty()) {
++    return 0;
++  }
++  std::lock_guard fl(flush_lock);
++  auto ch = store->open_collection(coll_t::meta());
++  if (!ch) {
++    return -ENOENT;
++  }
++  const ghobject_t oid = groups_oid();
++  map<int64_t, uint64_t> keep;		// censuses before it are dropped
++  ObjectStore::Transaction t;
++  t.touch(coll_t::meta(), oid);
++  {
++    std::lock_guard l(lock);
++    for (auto &[pool, sum] : live) {
++      const uint64_t L = pools.count(pool) ? pools[pool].span_ns() : 0;
++      keep[pool] = now_vt > L ? now_vt - L : 0;
++    }
++  }
++  for (auto &[pool, from] : keep) {
++    t.omap_rmkeyrange(coll_t::meta(), oid, census_prefix(pool, 0),
++		      census_prefix(pool, from));
++  }
++  t.omap_setkeys(coll_t::meta(), oid, upd);
++  r = rv_commit(store, ch, std::move(t));
++  if (r < 0) {
++    lderr(cct) << "census: " << cpp_strerror(r) << dendl;
++    return r;
++  }
++  std::lock_guard l(lock);
++  for (auto &[pool, sum] : live) {
++    if (auto p = pools.find(pool); p != pools.end()) {
++      auto &c = p->second.census;
++      c.erase(c.begin(), c.lower_bound(keep[pool]));
++      ldout(cct, 1) << "census of pool " << pool << ": " << sum.size()
++		    << " groups" << dendl;
++      c[now_vt] = std::move(sum);
++    }
++  }
++  ldout(cct, 1) << "census read " << objects << " objects" << dendl;
++  return 0;
++}
++
+ GroupCounters::Rows GroupCounters::rows(int64_t pool)
+ {
+   std::lock_guard l(lock);
+diff --git a/src/os/RVGroups.h b/src/os/RVGroups.h
+index e6a250f..c4437a2 100644
+--- a/src/os/RVGroups.h
++++ b/src/os/RVGroups.h
+@@ -18,6 +18,7 @@
+  * the meta object rvctl_groups (vault namespace):
+  *   "p.<pool>"  ->  "w=<s> group=<function> since=<vt, ns>"
+  *   "g.<pool>.<w>.<bucket, 16 hex>.<group, hex>"  ->  "del=<n> ow=<n> ..."
++ *   "l.<pool>.<census vt, 16 hex>.<group, hex>"  ->  "<live bytes>"
+  * A crash loses at most what was counted since the last flush. With no pool
+  * in dynamic mode, nothing is counted and the object is never created.
+  */
+@@ -27,10 +28,12 @@
+ #include <array>
+ #include <atomic>
+ #include <cstdint>
++#include <functional>
+ #include <map>
+ #include <set>
+ #include <string>
+ #include <utility>
++#include <vector>
+ 
+ #include "common/ceph_context.h"
+ #include "common/ceph_mutex.h"
+@@ -70,6 +73,29 @@ struct GroupConfig {
+   GroupMode mode = GroupMode::POOL;
+   uint64_t w_s = 3600;		///< bucket length, seconds of vault time
+   uint64_t history = 168;	///< buckets the median is taken over (L / w)
++  // the rule's parameters; changing them keeps the history
++  uint64_t k = 30;
++  uint64_t floor_ppm = 1000;	///< of the group's live bytes
++  uint64_t incident_s = 0;	///< W_inc, recorded with a trigger
++};
++
++/// Rule (b) (design section 4.1; sim/scripts/s5_dynamic.py rel_trigger):
++///   signal > 0 and signal >= k * max(median, floor_ppm * live / 1e6)
++/// over `n` earlier buckets, of which `nonzero` are the non-zero signals.
++/// *median2 is twice the median (an even count averages the middle two).
++bool rule_triggers(uint64_t signal, std::vector<uint64_t> nonzero, uint64_t n,
++		   uint64_t k, uint64_t floor_ppm, uint64_t live,
++		   uint64_t *median2);
++
++/// a group whose destruction met the rule
++struct Firing {
++  int64_t pool = -1;
++  std::string group;
++  uint64_t vt = 0;		///< vault time of the evaluation, ns
++  uint64_t incident_s = 0;
++  uint64_t history_ns = 0;	///< L
++  uint64_t bucket = 0, signal = 0, median2 = 0, live = 0;
++  std::string cause() const;
+ };
+ 
+ class GroupCounters {
+@@ -99,6 +125,33 @@ public:
+   /// changes stay pending.
+   int flush(ObjectStore *store, uint64_t now_vt);
+ 
++  /// The groups the rule triggers for now, judged on the current bucket and
++  /// the one before it, flushed or not. None in a pool counted for less than
++  /// 3/7 of L; never GROUP_OTHER; never a group no census has found.
++  std::vector<Firing> evaluate(uint64_t now_vt);
++
++  /// Pools whose live bytes should be counted now: every L/7, and at most
++  /// once per w while a group with destruction has no figure.
++  std::set<int64_t> census_due(uint64_t now_vt);
++
++  struct CensusConfig {
++    /// count this PG? (this OSD retains what is destroyed in it)
++    std::function<bool(const spg_t &)> counts_pg;
++    std::function<void()> tick;		///< called often, no lock held
++    const std::atomic<bool> *stop = nullptr;
++    uint64_t objects_per_s = 2000;	///< 0: no throttle
++  };
++  /// Sum the allocated bytes of the head objects of `pools` per group, and
++  /// store them. Clones are left out, as they are outside the signal. An
++  /// interrupted or failed census stores nothing.
++  int census(ObjectStore *store, const std::set<int64_t> &pools,
++	     uint64_t now_vt, const CensusConfig &cc);
++
++  /// The group's live bytes for the rule: the lowest census of the last L
++  /// that found it, so that data added to it cannot raise the floor soon.
++  /// false if no census found it.
++  bool live(int64_t pool, const std::string &group, uint64_t *bytes);
++
+   /// a pool's history in memory, flushed or not
+   Rows rows(int64_t pool);
+   /// when counting began for this pool here, vt ns; 0 if not yet known
+@@ -117,6 +170,11 @@ private:
+     std::set<std::pair<uint64_t, std::string>> dirty;	///< (bucket, group)
+     bool head_dirty = false;		///< the "p." key must be written
+     uint64_t oldest = 0;		///< buckets before it are pruned
++    /// by vault time. Each has GROUP_OTHER, so none is ever empty
++    std::map<uint64_t, std::map<std::string, uint64_t>> census;
++
++    uint64_t span_ns() const { return cfg.w_s * cfg.history * 1000000000ull; }
++    bool find_live(const std::string &group, uint64_t *bytes) const;
+   };
+ 
+   CephContext *cct;
+@@ -130,6 +188,14 @@ private:
+   bool loaded = false;			///< under flush_lock
+ };
+ 
++// shared with RVTriggers.cc
++std::string rv_hex_name(const std::string &s);
++bool rv_unhex_name(const std::string &s, std::string *out);
++bool rv_parse_u64(const std::string &s, int base, uint64_t *v);
++/// queue `t` and wait for its commit
++int rv_commit(ObjectStore *store, ObjectStore::CollectionHandle &ch,
++	      ObjectStore::Transaction &&t);
++
+ /// the control object holding the counters
+ ghobject_t groups_oid();
+ 
+diff --git a/src/os/RVPolicy.cc b/src/os/RVPolicy.cc
+index 12a78a1..3394051 100644
+--- a/src/os/RVPolicy.cc
++++ b/src/os/RVPolicy.cc
+@@ -233,7 +233,8 @@ std::map<int64_t, GroupConfig> Policy::group_configs() const
+   std::map<int64_t, GroupConfig> out;
+   for (auto &[id, pp] : pools) {
+     if (pp.dynamic) {
+-      out[id] = GroupConfig{pp.dyn.group, pp.dyn.w, pp.dyn.history / pp.dyn.w};
++      out[id] = GroupConfig{pp.dyn.group, pp.dyn.w, pp.dyn.history / pp.dyn.w,
++			    pp.dyn.k, pp.dyn.floor_ppm, pp.dyn.incident};
+     }
+   }
+   return out;
+diff --git a/src/os/RVTriggers.cc b/src/os/RVTriggers.cc
+new file mode 100644
+index 0000000..c0faca6
+--- /dev/null
++++ b/src/os/RVTriggers.cc
+@@ -0,0 +1,213 @@
++// -*- mode:C++; tab-width:8; c-basic-offset:2; indent-tabs-mode:t -*-
++// vim: ts=8 sw=2 smarttab
++
++#include "os/RVTriggers.h"
++
++#include <cinttypes>
++#include <cstdio>
++#include <sstream>
++
++#include "common/debug.h"
++#include "common/errno.h"
++
++#define dout_context cct
++#define dout_subsys ceph_subsys_osd
++#undef dout_prefix
++#define dout_prefix *_dout << "replicavault: triggers: "
++
++using std::map;
++using std::string;
++using ceph::bufferlist;
++
++namespace replicavault {
++
++ghobject_t triggers_oid()
++{
++  return ghobject_t(hobject_t(object_t("rvctl_triggers"), "", CEPH_NOSNAP, 0,
++			      hobject_t::POOL_META, "replicavault"));
++}
++
++string trigger_key(const Trigger &t)
++{
++  char vt[20];
++  snprintf(vt, sizeof(vt), "%016" PRIx64, t.vt);
++  return "t." + std::to_string(t.pool) + "." + rv_hex_name(t.group) + "." + vt;
++}
++
++string encode_trigger(const Trigger &t)
++{
++  std::ostringstream o;
++  o << "incident=" << t.incident_s << " granted=";
++  for (size_t i = 0; i < t.granted.size(); ++i) {
++    o << (i ? "," : "") << t.granted[i].first << "-";
++    if (t.granted[i].second) {
++      o << t.granted[i].second;
++    }
++  }
++  o << " cause=" << t.cause;
++  return o.str();
++}
++
++bool decode_trigger(const string &key, const string &val, Trigger *out)
++{
++  Trigger t;
++  uint64_t pool;
++  std::vector<string> f;
++  std::istringstream in(key);
++  string part;
++  while (std::getline(in, part, '.')) {
++    f.push_back(part);
++  }
++  if (f.size() != 4 || f[0] != "t" || !rv_parse_u64(f[1], 10, &pool) ||
++      !rv_unhex_name(f[2], &t.group) || f[3].size() != 16 ||
++      !rv_parse_u64(f[3], 16, &t.vt)) {
++    return false;
++  }
++  t.pool = int64_t(pool);
++  const string I = "incident=", G = " granted=", C = " cause=";
++  auto g = val.find(G), c = val.find(C);
++  if (val.compare(0, I.size(), I) != 0 || g == string::npos ||
++      c == string::npos || c < g ||
++      !rv_parse_u64(val.substr(I.size(), g - I.size()), 10, &t.incident_s)) {
++    return false;
++  }
++  t.cause = val.substr(c + C.size());
++  std::istringstream iv(val.substr(g + G.size(), c - g - G.size()));
++  uint64_t last = 0;
++  while (std::getline(iv, part, ',')) {
++    auto dash = part.find('-');
++    uint64_t from, to = 0;
++    if (dash == string::npos || !rv_parse_u64(part.substr(0, dash), 10, &from) ||
++	(dash + 1 < part.size() &&
++	 (!rv_parse_u64(part.substr(dash + 1), 10, &to) || !to || to < from)) ||
++	from < last || (!t.granted.empty() && !t.granted.back().second)) {
++      return false;
++    }
++    last = to;
++    t.granted.emplace_back(from, to);
++  }
++  if (t.granted.empty()) {
++    return false;
++  }
++  *out = std::move(t);
++  return true;
++}
++
++int Triggers::load(ObjectStore *store)
++{
++  loaded_ = false;
++  auto ch = store->open_collection(coll_t::meta());
++  if (!ch) {
++    return -ENOENT;
++  }
++  map<string, bufferlist> all;
++  if (store->exists(ch, triggers_oid())) {
++    bufferlist h;
++    int r = store->omap_get(ch, triggers_oid(), &h, &all);
++    if (r < 0) {
++      lderr(cct) << "read " << triggers_oid() << ": " << cpp_strerror(r)
++		 << dendl;
++      return r;
++    }
++  }
++  triggers.clear();
++  bad_pools.clear();
++  bad_all = false;
++  for (auto &[k, v] : all) {
++    Trigger t;
++    if (decode_trigger(k, v.to_str(), &t)) {
++      triggers[{t.pool, t.group}].push_back(std::move(t));
++      continue;
++    }
++    // whose entries it extends: its pool's, if the key still says so
++    uint64_t pool;
++    auto dot = k.find('.', 2);
++    if (k.compare(0, 2, "t.") == 0 && dot != string::npos &&
++	rv_parse_u64(k.substr(2, dot - 2), 10, &pool)) {
++      bad_pools.insert(int64_t(pool));
++    } else {
++      bad_all = true;
++    }
++    lderr(cct) << "unreadable record '" << k << "' = '" << v.to_str()
++	       << "': nothing it may apply to will be released" << dendl;
++  }
++  loaded_ = true;
++  return 0;
++}
++
++bool Triggers::active(int64_t pool, const string &group) const
++{
++  auto p = triggers.find({pool, group});
++  if (p == triggers.end()) {
++    return false;
++  }
++  for (auto &t : p->second) {
++    if (t.active()) {
++      return true;
++    }
++  }
++  return false;
++}
++
++int Triggers::fire(ObjectStore *store, const std::vector<Firing> &f,
++		   std::vector<Trigger> *fired)
++{
++  if (!loaded_) {
++    return -EIO;
++  }
++  map<string, bufferlist> upd;
++  std::vector<Trigger> add;
++  for (auto &x : f) {
++    if (active(x.pool, x.group)) {
++      continue;
++    }
++    Trigger t;
++    t.pool = x.pool;
++    t.group = x.group;
++    t.vt = x.vt;
++    t.incident_s = x.incident_s;
++    t.granted.emplace_back(x.vt > x.history_ns ? x.vt - x.history_ns : 0, 0);
++    t.cause = x.cause();
++    if (upd.count(trigger_key(t))) {
++      continue;
++    }
++    upd[trigger_key(t)].append(encode_trigger(t));
++    add.push_back(std::move(t));
++  }
++  if (add.empty()) {
++    return 0;
++  }
++  auto ch = store->open_collection(coll_t::meta());
++  if (!ch) {
++    return -ENOENT;
++  }
++  ObjectStore::Transaction t;
++  t.touch(coll_t::meta(), triggers_oid());
++  t.omap_setkeys(coll_t::meta(), triggers_oid(), upd);
++  int r = rv_commit(store, ch, std::move(t));
++  if (r < 0) {
++    lderr(cct) << "store " << add.size() << " triggers: " << cpp_strerror(r)
++	       << dendl;
++    return r;
++  }
++  for (auto &x : add) {
++    ldout(cct, 0) << "fired pool=" << x.pool << " group=" << x.group << " vt="
++		  << x.vt << " " << encode_trigger(x) << dendl;
++    triggers[{x.pool, x.group}].push_back(x);
++    if (fired) {
++      fired->push_back(x);
++    }
++  }
++  return 0;
++}
++
++std::vector<Trigger> Triggers::list() const
++{
++  std::vector<Trigger> out;
++  for (auto &[k, v] : triggers) {
++    out.insert(out.end(), v.begin(), v.end());
++  }
++  return out;
++}
++
++} // namespace replicavault
+diff --git a/src/os/RVTriggers.h b/src/os/RVTriggers.h
+new file mode 100644
+index 0000000..34e1937
+--- /dev/null
++++ b/src/os/RVTriggers.h
+@@ -0,0 +1,89 @@
++// -*- mode:C++; tab-width:8; c-basic-offset:2; indent-tabs-mode:t -*-
++// vim: ts=8 sw=2 smarttab
++/*
++ * ReplicaVault dynamic windows: durable triggers (notes/dyn/design.md
++ * section 5). One omap key per trigger on the meta object rvctl_triggers
++ * (vault namespace):
++ *   "t.<pool>.<group, hex>.<trigger vt, 16 hex>"  ->
++ *   "incident=<s> granted=<from>-<to>,<from>- cause=<text>"
++ * A granted interval without an end is open: the trigger is active. The
++ * entries of the group with a vault time in a granted interval get the
++ * incident window.
++ *
++ * Committed before it is used: what this class says is on disk. A record
++ * that cannot be read holds every entry it could apply to. Used by the
++ * reclaimer thread only.
++ */
++
++#pragma once
++
++#include <cstdint>
++#include <map>
++#include <set>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "common/ceph_context.h"
++#include "os/ObjectStore.h"
++#include "os/RVGroups.h"
++
++namespace replicavault {
++
++struct Trigger {
++  int64_t pool = -1;
++  std::string group;
++  uint64_t vt = 0;		///< when it fired, ns
++  uint64_t incident_s = 0;	///< W_inc when it fired
++  /// [from, to] in vault time, ns, in order; to 0: open
++  std::vector<std::pair<uint64_t, uint64_t>> granted;
++  std::string cause;
++
++  bool active() const { return !granted.empty() && !granted.back().second; }
++  bool operator==(const Trigger &o) const {
++    return pool == o.pool && group == o.group && vt == o.vt &&
++      incident_s == o.incident_s && granted == o.granted && cause == o.cause;
++  }
++};
++std::string trigger_key(const Trigger &t);
++std::string encode_trigger(const Trigger &t);
++bool decode_trigger(const std::string &key, const std::string &val, Trigger *t);
++
++class Triggers {
++public:
++  explicit Triggers(CephContext *cct) : cct(cct) {}
++
++  /// Read every record. An error leaves everything unreadable; a bad record
++  /// makes its pool unreadable, or every pool if its key is bad too.
++  int load(ObjectStore *store);
++  bool loaded() const { return loaded_; }
++
++  /// false: a trigger of `pool` may be unknown, so nothing of it may be
++  /// released
++  bool readable(int64_t pool) const {
++    return loaded_ && !bad_all && !bad_pools.count(pool);
++  }
++
++  /// the group has an open trigger
++  bool active(int64_t pool, const std::string &group) const;
++
++  /// Store one trigger per firing, granted from a history before it, and
++  /// wait for the commit. Groups already active are skipped. On error none
++  /// is in force, and the caller must release nothing and try again.
++  int fire(ObjectStore *store, const std::vector<Firing> &f,
++	   std::vector<Trigger> *fired);
++
++  std::vector<Trigger> list() const;
++
++private:
++  CephContext *cct;
++  bool loaded_ = false;
++  bool bad_all = false;
++  std::set<int64_t> bad_pools;
++  std::map<std::pair<int64_t, std::string>, std::vector<Trigger>> triggers;
++};
++
++/// the control object holding the triggers
++ghobject_t triggers_oid();
++
++} // namespace replicavault
+diff --git a/src/osd/OSD.cc b/src/osd/OSD.cc
+index f5f7efb..e9076ff 100644
+--- a/src/osd/OSD.cc
++++ b/src/osd/OSD.cc
+@@ -159,6 +159,7 @@
+ #include "os/RVPolicy.h"
+ #include "os/RVReclaim.h"
+ #include "os/RVCounters.h"
++#include "os/RVTriggers.h"
+ #include "os/RVGuard.h"
+ 
+ 
+@@ -5537,7 +5538,36 @@ void OSD::rv_reclaim_entry()
+       derr << "replicavault: group counters flush: " << cpp_strerror(r) << dendl;
+     }
+   };
+-  cfg.tick = flush_groups;
++  // The rule (notes/dyn/design.md section 4): evaluated before every pass,
++  // and during long ones. False if a trigger that should exist could not be
++  // stored: then nothing may be released until it is.
++  Triggers triggers(cct);
++  uint64_t evaluated = 0;
++  auto evaluate = [&] {
++    auto *c = store->rv_counters();
++    if (!triggers.loaded()) {
++      int r = triggers.load(store.get());
++      if (r < 0) {
++	return false;
++      }
++    }
++    evaluated = ceph::mono_clock::now().time_since_epoch().count();
++    if (!c || !c->groups().active()) {
++      return true;
++    }
++    return triggers.fire(store.get(),
++			 c->groups().evaluate(store->rv_vault_time()),
++			 nullptr) == 0;
++  };
++  bool evaluated_ok = false;
++  cfg.tick = [&] {
++    flush_groups();
++    if (auto *c = store->rv_counters(); c && c->groups().active() &&
++	ceph::mono_clock::now().time_since_epoch().count() - evaluated >=
++	  GROUP_FLUSH_S * NS) {
++      evaluated_ok = evaluate();
++    }
++  };
+   Reclaimer rc(cct, store.get(), cfg);
+   std::optional<Policy> policy, last_good;
+   PolicyStamp stamp;
+@@ -5662,8 +5692,33 @@ void OSD::rv_reclaim_entry()
+       flushed = mono();
+     }
+     flush_groups();
++    if (auto *c = store->rv_counters(); c && policy) {
++      const uint64_t now = store->rv_vault_time();
++      if (auto due = c->groups().census_due(now); !due.empty()) {
++	GroupCounters::CensusConfig cc;
++	cc.tick = cfg.tick;
++	cc.stop = &rv_reclaim_stopping;
++	cc.counts_pg = [this](const spg_t &pgid) {
++	  auto m = get_osdmap();
++	  if (!m || !m->have_pg_pool(pgid.pool())) {
++	    return false;
++	  }
++	  vector<int> acting;
++	  int acting_primary = -1;
++	  m->pg_to_acting_osds(pgid.pgid, &acting, &acting_primary);
++	  return acting_primary == whoami ||
++	    replicavault::retainer_osd(*m, pgid.pgid, &acting) == whoami;
++	};
++	int r = c->groups().census(store.get(), due, now, cc);
++	if (r < 0 && r != -EINTR) {
++	  derr << "replicavault: census: " << cpp_strerror(r) << dendl;
++	}
++      }
++    }
++    evaluated_ok = evaluate();
+     const uint64_t vt = store->rv_vault_time();
+-    if (mono() >= next_pass || changed || (vt && vt >= next_due)) {
++    if (evaluated_ok &&
++	(mono() >= next_pass || changed || (vt && vt >= next_due))) {
+       PassStats st;
+       int r = rc.pass(policy ? &*policy : nullptr, &st, &rv_reclaim_stopping);
+       if (r < 0) {
+diff --git a/src/test/objectstore/store_test.cc b/src/test/objectstore/store_test.cc
+index 1533621..624fa63 100644
+--- a/src/test/objectstore/store_test.cc
++++ b/src/test/objectstore/store_test.cc
+@@ -32,6 +32,7 @@
+ #include "os/bluestore/BlueStore.h"
+ #include "os/bluestore/BlueFS.h"
+ #include "os/RVCounters.h"
++#include "os/RVTriggers.h"
+ #include "os/RVPolicy.h"
+ #include "os/RVReclaim.h"
+ #include "os/RVGuard.h"
+@@ -9946,6 +9947,262 @@ TEST_P(RVDynTest, PolicyAtMount) {
+   deep_fsck_remount();
+ }
+ 
++// Design section 4.1: the rule against series worked out by hand. The median
++// is over every bucket, zeros included; an even count averages the middle two.
++TEST_P(RVDynTest, RuleByHand) {
++  using replicavault::rule_triggers;
++  uint64_t m2 = 99;
++  const uint64_t G = 1ull << 30;
++  // quiet image, 100 G live, k 30, floor 0.1 %: 3 % of live is the threshold
++  ASSERT_FALSE(rule_triggers(3 * G - 1, {}, 168, 30, 1000, 100 * G, &m2));
++  ASSERT_EQ(0u, m2);
++  ASSERT_TRUE(rule_triggers(3 * G, {}, 168, 30, 1000, 100 * G, &m2));
++  // 5 buckets 0 0 4 6 9: median 4; threshold 120
++  ASSERT_FALSE(rule_triggers(119, {9, 4, 6}, 5, 30, 1000, 0, &m2));
++  ASSERT_EQ(8u, m2);
++  ASSERT_TRUE(rule_triggers(120, {9, 4, 6}, 5, 30, 1000, 0, &m2));
++  // 4 buckets 0 3 6 9: median 4.5; threshold 135
++  ASSERT_FALSE(rule_triggers(134, {3, 9, 6}, 4, 30, 1000, 0, &m2));
++  ASSERT_EQ(9u, m2);
++  ASSERT_TRUE(rule_triggers(135, {3, 9, 6}, 4, 30, 1000, 0, &m2));
++  // half the buckets idle: median of 0 0 8 8 is 4
++  ASSERT_TRUE(rule_triggers(120, {8, 8}, 4, 30, 1000, 0, &m2));
++  ASSERT_EQ(8u, m2);
++  // the larger of median and floor: live 10000 at 1 % is 100, k 2
++  ASSERT_FALSE(rule_triggers(199, {50, 50, 50}, 3, 2, 10000, 10000, &m2));
++  ASSERT_TRUE(rule_triggers(200, {50, 50, 50}, 3, 2, 10000, 10000, &m2));
++  // nothing destroyed never triggers, even with no history and nothing live
++  ASSERT_FALSE(rule_triggers(0, {}, 168, 30, 1000, 0, &m2));
++  ASSERT_TRUE(rule_triggers(1, {}, 168, 30, 1000, 0, &m2));
++  // no overflow at the top of the range
++  ASSERT_FALSE(rule_triggers(1ull << 62, {1ull << 61}, 1, 1000, 100000, 1ull << 62, &m2));
++}
++
++// Design section 4.3: allocated bytes of head objects, per group, only in
++// the PGs the OSD retains for; the figure used is the lowest of the last L.
++TEST_P(RVDynTest, Census) {
++  OW_BLUESTORE_ONLY();
++  using namespace replicavault;
++  ow_setup();
++  const uint64_t K = 1024;
++  ghobject_t a0 = ow_obj("rbd_data.aa.0000000000000000", 0x2501);
++  ghobject_t a1 = ow_obj("rbd_data.aa.0000000000000001", 0x2502);
++  ghobject_t b = ow_obj("rbd_data.bb.0000000000000000", 0x2503);
++  const int64_t pool = a0.hobj.pool;
++  ow_put(a0, 0, rv_bytes(256 * K, 95));
++  ow_put(a1, 1024 * K, rv_bytes(64 * K, 96));	// logical size 1088 K
++  ow_put(b, 0, rv_bytes(128 * K, 97));
++  ghobject_t c = a0;
++  c.hobj.snap = 4;
++  {
++    ObjectStore::Transaction t;
++    t.clone(pg, a0, c);
++    ASSERT_EQ(0, queue_transaction(store, pch, std::move(t)));
++  }
++  ow_begin(600);
++  const map<int64_t, GroupConfig> want = {{pool, gcfg(GroupMode::RBD, 60, 70)}};
++  const uint64_t W = 60 * NS, t0 = 1000000 * W, L = 70 * W;
++  uint64_t n = 0;
++  ASSERT_EQ(0, groups().configure(store.get(), want, t0));
++  ASSERT_EQ(std::set<int64_t>{pool}, groups().census_due(t0)) << "none yet: due now";
++  GroupCounters::CensusConfig none;
++  none.counts_pg = [](const spg_t&) { return false; };
++  ASSERT_EQ(0, groups().census(store.get(), {pool}, t0, none));
++  ASSERT_FALSE(groups().live(pool, "rbd_data.aa", &n)) << "a PG it does not retain for";
++  ASSERT_TRUE(groups().census_due(t0).empty());
++  GroupCounters::CensusConfig all;
++  int ticks = 0;
++  all.tick = [&] { ++ticks; };
++  ASSERT_EQ(0, groups().census(store.get(), {pool}, t0 + W, all));
++  ASSERT_GT(ticks, 3);
++  ASSERT_TRUE(groups().live(pool, "rbd_data.aa", &n));
++  ASSERT_EQ(320 * K, n) << "hole or clone counted";
++  ASSERT_TRUE(groups().live(pool, "rbd_data.bb", &n));
++  ASSERT_EQ(128 * K, n);
++  // growth does not raise the figure while an older census is kept
++  ow_put(b, 128 * K, rv_bytes(512 * K, 98));
++  pch->flush();
++  ASSERT_EQ(0, groups().census(store.get(), {pool}, t0 + 11 * W, all));
++  ASSERT_TRUE(groups().live(pool, "rbd_data.bb", &n));
++  ASSERT_EQ(128 * K, n);
++  // due every L/7, or after w if a group with destruction has no figure
++  ASSERT_TRUE(groups().census_due(t0 + 12 * W).empty());
++  ASSERT_EQ(1u, groups().census_due(t0 + 21 * W).size());
++  groups().add(pool, "rbd_data.new.0000000000000000", GC_OW, t0 + 11 * W, 10);
++  ASSERT_TRUE(groups().census_due(t0 + 11 * W + W / 2).empty());
++  ASSERT_EQ(1u, groups().census_due(t0 + 12 * W).size());
++  // an interrupted census stores nothing
++  auto before = stored();
++  std::atomic<bool> stop = {true};
++  GroupCounters::CensusConfig st;
++  st.stop = &stop;
++  ASSERT_EQ(-EINTR, groups().census(store.get(), {pool}, t0 + 13 * W, st));
++  ASSERT_EQ(before, stored());
++  // kept across a restart; dropped once older than L
++  ow_remount();
++  ASSERT_EQ(0, groups().configure(store.get(), want, t0 + 14 * W));
++  ASSERT_TRUE(groups().live(pool, "rbd_data.bb", &n));
++  ASSERT_EQ(128 * K, n);
++  ASSERT_EQ(0, groups().census(store.get(), {pool}, t0 + 2 * W + L, all));
++  ASSERT_TRUE(groups().live(pool, "rbd_data.bb", &n));
++  ASSERT_EQ(640 * K, n);
++  for (auto& [k, v] : stored()) {
++    char old[32];
++    snprintf(old, sizeof(old), ".%016llx.", (unsigned long long)(t0 + W));
++    ASSERT_EQ(string::npos, k.find(old)) << "an old census is still stored: " << k;
++  }
++  // beyond the group limit, the largest groups keep their figures
++  groups().set_max_groups(2);
++  ASSERT_EQ(0, groups().census(store.get(), {pool}, t0 + 3 * W + L, all));
++  ASSERT_EQ(0, groups().configure(store.get(), {}, t0));	// forget it all
++  ASSERT_TRUE(stored().empty());
++  deep_fsck_remount();
++}
++
++// Design sections 4.1 and 4.2: which groups trigger, and when.
++TEST_P(RVDynTest, Evaluate) {
++  OW_BLUESTORE_ONLY();
++  using namespace replicavault;
++  ow_setup();
++  const uint64_t K = 1024;
++  for (int i = 0; i < 3; ++i) {
++    ow_put(ow_obj("rbd_data.i" + stringify(i) + ".0000000000000000", 0x2600 + i), 0,
++           rv_bytes(1000 * K, 100 + i));
++  }
++  ow_put(ow_obj("rbd_directory", 0x2610), 0, rv_bytes(64 * K, 103));
++  const int64_t pool = ow_obj("x", 1).hobj.pool;
++  ow_begin(600);
++  const uint64_t W = 60 * NS, b0 = 1000000;
++  auto vt = [&](uint64_t b) { return b * W + 5 * NS; };
++  auto cfg = gcfg(GroupMode::RBD, 60, 70);
++  cfg.k = 30;
++  cfg.floor_ppm = 1000;
++  cfg.incident_s = 7777;
++  ASSERT_EQ(0, groups().configure(store.get(), {{pool, cfg}}, vt(b0)));
++  auto fires = [&](uint64_t now) {
++    std::set<string> out;
++    for (auto& f : groups().evaluate(now)) {
++      out.insert(f.group);
++    }
++    return out;
++  };
++  using S = std::set<string>;
++  auto obj = [](int i) { return "rbd_data.i" + stringify(i) + ".0000000000000000"; };
++  const uint64_t live = 1000 * K, thr = live / 1000 * 30;
++  // i1 is busy: 2000 bytes in every bucket, so it needs 60000
++  for (uint64_t b = b0; b < b0 + 40; ++b) {
++    groups().add(pool, obj(1), GC_OW, vt(b), 2000);
++  }
++  groups().add(pool, obj(0), GC_DEL, vt(b0 + 29), 10 * live);
++  ASSERT_EQ(S{}, fires(vt(b0 + 29))) << "before 3/7 of L, which is 30 buckets";
++  groups().add(pool, obj(0), GC_DEL, vt(b0 + 40), thr - 1);
++  ASSERT_EQ(S{}, fires(vt(b0 + 40))) << "no census yet";
++  ASSERT_EQ(0, groups().census(store.get(), {pool}, vt(b0 + 40), {}));
++  ASSERT_EQ(S{}, fires(vt(b0 + 40))) << "one byte below 3 % of live";
++  groups().add(pool, obj(0), GC_TRIM, vt(b0 + 40), live);
++  groups().add(pool, obj(0), GC_STRAY, vt(b0 + 40), live);
++  ASSERT_EQ(S{}, fires(vt(b0 + 40))) << "trims and strays are not in the signal";
++  groups().add(pool, obj(0), GC_OW, vt(b0 + 40), 1);	// del and ow add up
++  ASSERT_EQ(S{"rbd_data.i0"}, fires(vt(b0 + 40)));
++  ASSERT_EQ(S{"rbd_data.i0"}, fires(vt(b0 + 41))) << "the bucket before counts";
++  ASSERT_EQ(S{}, fires(vt(b0 + 42)));
++  auto f = groups().evaluate(vt(b0 + 40));
++  ASSERT_EQ(1u, f.size());
++  ASSERT_EQ(thr, f[0].signal);
++  ASSERT_EQ(live, f[0].live);
++  ASSERT_EQ(7777u, f[0].incident_s);
++  ASSERT_EQ(70 * W, f[0].history_ns);
++  // the same burst on the busy image is within its own history
++  groups().add(pool, obj(1), GC_OW, vt(b0 + 50), 59999);
++  ASSERT_EQ(S{}, fires(vt(b0 + 50)));
++  groups().add(pool, obj(1), GC_OW, vt(b0 + 50), 1);
++  ASSERT_EQ(S{"rbd_data.i1"}, fires(vt(b0 + 50)));
++  // what is in no image never triggers
++  groups().add(pool, "rbd_directory", GC_DEL, vt(b0 + 60), 64 * K);
++  ASSERT_EQ(S{}, fires(vt(b0 + 60)));
++  // and the counts decide the same after a restart
++  groups().add(pool, obj(2), GC_DEL, vt(b0 + 60), thr);
++  ow_remount();
++  ASSERT_EQ(0, groups().configure(store.get(), {{pool, cfg}}, vt(b0 + 60)));
++  ASSERT_EQ(S{"rbd_data.i2"}, fires(vt(b0 + 60)));
++}
++
++// Design section 5.1: a trigger is on disk before it is in force, survives,
++// and is fired once; an unreadable record holds what it could apply to.
++TEST_P(RVDynTest, TriggersDurable) {
++  OW_BLUESTORE_ONLY();
++  using namespace replicavault;
++  ow_setup();
++  ow_begin(600);
++  Firing f;
++  f.pool = 7;
++  f.group = "rbd_data.xx";
++  f.vt = 5000 * NS;
++  f.incident_s = 3600;
++  f.history_ns = 1000 * NS;
++  f.signal = 99;
++  f.median2 = 5;
++  Triggers t(g_ceph_context);
++  ASSERT_FALSE(t.readable(7)) << "nothing is known before load";
++  ASSERT_EQ(-EIO, t.fire(store.get(), {f}, nullptr));
++  ASSERT_EQ(0, t.load(store.get()));
++  ASSERT_TRUE(t.readable(7));
++  ASSERT_FALSE(store->exists(mch, triggers_oid()));
++  ASSERT_EQ(0, t.fire(store.get(), {}, nullptr));
++  ASSERT_FALSE(store->exists(mch, triggers_oid())) << "created without a trigger";
++  vector<Trigger> fired;
++  ASSERT_EQ(0, t.fire(store.get(), {f}, &fired));
++  ASSERT_EQ(1u, fired.size());
++  ASSERT_TRUE(t.active(7, "rbd_data.xx"));
++  ASSERT_FALSE(t.active(7, "rbd_data.yy"));
++  ASSERT_FALSE(t.active(8, "rbd_data.xx"));
++  ASSERT_EQ((vector<std::pair<uint64_t, uint64_t>>{{4000 * NS, 0}}), fired[0].granted);
++  f.vt += NS;
++  ASSERT_EQ(0, t.fire(store.get(), {f}, &fired));
++  ASSERT_EQ(1u, fired.size()) << "an active group fired again";
++  // a second reader, as after a crash; then a real remount
++  Triggers u(g_ceph_context);
++  ASSERT_EQ(0, u.load(store.get()));
++  ASSERT_EQ(t.list(), u.list());
++  deep_fsck_remount();
++  ASSERT_EQ(0, u.load(store.get()));
++  ASSERT_EQ(t.list(), u.list());
++  ASSERT_EQ(1u, u.list().size());
++  // a reclaimer pass leaves the object alone
++  auto p = policy("0 0 0");
++  run(&p);
++  ASSERT_TRUE(store->exists(mch, triggers_oid()));
++
++  // records: every accepted form reads back, anything else is refused
++  Trigger a = fired[0], b;
++  a.granted = {{1, 5}, {5, 9}, {20, 0}};
++  ASSERT_TRUE(decode_trigger(trigger_key(a), encode_trigger(a), &b));
++  ASSERT_TRUE(a == b);
++  const string k = trigger_key(a);
++  for (const char* v : {"", "incident=1", "incident=1 granted= cause=x", "incident=x granted=1- cause=x",
++                        "incident=1 granted=5-1 cause=x", "incident=1 granted=1-,5-9 cause=x",
++                        "incident=1 granted=5-9,7-10 cause=x", "incident=1 granted=1-0 cause=x",
++                        "incident=1 granted=1 cause=x", "granted=1- cause=x"}) {
++    ASSERT_FALSE(decode_trigger(k, v, &b)) << v;
++  }
++  auto put = [&](const string& key, const string& val) {
++    map<string, bufferlist> m;
++    m[key].append(val);
++    ObjectStore::Transaction x;
++    x.omap_setkeys(meta, triggers_oid(), m);
++    ASSERT_EQ(0, queue_transaction(store, mch, std::move(x)));
++  };
++  put("t.8.zz.0000000000000001", "garbage");
++  ASSERT_EQ(0, u.load(store.get()));
++  ASSERT_FALSE(u.readable(8));
++  ASSERT_TRUE(u.readable(7));
++  ASSERT_TRUE(u.active(7, "rbd_data.xx"));
++  put("garbage", "garbage");
++  ASSERT_EQ(0, u.load(store.get()));
++  ASSERT_FALSE(u.readable(7)) << "it could belong to any pool";
++  deep_fsck_remount();
++}
++
+ INSTANTIATE_TEST_SUITE_P(
+   ObjectStore,
+   RVOverwriteTest,
+-- 
+2.43.0
+

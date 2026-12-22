@@ -1,0 +1,583 @@
+From e6e30f5b974caf3ec8cdf7b482c353bf1adeed21 Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Sat, 19 Dec 2026 12:44:28 -0600
+Subject: [PATCH 2/5] replicavault: dyn: policy syntax for dynamic mode,
+ validated, fail closed
+
+mode, group, k, w, history, floor, incident, cap and trigger_reset in [pool N]. Any error rejects the whole file. With fixed pools only, the stored policy text is unchanged. Dynamic pools are counted from mount, by the last valid policy. Windows are not extended yet.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZFfg7MXJTGuKzaQLCo
+---
+ src/os/RVPolicy.cc                 | 196 +++++++++++++++++++++++++++++
+ src/os/RVPolicy.h                  |  44 ++++++-
+ src/os/bluestore/BlueStore.cc      |  20 +++
+ src/osd/OSD.cc                     |  13 ++
+ src/test/objectstore/store_test.cc | 136 ++++++++++++++++++++
+ 5 files changed, 408 insertions(+), 1 deletion(-)
+
+diff --git a/src/os/RVPolicy.cc b/src/os/RVPolicy.cc
+index f86d1c5..12a78a1 100644
+--- a/src/os/RVPolicy.cc
++++ b/src/os/RVPolicy.cc
+@@ -4,6 +4,7 @@
+ #include "os/RVPolicy.h"
+ 
+ #include <cerrno>
++#include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+ #include <fcntl.h>
+@@ -85,6 +86,91 @@ bool parse_bool(std::string_view s, bool *b)
+   return true;
+ }
+ 
++/// "0.1%", at most four decimals, as parts per million
++bool parse_percent(std::string_view s, uint64_t *ppm)
++{
++  if (s.empty() || s.back() != '%') {
++    return false;
++  }
++  s.remove_suffix(1);
++  auto dot = s.find('.');
++  std::string frac(dot == std::string_view::npos ? std::string_view()
++					 : s.substr(dot + 1));
++  if (dot != std::string_view::npos && (frac.empty() || frac.size() > 4)) {
++    return false;
++  }
++  frac.resize(4, '0');
++  uint64_t i, f;
++  if (!parse_uint(s.substr(0, dot), &i) || i > 100 || !parse_uint(frac, &f)) {
++    return false;
++  }
++  *ppm = i * 10000 + f;
++  return true;
++}
++
++/// "200G": a number and one of K, M, G, T (powers of 1024)
++bool parse_bytes(std::string_view s, uint64_t *bytes)
++{
++  if (s.empty()) {
++    return false;
++  }
++  int shift;
++  switch (s.back()) {
++  case 'K': shift = 10; break;
++  case 'M': shift = 20; break;
++  case 'G': shift = 30; break;
++  case 'T': shift = 40; break;
++  default: return false;
++  }
++  s.remove_suffix(1);
++  uint64_t v;
++  if (!parse_uint(s, &v) || v > (uint64_t(1) << 62) >> shift) {
++    return false;
++  }
++  *bytes = v << shift;
++  return true;
++}
++
++constexpr uint64_t DAY = 86400;
++constexpr uint64_t MIN_HISTORY = 24, MAX_HISTORY = 2160;	// buckets
++
++/// One key of a [pool N] section that only dynamic mode has. false, with
++/// *why set, if the value is bad; *known false if it is no such key.
++bool parse_dynamic_key(const std::string &key, std::string_view val,
++		       DynamicPolicy *d, bool *known, std::string *why)
++{
++  *known = true;
++  auto bad = [&](const char *range) {
++    *why = key + " must be " + range;
++    return false;
++  };
++  if (key == "group") {
++    return parse_group_mode(std::string(val), &d->group) ||
++      bad("rbd, rgw or pool");
++  } else if (key == "k") {
++    return (parse_uint(val, &d->k) && d->k >= 2 && d->k <= 1000) ||
++      bad("2 to 1000");
++  } else if (key == "w") {
++    return (parse_duration(val, &d->w) && d->w >= 60 && d->w <= DAY) ||
++      bad("60s to 1d");
++  } else if (key == "history") {
++    return parse_duration(val, &d->history) || bad("a duration");
++  } else if (key == "floor") {
++    return (parse_percent(val, &d->floor_ppm) && d->floor_ppm >= 10 &&
++	    d->floor_ppm <= 100000) || bad("0.001% to 10%");
++  } else if (key == "incident") {
++    return (parse_duration(val, &d->incident) &&
++	    d->incident <= 3650 * DAY) || bad("a duration up to 3650d");
++  } else if (key == "cap") {
++    return (parse_bytes(val, &d->cap) && d->cap > 0) ||
++      bad("above 0, with K, M, G or T");
++  } else if (key == "trigger_reset") {
++    return parse_uint(val, &d->trigger_reset) || bad("a whole number");
++  }
++  *known = false;
++  return true;
++}
++
+ bool parse_windows(std::string_view s, Windows *w, std::string *why)
+ {
+   std::vector<std::string_view> f;
+@@ -136,6 +222,50 @@ bool Policy::frozen(int64_t pool) const
+   return p != pools.end() && p->second.freeze;
+ }
+ 
++const DynamicPolicy *Policy::dynamic_for(int64_t pool) const
++{
++  auto p = pools.find(pool);
++  return p != pools.end() && p->second.dynamic ? &p->second.dyn : nullptr;
++}
++
++std::map<int64_t, GroupConfig> Policy::group_configs() const
++{
++  std::map<int64_t, GroupConfig> out;
++  for (auto &[id, pp] : pools) {
++    if (pp.dynamic) {
++      out[id] = GroupConfig{pp.dyn.group, pp.dyn.w, pp.dyn.history / pp.dyn.w};
++    }
++  }
++  return out;
++}
++
++std::string dynamic_str(const DynamicPolicy &d)
++{
++  char floor[32];
++  snprintf(floor, sizeof(floor), "%llu.%04llu%%",
++	   (unsigned long long)d.floor_ppm / 10000,
++	   (unsigned long long)d.floor_ppm % 10000);
++  std::ostringstream o;
++  o << "group=" << group_mode_name(d.group) << " k=" << d.k << " w=" << d.w
++    << "s history=" << d.history << "s floor=" << floor << " incident="
++    << d.incident << "s cap=" << (d.cap >> 10) << "K trigger_reset="
++    << d.trigger_reset;
++  return o.str();
++}
++
++std::string policy_warnings(const Policy &p)
++{
++  std::ostringstream o;
++  for (auto &[id, pp] : p.pools) {
++    if (pp.dynamic && p.windows_for(id).t2 < pp.dyn.w) {
++      o << "policy pool=" << id << " T2 " << p.windows_for(id).t2
++	<< "s is shorter than w " << pp.dyn.w << "s: the retainer's copies may "
++	<< "expire before a trigger can extend them\n";
++    }
++  }
++  return o.str();
++}
++
+ std::string windows_str(const Windows &w)
+ {
+   std::ostringstream o;
+@@ -160,6 +290,17 @@ std::string encode_policy(const Policy &p)
+     }
+     // always a key, so that the section is never empty
+     o << "freeze = " << (pp.freeze ? "true" : "false") << "\n";
++    // only for dynamic pools: with every pool in fixed mode, the text is
++    // what a build without dynamic mode writes
++    if (pp.dynamic) {
++      o << "mode = dynamic\n";
++      std::istringstream in(dynamic_str(pp.dyn));
++      std::string f;
++      while (in >> f) {
++	auto eq = f.find('=');
++	o << f.substr(0, eq) << " = " << f.substr(eq + 1) << "\n";
++      }
++    }
+   }
+   return o.str();
+ }
+@@ -171,6 +312,7 @@ int parse_policy(std::string_view text, Policy *out, std::string *err)
+   int64_t pool = -1;
+   std::set<std::string> sections, keys;
+   bool have_version = false, have_default = false;
++  std::map<int64_t, std::set<std::string>> dyn_keys;	// per pool, as given
+   int lineno = 0;
+   auto fail = [&](const std::string &why) {
+     *err = "line " + std::to_string(lineno) + ": " + why;
+@@ -265,6 +407,20 @@ int parse_policy(std::string_view text, Policy *out, std::string *err)
+       if (!parse_bool(val, &p.pools[pool].freeze)) {
+ 	return fail("freeze must be true or false");
+       }
++    } else if (sec == POOL && key == "mode") {
++      if (val != "fixed" && val != "dynamic") {
++	return fail("mode must be fixed or dynamic");
++      }
++      p.pools[pool].dynamic = val == "dynamic";
++    } else if (sec == POOL) {
++      bool known;
++      if (!parse_dynamic_key(key, val, &p.pools[pool].dyn, &known, &why)) {
++	return fail(why);
++      }
++      if (!known) {
++	return fail("unknown key " + key);
++      }
++      dyn_keys[pool].insert(key);
+     } else {
+       return fail("unknown key " + key);
+     }
+@@ -277,6 +433,37 @@ int parse_policy(std::string_view text, Policy *out, std::string *err)
+     *err = "no [default] section";
+     return -EINVAL;
+   }
++  // what needs the whole file: [default] may come after the pool
++  for (auto &[id, pp] : p.pools) {
++    auto &given = dyn_keys[id];
++    auto bad = [&, id = id](const std::string &why) {
++      *err = "pool " + std::to_string(id) + ": " + why;
++      return -EINVAL;
++    };
++    if (!pp.dynamic) {
++      if (!given.empty()) {
++	return bad(*given.begin() + " needs mode = dynamic");
++      }
++      continue;
++    }
++    for (const char *k : {"group", "incident", "cap"}) {
++      if (!given.count(k)) {
++	return bad(std::string("mode = dynamic needs ") + k);
++      }
++    }
++    const auto &d = pp.dyn;
++    const uint64_t t1 = p.windows_for(id).t1;
++    if (d.w > t1) {
++      return bad("w must be at most T1, or entries expire before a trigger");
++    }
++    if (d.history % d.w || d.history / d.w < MIN_HISTORY ||
++	d.history / d.w > MAX_HISTORY) {
++      return bad("history must be 24 to 2160 times w");
++    }
++    if (d.incident < t1) {
++      return bad("incident must be at least T1");
++    }
++  }
+   *out = std::move(p);
+   return 0;
+ }
+@@ -428,6 +615,15 @@ std::string policy_changes(const Policy &a, const Policy &b)
+   }
+   for (int64_t id : ids) {
+     cmp(std::to_string(id), a.windows_for(id), b.windows_for(id));
++    auto *x = a.dynamic_for(id), *y = b.dynamic_for(id);
++    if (x && y && y->incident < x->incident) {
++      o << "policy shortened pool=" << id << " incident " << x->incident
++	<< "s->" << y->incident << "s\n";
++    }
++    if ((x || y) && !(x && y && *x == *y)) {
++      o << "policy dynamic pool=" << id << " " << (x ? dynamic_str(*x) : "fixed")
++	<< " -> " << (y ? dynamic_str(*y) : "fixed") << "\n";
++    }
+   }
+   return o.str();
+ }
+diff --git a/src/os/RVPolicy.h b/src/os/RVPolicy.h
+index 571c47b..b89e57f 100644
+--- a/src/os/RVPolicy.h
++++ b/src/os/RVPolicy.h
+@@ -15,6 +15,17 @@
+  *   [pool 3]                    # by pool ID, never by name
+  *   windows = 30d 7d 0
+  *   freeze = false
++ *   [pool 9]                    # dynamic windows (notes/dyn/design.md 9)
++ *   windows = 1h 1h 0           # the floor: never shorter than these
++ *   mode = dynamic              # or fixed, the default
++ *   group = rbd                 # rbd, rgw or pool; required
++ *   incident = 14d              # window of a triggered group; required
++ *   cap = 200G                  # granted bytes per OSD (K M G T); required
++ *   k = 30                      # trigger at k times the group's median
++ *   w = 1h                      # bucket length
++ *   history = 7d                # what the median is taken over
++ *   floor = 0.1%                # of live bytes, the least median assumed
++ *   trigger_reset = 0           # raise it to clear the pool's triggers
+  *
+  * Durations take s, m, h or d (no suffix: seconds). Any error (an unknown
+  * key or section, a duplicate, a bad value, T1 < T2 or T1 < T3) rejects the
+@@ -29,6 +40,8 @@
+ #include <string_view>
+ #include <sys/stat.h>
+ 
++#include "os/RVGroups.h"
++
+ namespace replicavault {
+ 
+ /// The compiled-in path (cmake RV_POLICY_PATH, default
+@@ -44,10 +57,29 @@ struct Windows {
+   }
+ };
+ 
++/// Dynamic mode's parameters. They can only add to a window.
++struct DynamicPolicy {
++  GroupMode group = GroupMode::POOL;
++  uint64_t k = 30;
++  uint64_t w = 3600;			///< seconds
++  uint64_t history = 7 * 86400;		///< seconds, a multiple of w
++  uint64_t floor_ppm = 1000;		///< of the group's live bytes
++  uint64_t incident = 0;		///< seconds
++  uint64_t cap = 0;			///< bytes
++  uint64_t trigger_reset = 0;
++  bool operator==(const DynamicPolicy &o) const {
++    return group == o.group && k == o.k && w == o.w && history == o.history &&
++      floor_ppm == o.floor_ppm && incident == o.incident && cap == o.cap &&
++      trigger_reset == o.trigger_reset;
++  }
++};
++
+ struct PoolPolicy {
+   bool has_windows = false;	///< else [default]'s
+   Windows windows;
+   bool freeze = false;
++  bool dynamic = false;		///< mode = dynamic
++  DynamicPolicy dyn;		///< if dynamic
+ };
+ 
+ struct Policy {
+@@ -61,6 +93,10 @@ struct Policy {
+   /// Deleted pools keep their ID's section.
+   const Windows &windows_for(int64_t pool) const;
+   bool frozen(int64_t pool) const;
++  /// the parameters of a pool in dynamic mode, else nullptr
++  const DynamicPolicy *dynamic_for(int64_t pool) const;
++  /// what GroupCounters::configure needs: the pools in dynamic mode
++  std::map<int64_t, GroupConfig> group_configs() const;
+ };
+ 
+ /// Parse policy text. 0, or -EINVAL with *err saying what is wrong.
+@@ -88,10 +124,16 @@ int load_policy(const std::string &path, uid_t owner, const std::string &top,
+ 		Policy *out, PolicyStamp *st, std::string *err);
+ 
+ /// One line per pool section whose windows got shorter or longer from `a` to
+-/// `b`, and for [default] ("pool=default"); "" if none changed.
++/// `b`, and for [default] ("pool=default"); "" if none changed. Also one per
++/// pool whose dynamic parameters changed; a lower incident window is
++/// "shortened" too.
+ std::string policy_changes(const Policy &a, const Policy &b);
+ 
++/// One line per accepted setting that weakens dynamic mode; "" if none.
++std::string policy_warnings(const Policy &p);
++
+ std::string windows_str(const Windows &w);
++std::string dynamic_str(const DynamicPolicy &d);
+ 
+ /// `p` as policy text that parse_policy reads back to the same windows,
+ /// freezes and warn ratio (comments and section order are not kept). The
+diff --git a/src/os/bluestore/BlueStore.cc b/src/os/bluestore/BlueStore.cc
+index 918a3d0..75f5e8d 100644
+--- a/src/os/bluestore/BlueStore.cc
++++ b/src/os/bluestore/BlueStore.cc
+@@ -28,6 +28,7 @@
+ #include "include/cpp-btree/btree_set.h"
+ 
+ #include "BlueStore.h"
++#include "os/RVPolicy.h"
+ #include "bluestore_common.h"
+ #include "os/bluestore/bluestore_types.h"
+ #include "simple_bitmap.h"
+@@ -9473,6 +9474,25 @@ int BlueStore::_mount()
+   }
+   rv_clock_thread = std::thread([this] { _rv_clock_thread_entry(); });
+   rv_counters_.reset(new replicavault::Counters(cct));
++  // Pools in dynamic mode are counted from the first operation, so from the
++  // last valid policy, before the reclaimer has read the file. Never fatal:
++  // the reclaimer configures the groups again.
++  {
++    string text, err;
++    replicavault::Policy p;
++    r = replicavault::read_policy_text(this, &text);
++    if (r == 0) {
++      r = replicavault::parse_policy(text, &p, &err);
++    }
++    if (r == 0) {
++      r = rv_counters_->groups().configure(this, p.group_configs(),
++					   rv_vault_time());
++    }
++    if (r < 0 && r != -ENOENT) {
++      derr << __func__ << " replicavault: group counters: " << cpp_strerror(r)
++	   << " " << err << dendl;
++    }
++  }
+   return 0;
+ }
+ 
+diff --git a/src/osd/OSD.cc b/src/osd/OSD.cc
+index 95e64d1..f5f7efb 100644
+--- a/src/osd/OSD.cc
++++ b/src/osd/OSD.cc
+@@ -5607,6 +5607,11 @@ void OSD::rv_reclaim_entry()
+ 	  }
+ 	  dout(0) << "replicavault: " << line << dendl;
+ 	}
++	std::istringstream wn(policy_warnings(np));
++	while (std::getline(wn, line)) {
++	  clog->warn() << "replicavault: " << line;
++	  dout(0) << "replicavault: " << line << dendl;
++	}
+ 	if (!policy) {
+ 	  clog->info() << "replicavault: policy " << policy_path()
+ 		       << " loaded: default windows " << windows_str(np.def)
+@@ -5638,6 +5643,14 @@ void OSD::rv_reclaim_entry()
+ 	}
+       }
+       if (auto *c = store->rv_counters()) {
++	// on every check, so that a failure is retried; it does nothing if the
++	// pools in dynamic mode are the same. Not reached while the policy is
++	// invalid: counting goes on as before.
++	int r = c->groups().configure(store.get(), np.group_configs(),
++				      store->rv_vault_time());
++	if (r < 0) {
++	  derr << "replicavault: group counters: " << cpp_strerror(r) << dendl;
++	}
+ 	c->set_policy_state(0);
+       }
+     }
+diff --git a/src/test/objectstore/store_test.cc b/src/test/objectstore/store_test.cc
+index 38429f9..1533621 100644
+--- a/src/test/objectstore/store_test.cc
++++ b/src/test/objectstore/store_test.cc
+@@ -9810,6 +9810,142 @@ TEST_P(RVDynTest, GroupLimit) {
+   deep_fsck_remount();
+ }
+ 
++// Design section 9: dynamic keys are validated, any error rejects the whole
++// file, and a file without them is stored exactly as before.
++TEST_P(RVDynTest, PolicyDynamic) {
++  using namespace replicavault;
++  const string head = "[global]\nversion = 1\n[default]\nwindows = 7d 1d 0\n";
++  const string full = head +
++    "[pool 9]\nwindows = 1h 1h 0\nmode = dynamic\ngroup = rbd\nk = 20\nw = 30m\n"
++    "history = 2d\nfloor = 0.25%\nincident = 14d\ncap = 200G\ntrigger_reset = 3\n"
++    "[pool 10]\nmode = dynamic\ngroup = rgw\nincident = 7d\ncap = 64M\n"
++    "[pool 11]\nmode = fixed\n";
++  Policy p, q;
++  string err;
++  ASSERT_EQ(0, parse_policy(full, &p, &err)) << err;
++  auto* d = p.dynamic_for(9);
++  ASSERT_TRUE(d);
++  ASSERT_EQ(GroupMode::RBD, d->group);
++  ASSERT_EQ(20u, d->k);
++  ASSERT_EQ(1800u, d->w);
++  ASSERT_EQ(2u * 86400, d->history);
++  ASSERT_EQ(2500u, d->floor_ppm);
++  ASSERT_EQ(14u * 86400, d->incident);
++  ASSERT_EQ(200ull << 30, d->cap);
++  ASSERT_EQ(3u, d->trigger_reset);
++  ASSERT_EQ(3600u, p.windows_for(9).t1) << "the fixed windows are untouched";
++  d = p.dynamic_for(10);	// the defaults (SIM_REPORT 6.2)
++  ASSERT_TRUE(d);
++  ASSERT_EQ(30u, d->k);
++  ASSERT_EQ(3600u, d->w);
++  ASSERT_EQ(7u * 86400, d->history);
++  ASSERT_EQ(1000u, d->floor_ppm);
++  ASSERT_FALSE(p.dynamic_for(11));
++  ASSERT_FALSE(p.dynamic_for(12));
++  auto g = p.group_configs();
++  ASSERT_EQ(2u, g.size());
++  ASSERT_EQ(96u, g[9].history);
++  ASSERT_EQ(168u, g[10].history);
++  // the stored text reads back to the same policy
++  ASSERT_EQ(0, parse_policy(encode_policy(p), &q, &err)) << err << encode_policy(p);
++  ASSERT_EQ(encode_policy(p), encode_policy(q));
++  ASSERT_TRUE(*p.dynamic_for(9) == *q.dynamic_for(9));
++  ASSERT_EQ("", policy_changes(p, q));
++  // fixed pools only: byte for byte what 8fa1b44 stores
++  ASSERT_EQ(0, parse_policy(head + "[pool 3]\nwindows = 2h 1h 0\n[pool 11]\nmode = fixed\n",
++                            &q, &err)) << err;
++  ASSERT_EQ("[global]\nversion = 1\nfreeze = false\n[default]\nwindows = 604800s 86400s 0s\n"
++            "[pool 3]\nwindows = 7200s 3600s 0s\nfreeze = false\n"
++            "[pool 11]\nfreeze = false\n", encode_policy(q));
++  // the section's order does not matter; the scaled scenario values parse
++  ASSERT_EQ(0, parse_policy("[pool 9]\nmode = dynamic\ngroup = pool\nw = 6m\nhistory = 144m\n"
++                            "incident = 60m\ncap = 1G\n[default]\nwindows = 10m 10m 0\n"
++                            "[global]\nversion = 1\n", &q, &err)) << err;
++
++  // each bad line alone, in an otherwise good section (T1 = 1h)
++  auto sect = [&](const string& lines) {
++    return head + "[pool 9]\nwindows = 1h 30m 0\n" + lines;
++  };
++  const string ok = "mode = dynamic\ngroup = rbd\nincident = 1d\ncap = 1G\n";
++  ASSERT_EQ(0, parse_policy(sect(ok), &q, &err)) << err;
++  ASSERT_NE(string::npos, policy_warnings(q).find("pool=9 T2 1800s")) << policy_warnings(q);
++  ASSERT_EQ("", policy_warnings(p));
++  for (const char* good : {"k = 2\n", "k = 1000\n", "w = 60s\nhistory = 24m\n",
++                           "floor = 0.001%\n", "floor = 10%\n", "history = 24h\n",
++                           "history = 90d\n"}) {
++    ASSERT_EQ(0, parse_policy(sect(ok + good), &q, &err)) << good << err;
++  }
++  for (const char* bad : {"k = 1\n", "k = 1001\n", "k = 2.5\n", "k =\n", "w = 59s\n", "w = 2h\n",
++                          "w = 11m\n", "history = 23h\n", "history = 91d\n", "history = 100000s\n",
++                          "floor = 0.0009%\n", "floor = 10.0001%\n", "floor = 0.1\n",
++                          "floor = 0.%\n", "floor = 0.00001%\n", "floor = -1%\n",
++                          "trigger_reset = -1\n", "trigger_reset = x\n", "bogus = 1\n",
++                          "cap = 2G\n" /* duplicate */}) {
++    err.clear();
++    ASSERT_EQ(-EINVAL, parse_policy(sect(ok + bad), &q, &err)) << "accepted: " << bad;
++    ASSERT_FALSE(err.empty());
++  }
++  for (const char* bad : {
++         "mode = dynamic\n",
++         "mode = dynamic\nincident = 1d\ncap = 1G\n",			// no group
++         "mode = dynamic\ngroup = rbd\ncap = 1G\n",			// no incident
++         "mode = dynamic\ngroup = rbd\nincident = 1d\n",		// no cap
++         "mode = dynamic\ngroup = cephfs\nincident = 1d\ncap = 1G\n",
++         "mode = dynamic\ngroup = rbd\nincident = 59m\ncap = 1G\n",	// < T1
++         "mode = dynamic\ngroup = rbd\nincident = 3651d\ncap = 1G\n",
++         "mode = dynamic\ngroup = rbd\nincident = 1d\ncap = 0G\n",
++         "mode = dynamic\ngroup = rbd\nincident = 1d\ncap = 1000\n",
++         "mode = dynamic\ngroup = rbd\nincident = 1d\ncap = 99999999999T\n",
++         "mode = on\n", "group = rbd\n", "mode = fixed\nk = 30\n"}) {
++    ASSERT_EQ(-EINVAL, parse_policy(sect(bad), &q, &err)) << "accepted: " << bad;
++  }
++  ASSERT_EQ(-EINVAL, parse_policy("[global]\nversion = 1\n[default]\nwindows = 7d 1d 0\n" + ok,
++                                  &q, &err)) << "dynamic keys in [default]";
++
++  // what root changed is logged; a lower incident window as shortened
++  Policy a, b;
++  ASSERT_EQ(0, parse_policy(sect(ok), &a, &err));
++  ASSERT_EQ(0, parse_policy(sect("mode = dynamic\ngroup = rbd\nincident = 2h\ncap = 1G\n"),
++                            &b, &err));
++  ASSERT_NE(string::npos, policy_changes(a, b).find("shortened pool=9 incident 86400s->7200s"));
++  ASSERT_EQ(string::npos, policy_changes(b, a).find("shortened"));
++  ASSERT_NE(string::npos, policy_changes(b, a).find("dynamic pool=9"));
++  ASSERT_EQ(0, parse_policy(sect(""), &b, &err));
++  ASSERT_NE(string::npos, policy_changes(a, b).find("-> fixed")) << policy_changes(a, b);
++}
++
++// The stored policy puts dynamic pools in force at mount, before any
++// reclaimer runs; a fixed policy leaves the store without the object.
++TEST_P(RVDynTest, PolicyAtMount) {
++  OW_BLUESTORE_ONLY();
++  using namespace replicavault;
++  ow_setup();
++  ow_begin(600);
++  auto dynp = policy("1h 1h 0", "[pool 7]\nmode = dynamic\ngroup = rbd\nincident = 1d\ncap = 1G\n");
++  auto fixp = policy("1h 1h 0");
++  ASSERT_EQ(0, store_policy_text(store.get(), encode_policy(fixp)));
++  ow_remount();
++  ASSERT_FALSE(groups().active());
++  ASSERT_FALSE(store->exists(mch, groups_oid()));
++  ASSERT_EQ(0, store_policy_text(store.get(), encode_policy(dynp)));
++  ow_remount();
++  ASSERT_TRUE(groups().tracks(7));
++  ASSERT_FALSE(groups().tracks(8));
++  const uint64_t vt = store->rv_vault_time();
++  groups().add(7, "rbd_data.xx.0", GC_DEL, vt, 10);
++  ow_remount();
++  ASSERT_EQ(10u, total(groups().rows(7), "rbd_data.xx", GC_DEL));
++  ASSERT_GT(groups().since(7), 0u);
++  ASSERT_LE(groups().since(7), vt);
++  // an unreadable stored policy does not stop the store from mounting
++  ASSERT_EQ(0, store_policy_text(store.get(), "garbage"));
++  ow_remount();
++  ASSERT_FALSE(groups().active());
++  ASSERT_EQ(0, groups().configure(store.get(), dynp.group_configs(), vt));
++  ASSERT_EQ(10u, total(groups().rows(7), "rbd_data.xx", GC_DEL)) << "history lost";
++  deep_fsck_remount();
++}
++
+ INSTANTIATE_TEST_SUITE_P(
+   ObjectStore,
+   RVOverwriteTest,
+-- 
+2.43.0
+

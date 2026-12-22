@@ -1,0 +1,1334 @@
+From 1c1cd5c79378fff2fb8009139d5ffd433e075443 Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Sat, 19 Dec 2026 12:30:08 -0600
+Subject: [PATCH 1/5] replicavault: dyn: groups and per-group destruction
+ counters
+
+Bytes destroyed per image, bucket or pool and per w seconds of vault time, for pools in dynamic mode only. No pool can be in dynamic mode yet, so nothing is counted and rvctl_groups is never created.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZFfg7MXJTGuKzaQLCo
+---
+ src/os/CMakeLists.txt              |   1 +
+ src/os/RVCounters.h                |   6 +
+ src/os/RVGroups.cc                 | 513 +++++++++++++++++++++++++++++
+ src/os/RVGroups.h                  | 136 ++++++++
+ src/os/RVReclaim.cc                |  12 +
+ src/os/RVReclaim.h                 |   3 +
+ src/os/bluestore/BlueStore.cc      |  29 +-
+ src/os/bluestore/BlueStore.h       |   2 +
+ src/osd/OSD.cc                     |  26 ++
+ src/osd/ReplicaVault.cc            |  13 +
+ src/test/objectstore/store_test.cc | 366 ++++++++++++++++++++
+ 11 files changed, 1105 insertions(+), 2 deletions(-)
+ create mode 100644 src/os/RVGroups.cc
+ create mode 100644 src/os/RVGroups.h
+
+diff --git a/src/os/CMakeLists.txt b/src/os/CMakeLists.txt
+index 9ec9772..c846431 100644
+--- a/src/os/CMakeLists.txt
++++ b/src/os/CMakeLists.txt
+@@ -2,6 +2,7 @@ set(libos_srcs
+   ObjectStore.cc
+   Transaction.cc
+   RVCounters.cc
++  RVGroups.cc
+   RVPolicy.cc
+   RVReclaim.cc
+   DBObjectMap.cc
+diff --git a/src/os/RVCounters.h b/src/os/RVCounters.h
+index 5149436..c205e32 100644
+--- a/src/os/RVCounters.h
++++ b/src/os/RVCounters.h
+@@ -34,6 +34,7 @@
+ #include "common/Formatter.h"
+ #include "common/perf_counters.h"
+ #include "os/ObjectStore.h"
++#include "os/RVGroups.h"
+ 
+ namespace replicavault {
+ 
+@@ -90,8 +91,13 @@ public:
+   /// pending (not yet flushed) figures, for tests
+   std::map<std::pair<int64_t, uint64_t>, CountRow> pending();
+ 
++  /// the per-group counters of pools in dynamic mode (os/RVGroups.h): a
++  /// separate series, empty while every pool is in fixed mode
++  GroupCounters &groups() { return groups_; }
++
+ private:
+   CephContext *cct;
++  GroupCounters groups_{cct};
+   PerfCounters *logger = nullptr;
+   ceph::mutex lock = ceph::make_mutex("replicavault::Counters::lock");
+   /// held across a flush, and by dump, so that dump never sees figures
+diff --git a/src/os/RVGroups.cc b/src/os/RVGroups.cc
+new file mode 100644
+index 0000000..e2ee141
+--- /dev/null
++++ b/src/os/RVGroups.cc
+@@ -0,0 +1,513 @@
++// -*- mode:C++; tab-width:8; c-basic-offset:2; indent-tabs-mode:t -*-
++// vim: ts=8 sw=2 smarttab
++
++#include "os/RVGroups.h"
++
++#include <cinttypes>
++#include <cstdio>
++#include <iterator>
++#include <sstream>
++#include <vector>
++
++#include "common/Cond.h"
++#include "common/debug.h"
++#include "common/errno.h"
++
++#define dout_context cct
++#define dout_subsys ceph_subsys_osd
++#undef dout_prefix
++#define dout_prefix *_dout << "replicavault: groups: "
++
++using std::map;
++using std::string;
++using ceph::bufferlist;
++
++namespace replicavault {
++
++const string GROUP_POOL = "*";
++const string GROUP_OTHER = "-";
++const string GROUP_OVERFLOW = "!";
++
++namespace {
++
++constexpr uint64_t NS = 1000000000ull;
++
++const char *const COLUMN_NAMES[GC_MAX] = {"del", "ow", "trim", "stray"};
++
++string hex(const string &s)
++{
++  static const char *const digits = "0123456789abcdef";
++  string out;
++  out.reserve(s.size() * 2);
++  for (unsigned char c : s) {
++    out += digits[c >> 4];
++    out += digits[c & 15];
++  }
++  return out;
++}
++
++bool unhex(const string &s, string *out)
++{
++  auto val = [](char c) {
++    return c >= '0' && c <= '9' ? c - '0'
++      : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
++  };
++  if (s.empty() || s.size() % 2) {
++    return false;
++  }
++  out->clear();
++  for (size_t i = 0; i < s.size(); i += 2) {
++    int h = val(s[i]), l = val(s[i + 1]);
++    if (h < 0 || l < 0) {
++      return false;
++    }
++    *out += char(h << 4 | l);
++  }
++  return true;
++}
++
++bool to_u64(const string &s, int base, uint64_t *v)
++{
++  if (s.empty() || !isxdigit((unsigned char)s[0])) {
++    return false;
++  }
++  char *end = nullptr;
++  *v = strtoull(s.c_str(), &end, base);
++  return !*end;
++}
++
++bool starts_with(const string &s, const string &p)
++{
++  return s.compare(0, p.size(), p) == 0;
++}
++
++string bucket_prefix(int64_t pool, uint64_t w_s, uint64_t bucket)
++{
++  char buf[80];
++  snprintf(buf, sizeof(buf), "g.%" PRId64 ".%" PRIu64 ".%016" PRIx64 ".",
++	   pool, w_s, bucket);
++  return buf;
++}
++
++string head_key(int64_t pool)
++{
++  return "p." + std::to_string(pool);
++}
++
++string encode_head(const GroupConfig &c, uint64_t since)
++{
++  std::ostringstream o;
++  o << "w=" << c.w_s << " group=" << group_mode_name(c.mode)
++    << " since=" << since;
++  return o.str();
++}
++
++bool decode_head(const string &s, GroupConfig *c, uint64_t *since)
++{
++  map<string, string> m;
++  std::istringstream in(s);
++  string f;
++  while (in >> f) {
++    auto eq = f.find('=');
++    if (eq == string::npos) {
++      return false;
++    }
++    m[f.substr(0, eq)] = f.substr(eq + 1);
++  }
++  return m.size() == 3 && to_u64(m["w"], 10, &c->w_s) &&
++    parse_group_mode(m["group"], &c->mode) && to_u64(m["since"], 10, since);
++}
++
++int commit(ObjectStore *store, ObjectStore::CollectionHandle &ch,
++	   ObjectStore::Transaction &&t)
++{
++  C_SaferCond done;
++  t.register_on_commit(&done);
++  int r = store->queue_transaction(ch, std::move(t));
++  return r < 0 ? r : done.wait();
++}
++
++} // anonymous namespace
++
++const char *group_mode_name(GroupMode m)
++{
++  switch (m) {
++  case GroupMode::POOL: return "pool";
++  case GroupMode::RBD: return "rbd";
++  case GroupMode::RGW: return "rgw";
++  }
++  return "?";
++}
++
++bool parse_group_mode(const string &s, GroupMode *m)
++{
++  for (auto c : {GroupMode::POOL, GroupMode::RBD, GroupMode::RGW}) {
++    if (s == group_mode_name(c)) {
++      *m = c;
++      return true;
++    }
++  }
++  return false;
++}
++
++string group_of(GroupMode m, const string &name)
++{
++  static const string DATA = "rbd_data.", HEADER = "rbd_header.",
++    OBJECT_MAP = "rbd_object_map.";
++  switch (m) {
++  case GroupMode::POOL:
++    return GROUP_POOL;
++  case GroupMode::RBD:
++    if (starts_with(name, DATA)) {
++      // rbd_data.[<pool id>.]<image id>.<object no>: up to the last dot
++      auto dot = name.rfind('.');
++      return dot > DATA.size() ? name.substr(0, dot) : GROUP_OTHER;
++    }
++    if (starts_with(name, HEADER) && name.size() > HEADER.size()) {
++      return DATA + name.substr(HEADER.size());
++    }
++    if (starts_with(name, OBJECT_MAP)) {
++      // rbd_object_map.<image id>[.<snap id>]
++      string id = name.substr(OBJECT_MAP.size());
++      id = id.substr(0, id.find('.'));
++      return id.empty() ? GROUP_OTHER : DATA + id;
++    }
++    return GROUP_OTHER;
++  case GroupMode::RGW: {
++    // <bucket marker>_<key>; the underscore is kept, so that no marker can
++    // be one of the reserved groups
++    auto us = name.find('_');
++    return us == string::npos ? GROUP_OTHER : name.substr(0, us + 1);
++  }
++  }
++  return GROUP_OTHER;
++}
++
++string encode_group_row(const GroupRow &r)
++{
++  string out;
++  for (int c = 0; c < GC_MAX; ++c) {
++    if (r.bytes[c]) {
++      out += (out.empty() ? "" : " ") + string(COLUMN_NAMES[c]) + "=" +
++	std::to_string(r.bytes[c]);
++    }
++  }
++  return out;
++}
++
++bool decode_group_row(const string &s, GroupRow *r)
++{
++  GroupRow out;
++  std::istringstream in(s);
++  string f;
++  while (in >> f) {
++    auto eq = f.find('=');
++    if (eq == string::npos) {
++      return false;
++    }
++    int c = 0;
++    while (c < GC_MAX && f.compare(0, eq, COLUMN_NAMES[c]) != 0) {
++      ++c;
++    }
++    if (c == GC_MAX || !to_u64(f.substr(eq + 1), 10, &out.bytes[c])) {
++      return false;
++    }
++  }
++  *r = out;
++  return true;
++}
++
++string group_key(int64_t pool, uint64_t w_s, uint64_t bucket,
++		 const string &group)
++{
++  return bucket_prefix(pool, w_s, bucket) + hex(group);
++}
++
++bool parse_group_key(const string &k, int64_t *pool, uint64_t *w_s,
++		     uint64_t *bucket, string *group)
++{
++  std::vector<string> f;
++  std::istringstream in(k);
++  string part;
++  while (std::getline(in, part, '.')) {
++    f.push_back(part);
++  }
++  uint64_t p;
++  if (f.size() != 5 || f[0] != "g" || !to_u64(f[1], 10, &p) ||
++      !to_u64(f[2], 10, w_s) || f[3].size() != 16 ||
++      !to_u64(f[3], 16, bucket) || !unhex(f[4], group)) {
++    return false;
++  }
++  *pool = int64_t(p);
++  return true;
++}
++
++ghobject_t groups_oid()
++{
++  // the vault rule for control objects: "rvctl_", never "osdmap."
++  return ghobject_t(hobject_t(object_t("rvctl_groups"), "", CEPH_NOSNAP, 0,
++			      hobject_t::POOL_META, "replicavault"));
++}
++
++int GroupCounters::configure(ObjectStore *store,
++			     const map<int64_t, GroupConfig> &want,
++			     uint64_t now_vt)
++{
++  std::lock_guard fl(flush_lock);
++  auto same = [](const GroupConfig &a, const GroupConfig &b) {
++    return a.w_s == b.w_s && a.mode == b.mode;
++  };
++  const ghobject_t oid = groups_oid();
++  auto ch = store->open_collection(coll_t::meta());
++  map<int64_t, PoolState> stored;
++  std::set<int64_t> drop;	// pools whose stored keys must go
++  if (!loaded && ch) {
++    // the heads sort after the rows, so collect both first
++    map<string, bufferlist> all;
++    if (store->exists(ch, oid)) {
++      auto it = store->get_omap_iterator(ch, oid);
++      if (!it) {
++	return -EIO;
++      }
++      int r = it->seek_to_first();
++      for (; r == 0 && it->valid(); r = it->next()) {
++	all[it->key()] = it->value();
++      }
++      if (r == 0) {
++	r = it->status();
++      }
++      if (r < 0) {
++	lderr(cct) << "read " << oid << ": " << cpp_strerror(r) << dendl;
++	return r;
++      }
++    }
++    for (auto &[pool, c] : want) {
++      PoolState ps;
++      if (auto p = all.find(head_key(pool)); p != all.end() &&
++	  decode_head(p->second.to_str(), &ps.cfg, &ps.since) &&
++	  same(ps.cfg, c)) {
++	stored[pool] = std::move(ps);
++      }
++    }
++    for (auto &[k, v] : all) {
++      int64_t pool;
++      uint64_t w_s, bucket;
++      string group;
++      GroupRow row;
++      if (parse_group_key(k, &pool, &w_s, &bucket, &group)) {
++	auto p = stored.find(pool);
++	if (p == stored.end() || p->second.cfg.w_s != w_s) {
++	  drop.insert(pool);
++	} else if (decode_group_row(v.to_str(), &row)) {
++	  p->second.groups[group][bucket] = row;
++	} else {
++	  lderr(cct) << "undecodable " << k << " '" << v.to_str()
++		     << "', ignored" << dendl;
++	}
++      } else if (uint64_t p; k.compare(0, 2, "p.") == 0 &&
++		 to_u64(k.substr(2), 10, &p) && !stored.count(int64_t(p))) {
++	drop.insert(int64_t(p));
++      }
++    }
++  }
++  map<int64_t, PoolState> fresh;
++  {
++    std::lock_guard l(lock);
++    for (auto &[pool, ps] : pools) {
++      auto w = want.find(pool);
++      if (w == want.end() || !same(ps.cfg, w->second)) {
++	drop.insert(pool);
++      }
++    }
++    for (auto &[pool, c] : want) {
++      auto cur = pools.find(pool);
++      if (cur != pools.end() && same(cur->second.cfg, c)) {
++	continue;
++      }
++      PoolState ps;
++      if (auto s = stored.find(pool); s != stored.end()) {
++	ps = std::move(s->second);
++      } else {
++	ps.since = now_vt;
++	ps.head_dirty = true;
++      }
++      fresh[pool] = std::move(ps);
++    }
++  }
++  if (!drop.empty()) {
++    if (!ch) {
++      return -ENOENT;
++    }
++    ObjectStore::Transaction t;
++    t.touch(coll_t::meta(), oid);
++    for (auto pool : drop) {
++      // '/' follows '.': every "g.<pool>." key
++      const string g = "g." + std::to_string(pool);
++      t.omap_rmkeyrange(coll_t::meta(), oid, g + ".", g + "/");
++      t.omap_rmkeys(coll_t::meta(), oid, std::set<string>{head_key(pool)});
++    }
++    int r = commit(store, ch, std::move(t));
++    if (r < 0) {
++      lderr(cct) << "forget pools " << drop << ": " << cpp_strerror(r) << dendl;
++      return r;
++    }
++    ldout(cct, 1) << "history forgotten for pools " << drop << dendl;
++  }
++  loaded = loaded || ch;
++  std::lock_guard l(lock);
++  for (auto p = pools.begin(); p != pools.end(); ) {
++    p = drop.count(p->first) ? pools.erase(p) : std::next(p);
++  }
++  for (auto &[pool, ps] : fresh) {
++    ldout(cct, 1) << "pool " << pool << " counted per "
++		  << group_mode_name(want.at(pool).mode) << ", w "
++		  << want.at(pool).w_s << " s, since vt " << ps.since << ", "
++		  << ps.groups.size() << " groups loaded" << dendl;
++    pools[pool] = std::move(ps);
++  }
++  for (auto &[pool, c] : want) {
++    pools[pool].cfg = c;
++  }
++  n_pools = pools.size();
++  return 0;
++}
++
++bool GroupCounters::tracks(int64_t pool)
++{
++  if (!active()) {
++    return false;
++  }
++  std::lock_guard l(lock);
++  return pools.count(pool) > 0;
++}
++
++void GroupCounters::add(int64_t pool, const string &name, GroupColumn col,
++			uint64_t vt, uint64_t bytes)
++{
++  if (!active() || !vt || !bytes || col >= GC_MAX) {
++    return;
++  }
++  std::lock_guard l(lock);
++  auto p = pools.find(pool);
++  if (p == pools.end()) {
++    return;
++  }
++  auto &ps = p->second;
++  const uint64_t bucket = vt / (ps.cfg.w_s * NS);
++  if (bucket < ps.oldest) {
++    return;
++  }
++  string group = group_of(ps.cfg.mode, name);
++  if (group != GROUP_OTHER && !ps.groups.count(group) &&
++      ps.groups.size() >= max_groups) {
++    group = GROUP_OVERFLOW;
++  }
++  ps.groups[group][bucket].bytes[col] += bytes;
++  ps.dirty.insert({bucket, group});
++}
++
++int GroupCounters::flush(ObjectStore *store, uint64_t now_vt)
++{
++  if (!active()) {
++    return 0;
++  }
++  std::lock_guard fl(flush_lock);
++  // what this flush writes: whole rows, as memory has the full history
++  struct Taken {
++    std::set<std::pair<uint64_t, string>> dirty;
++    bool head = false;
++    uint64_t pruned_from = 0;
++  };
++  map<int64_t, Taken> taken;
++  map<string, bufferlist> upd;
++  std::vector<std::pair<string, string>> rm;
++  {
++    std::lock_guard l(lock);
++    for (auto &[pool, ps] : pools) {
++      Taken tk;
++      if (!ps.since && now_vt) {
++	ps.since = now_vt;	// configured before the clock started
++	ps.head_dirty = true;
++      }
++      // kept: the current bucket, the one before it, and its whole history
++      const uint64_t cur = now_vt / (ps.cfg.w_s * NS);
++      const uint64_t keep = ps.cfg.history + 1;
++      tk.pruned_from = ps.oldest;
++      if (cur > keep && cur - keep > ps.oldest) {
++	ps.oldest = cur - keep;
++	rm.emplace_back(bucket_prefix(pool, ps.cfg.w_s, 0),
++			bucket_prefix(pool, ps.cfg.w_s, ps.oldest));
++	for (auto g = ps.groups.begin(); g != ps.groups.end(); ) {
++	  auto &b = g->second;
++	  b.erase(b.begin(), b.lower_bound(ps.oldest));
++	  g = b.empty() ? ps.groups.erase(g) : std::next(g);
++	}
++	ps.dirty.erase(ps.dirty.begin(),
++		       ps.dirty.lower_bound({ps.oldest, string()}));
++      }
++      tk.head = ps.head_dirty && ps.since;
++      if (tk.head) {
++	upd[head_key(pool)].append(encode_head(ps.cfg, ps.since));
++	ps.head_dirty = false;
++      }
++      for (auto &[bucket, group] : ps.dirty) {
++	upd[group_key(pool, ps.cfg.w_s, bucket, group)].append(
++	  encode_group_row(ps.groups[group][bucket]));
++      }
++      tk.dirty.swap(ps.dirty);
++      taken[pool] = std::move(tk);
++    }
++  }
++  if (upd.empty() && rm.empty()) {
++    return 0;
++  }
++  int r = -ENOENT;
++  if (auto ch = store->open_collection(coll_t::meta()); ch) {
++    const ghobject_t oid = groups_oid();
++    ObjectStore::Transaction t;
++    t.touch(coll_t::meta(), oid);
++    for (auto &[a, b] : rm) {
++      t.omap_rmkeyrange(coll_t::meta(), oid, a, b);
++    }
++    if (!upd.empty()) {
++      t.omap_setkeys(coll_t::meta(), oid, upd);
++    }
++    r = commit(store, ch, std::move(t));
++  }
++  if (r < 0) {
++    lderr(cct) << "flush: " << cpp_strerror(r) << dendl;
++    std::lock_guard l(lock);
++    for (auto &[pool, tk] : taken) {
++      auto &ps = pools[pool];	// configure, the only eraser, is locked out
++      ps.dirty.merge(tk.dirty);
++      ps.head_dirty = ps.head_dirty || tk.head;
++      ps.oldest = tk.pruned_from;	// its range is removed next time
++    }
++    return r;
++  }
++  ldout(cct, 10) << "flushed " << upd.size() << " keys, pruned " << rm.size()
++		 << " pools" << dendl;
++  return 0;
++}
++
++GroupCounters::Rows GroupCounters::rows(int64_t pool)
++{
++  std::lock_guard l(lock);
++  auto p = pools.find(pool);
++  return p == pools.end() ? Rows() : p->second.groups;
++}
++
++uint64_t GroupCounters::since(int64_t pool)
++{
++  std::lock_guard l(lock);
++  auto p = pools.find(pool);
++  return p == pools.end() ? 0 : p->second.since;
++}
++
++void GroupCounters::set_max_groups(size_t n)
++{
++  std::lock_guard l(lock);
++  max_groups = n;
++}
++
++} // namespace replicavault
+diff --git a/src/os/RVGroups.h b/src/os/RVGroups.h
+new file mode 100644
+index 0000000..e6a250f
+--- /dev/null
++++ b/src/os/RVGroups.h
+@@ -0,0 +1,136 @@
++// -*- mode:C++; tab-width:8; c-basic-offset:2; indent-tabs-mode:t -*-
++// vim: ts=8 sw=2 smarttab
++/*
++ * ReplicaVault dynamic windows: groups and their destruction counters
++ * (notes/dyn/design.md sections 2 and 3).
++ *
++ * A group is an RBD image, an RGW bucket, or a whole pool. The function from
++ * an object's name to its group is set per pool in the root-owned policy
++ * file. For pools in dynamic mode only, the bytes this OSD retained when
++ * they were destroyed are counted per group and bucket, floor(vt / w):
++ *   del    deleted objects, recovery deletes, strays of a lost OSD;
++ *   ow     pre-existing bytes first changed in an epoch (no holes);
++ *   trim   the bytes of snapshot clones, deleted or trimmed;
++ *   stray  strays of an OSD not marked lost (the data is live elsewhere).
++ * The rule's signal is del + ow.
++ *
++ * Kept in memory whole, and written by the reclaimer thread to omap keys of
++ * the meta object rvctl_groups (vault namespace):
++ *   "p.<pool>"  ->  "w=<s> group=<function> since=<vt, ns>"
++ *   "g.<pool>.<w>.<bucket, 16 hex>.<group, hex>"  ->  "del=<n> ow=<n> ..."
++ * A crash loses at most what was counted since the last flush. With no pool
++ * in dynamic mode, nothing is counted and the object is never created.
++ */
++
++#pragma once
++
++#include <array>
++#include <atomic>
++#include <cstdint>
++#include <map>
++#include <set>
++#include <string>
++#include <utility>
++
++#include "common/ceph_context.h"
++#include "common/ceph_mutex.h"
++#include "os/ObjectStore.h"
++
++namespace replicavault {
++
++enum class GroupMode { POOL, RBD, RGW };
++const char *group_mode_name(GroupMode m);
++bool parse_group_mode(const std::string &s, GroupMode *m);
++
++/// Groups that no object name maps to by accident or by choice: a name's own
++/// group always starts with "rbd_data." (rbd) or ends with "_" (rgw).
++extern const std::string GROUP_POOL;	 ///< "*": the whole pool
++extern const std::string GROUP_OTHER;	 ///< "-": matches no pattern
++extern const std::string GROUP_OVERFLOW; ///< "!": beyond max_groups
++
++/// The group of the object named `name`. Depends on the name only, so every
++/// version of an object, live or in the vault, is in one group.
++std::string group_of(GroupMode m, const std::string &name);
++
++enum GroupColumn { GC_DEL, GC_OW, GC_TRIM, GC_STRAY, GC_MAX };
++
++struct GroupRow {
++  std::array<uint64_t, GC_MAX> bytes{};
++  uint64_t signal() const { return bytes[GC_DEL] + bytes[GC_OW]; }
++  bool operator==(const GroupRow &o) const { return bytes == o.bytes; }
++};
++std::string encode_group_row(const GroupRow &r);
++bool decode_group_row(const std::string &s, GroupRow *r);
++std::string group_key(int64_t pool, uint64_t w_s, uint64_t bucket,
++		      const std::string &group);
++bool parse_group_key(const std::string &k, int64_t *pool, uint64_t *w_s,
++		     uint64_t *bucket, std::string *group);
++
++struct GroupConfig {
++  GroupMode mode = GroupMode::POOL;
++  uint64_t w_s = 3600;		///< bucket length, seconds of vault time
++  uint64_t history = 168;	///< buckets the median is taken over (L / w)
++};
++
++class GroupCounters {
++public:
++  using Rows = std::map<std::string, std::map<uint64_t, GroupRow>>;
++
++  explicit GroupCounters(CephContext *cct) : cct(cct) {}
++
++  /// Set the pools in dynamic mode. The first call also loads the stored
++  /// history. A pool that is new, or whose `w` or group function changed,
++  /// starts an empty history at now_vt; one that is gone is forgotten. On
++  /// error nothing has changed, and the call can be repeated.
++  int configure(ObjectStore *store, const std::map<int64_t, GroupConfig> &want,
++		uint64_t now_vt);
++
++  /// is `pool` counted? One atomic load if no pool is in dynamic mode.
++  bool tracks(int64_t pool);
++  bool active() const { return n_pools.load(std::memory_order_relaxed) > 0; }
++
++  /// Count `bytes` of object `name` destroyed at vault time `vt` (ns).
++  /// Nothing if the pool is not in dynamic mode, or vt is 0 (no clock).
++  void add(int64_t pool, const std::string &name, GroupColumn col,
++	   uint64_t vt, uint64_t bytes);
++
++  /// Write what changed since the last flush, drop buckets too old for the
++  /// rule, and wait for the commit. now_vt 0: write only. On error the
++  /// changes stay pending.
++  int flush(ObjectStore *store, uint64_t now_vt);
++
++  /// a pool's history in memory, flushed or not
++  Rows rows(int64_t pool);
++  /// when counting began for this pool here, vt ns; 0 if not yet known
++  uint64_t since(int64_t pool);
++
++  /// Most groups per pool; a new group beyond it is counted in
++  /// GROUP_OVERFLOW. Object names are the client's to choose.
++  static constexpr size_t MAX_GROUPS = 16384;
++  void set_max_groups(size_t n);	///< for tests
++
++private:
++  struct PoolState {
++    GroupConfig cfg;
++    uint64_t since = 0;
++    Rows groups;
++    std::set<std::pair<uint64_t, std::string>> dirty;	///< (bucket, group)
++    bool head_dirty = false;		///< the "p." key must be written
++    uint64_t oldest = 0;		///< buckets before it are pruned
++  };
++
++  CephContext *cct;
++  /// held across configure and flush: one writer of the object at a time.
++  /// Taken before `lock`.
++  ceph::mutex flush_lock = ceph::make_mutex("replicavault::Groups::flush");
++  ceph::mutex lock = ceph::make_mutex("replicavault::Groups::lock");
++  std::map<int64_t, PoolState> pools;	///< under lock
++  size_t max_groups = MAX_GROUPS;	///< under lock
++  std::atomic<size_t> n_pools = {0};
++  bool loaded = false;			///< under flush_lock
++};
++
++/// the control object holding the counters
++ghobject_t groups_oid();
++
++} // namespace replicavault
+diff --git a/src/os/RVReclaim.cc b/src/os/RVReclaim.cc
+index 5e097de..f5b298c 100644
+--- a/src/os/RVReclaim.cc
++++ b/src/os/RVReclaim.cc
+@@ -143,6 +143,9 @@ int Reclaimer::scan_meta(ObjectStore::CollectionHandle &mch,
+       return r;
+     }
+     for (auto &g : ls) {
++      if (cfg.tick) {
++	cfg.tick();
++      }
+       const string &name = g.hobj.oid.name;
+       if (g.hobj.nspace != NSPACE || name.compare(0, 6, "rvctl_") == 0) {
+ 	continue;
+@@ -269,6 +272,9 @@ int Reclaimer::scan_retired(uint64_t legacy_vt, vector<ReclaimItem> *items)
+ 	break;
+       }
+       for (auto &g : ls) {
++	if (cfg.tick) {
++	  cfg.tick();
++	}
+ 	if (g == pgmeta) {
+ 	  continue;
+ 	}
+@@ -586,9 +592,15 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+ 	uint64_t step = std::min<uint64_t>(left, 100000000ull);
+ 	std::this_thread::sleep_for(std::chrono::nanoseconds(step));
+ 	left -= step;
++	if (cfg.tick) {
++	  cfg.tick();
++	}
+       }
+     }
+     first = false;
++    if (cfg.tick) {
++      cfg.tick();
++    }
+     r = release(batch, now, st);
+     if (r < 0) {
+       return r;
+diff --git a/src/os/RVReclaim.h b/src/os/RVReclaim.h
+index 2b3f916..034411b 100644
+--- a/src/os/RVReclaim.h
++++ b/src/os/RVReclaim.h
+@@ -50,6 +50,9 @@ struct ReclaimConfig {
+   uint64_t batch_objects = 30;
+   uint64_t sleep_ns = 1000000000ull;	///< between release txcs
+   uint64_t max_per_pass = 10000;	///< objects released per pass
++  /// called often during a pass, between objects and txcs, with no lock
++  /// held: work that cannot wait for a long pass to end. Must be cheap.
++  std::function<void()> tick;
+ };
+ 
+ enum class ItemKind { DELETE, RECORD, STRAY, RECOVERY, RETIRED };
+diff --git a/src/os/bluestore/BlueStore.cc b/src/os/bluestore/BlueStore.cc
+index 848cd45..918a3d0 100644
+--- a/src/os/bluestore/BlueStore.cc
++++ b/src/os/bluestore/BlueStore.cc
+@@ -9486,6 +9486,7 @@ int BlueStore::umount()
+     // what committed since the reclaimer's last flush (the OSD flushes at
+     // its stop too; this covers stores mounted without an OSD)
+     rv_counters_->flush(this, 0, 0);
++    rv_counters_->groups().flush(this, 0);
+   }
+ 
+   mounted = false;
+@@ -15692,13 +15693,29 @@ int BlueStore::queue_transactions(
+     // deletion counters (notes/rc/design.md section 8): per record, its
+     // creation and the bytes first changed in its epoch
+     std::map<int64_t, std::pair<uint64_t, uint64_t>> counts;
++    // per group, for pools in dynamic mode: without the holes, which held
++    // nothing to destroy (notes/dyn/design.md section 3.1)
++    struct GroupCount {
++      int64_t pool;
++      std::string name;
++      replicavault::GroupColumn col;
++      uint64_t bytes;
++    };
++    std::vector<GroupCount> group_counts;
+     for (auto& [vo, st] : txc->rv->stats) {
+       auto& c = counts[st.pool];
+       c.first += st.created ? 1 : 0;
+-      c.second += st.release + st.inplace + st.copy + st.ref + st.holes;
++      const uint64_t data = st.release + st.inplace + st.copy + st.ref;
++      c.second += data + st.holes;
++      if (!st.name.empty() && data) {
++	group_counts.push_back({st.pool, st.name,
++				st.clone ? replicavault::GC_TRIM
++					 : replicavault::GC_OW, data});
++      }
+     }
+     txc->oncommits.push_back(new LambdaContext(
+-      [this, lines = std::move(lines), counts = std::move(counts)](int r) {
++      [this, lines = std::move(lines), counts = std::move(counts),
++       group_counts = std::move(group_counts)](int r) {
+ 	for (auto& l : lines) {
+ 	  dout(1) << "replicavault: " << l << " r=" << r << dendl;
+ 	}
+@@ -15710,6 +15727,9 @@ int BlueStore::queue_transactions(
+ 				c.second);
+ 	    }
+ 	  }
++	  for (auto& g : group_counts) {
++	    rv_counters_->groups().add(g.pool, g.name, g.col, vt, g.bytes);
++	  }
+ 	}
+       }));
+   }
+@@ -18851,6 +18871,11 @@ BlueStore::RVRecord *BlueStore::_rv_record(TransContext *txc,
+   }
+   auto& st = txc->rv->stats[void_];
+   st.pool = o->oid.hobj.pool;
++  st.clone = o->oid.hobj.snap != CEPH_NOSNAP;
++  if (st.name.empty() && rv_counters_ &&
++      rv_counters_->groups().tracks(st.pool)) {
++    st.name = o->oid.hobj.oid.name;
++  }
+   if (st.desc.empty()) {
+     std::ostringstream d;
+     d << "pool=" << o->oid.hobj.pool << " cid=" << o->c->cid
+diff --git a/src/os/bluestore/BlueStore.h b/src/os/bluestore/BlueStore.h
+index bdf5145..5df33e7 100644
+--- a/src/os/bluestore/BlueStore.h
++++ b/src/os/bluestore/BlueStore.h
+@@ -1882,6 +1882,8 @@ private:
+     uint64_t ref = 0;        ///< bytes recorded as reference ranges
+     bool created = false;    ///< record created by this transaction
+     int64_t pool = -1;       ///< the source object's pool (counters)
++    bool clone = false;      ///< the source object is a snapshot clone
++    std::string name;        ///< its name, if its pool counts per group
+   };
+   struct RVTxc {
+     std::map<uint64_t, RVZeroCopy> zc;   ///< by physical offset, one per AU
+diff --git a/src/osd/OSD.cc b/src/osd/OSD.cc
+index be43b00..95e64d1 100644
+--- a/src/osd/OSD.cc
++++ b/src/osd/OSD.cc
+@@ -5517,6 +5517,27 @@ void OSD::rv_reclaim_entry()
+   constexpr uint64_t FAIL_LOG_S = 600;	// repeat the fail-closed error
+   constexpr uint64_t FLUSH_S = 60;	// deletion counters (design section 8)
+   const uint64_t keep_hours = cct->_conf.get_val<uint64_t>("rv_counter_hours");
++  // per-group counters of pools in dynamic mode (notes/dyn/design.md section
++  // 3.3): flushed every 10 s, during long passes too. Does nothing while
++  // every pool is in fixed mode.
++  constexpr uint64_t GROUP_FLUSH_S = 10;
++  uint64_t groups_flushed = 0;
++  auto flush_groups = [&] {
++    auto *c = store->rv_counters();
++    if (!c || !c->groups().active()) {
++      return;
++    }
++    const uint64_t t = ceph::mono_clock::now().time_since_epoch().count();
++    if (t - groups_flushed < GROUP_FLUSH_S * NS) {
++      return;
++    }
++    groups_flushed = t;
++    int r = c->groups().flush(store.get(), store->rv_vault_time());
++    if (r < 0) {
++      derr << "replicavault: group counters flush: " << cpp_strerror(r) << dendl;
++    }
++  };
++  cfg.tick = flush_groups;
+   Reclaimer rc(cct, store.get(), cfg);
+   std::optional<Policy> policy, last_good;
+   PolicyStamp stamp;
+@@ -5627,6 +5648,7 @@ void OSD::rv_reclaim_entry()
+       }
+       flushed = mono();
+     }
++    flush_groups();
+     const uint64_t vt = store->rv_vault_time();
+     if (mono() >= next_pass || changed || (vt && vt >= next_due)) {
+       PassStats st;
+@@ -5669,12 +5691,16 @@ void OSD::rv_reclaim_entry()
+     if (vt && next_due != VT_NEVER && next_due > vt) {
+       wait_s = std::min<uint64_t>(wait_s, (next_due - vt) / NS + 1);
+     }
++    if (auto *c = store->rv_counters(); c && c->groups().active()) {
++      wait_s = std::min(wait_s, GROUP_FLUSH_S);
++    }
+     std::unique_lock l(rv_reclaim_lock);
+     rv_reclaim_cond.wait_for(l, std::chrono::seconds(wait_s),
+ 			     [this] { return rv_reclaim_stopping.load(); });
+   }
+   if (auto *c = store->rv_counters()) {
+     c->flush(store.get(), store->rv_vault_time(), keep_hours);
++    c->groups().flush(store.get(), store->rv_vault_time());
+   }
+   dout(1) << "replicavault: reclaimer stopped" << dendl;
+ }
+diff --git a/src/osd/ReplicaVault.cc b/src/osd/ReplicaVault.cc
+index e714449..2fe3ee5 100644
+--- a/src/osd/ReplicaVault.cc
++++ b/src/osd/ReplicaVault.cc
+@@ -514,14 +514,27 @@ int stage_entry(CephContext *cct, ObjectStore *store,
+ 				  << mode_str(mode) << " renamable="
+ 				  << a.renamable << " can_move=" << can_move
+ 				  << dendl;
++  // per group, for pools in dynamic mode (notes/dyn/design.md section 3.1)
++  string group_name;
++  if (store->rv_counters() &&
++      store->rv_counters()->groups().tracks(soid.pool)) {
++    group_name = soid.oid.name;
++  }
++  const GroupColumn col = a.stray_lost == 0 ? GC_STRAY
++    : soid.snap != CEPH_NOSNAP ? GC_TRIM : GC_DEL;
+   vt->register_on_commit(new LambdaContext(
+     [cct, store, msg = line.str(), pool = soid.pool, vtime, size,
++     group_name = std::move(group_name), col,
+      ck = count_kind_of(kind_str(path))](int r) {
+       ldout(cct, VAULT_LOG_LEVEL) << msg << " r=" << r << dendl;
+       // deletion counters (notes/rc/design.md section 8): only a retaining
+       // OSD stages entries, so only it counts
+       if (r == 0 && store->rv_counters()) {
+ 	store->rv_counters()->add(pool, vtime, ck, 1, size);
++	if (!group_name.empty()) {
++	  store->rv_counters()->groups().add(pool, group_name, col, vtime,
++					     size);
++	}
+       }
+     }));
+   if (out) {
+diff --git a/src/test/objectstore/store_test.cc b/src/test/objectstore/store_test.cc
+index bcab622..38429f9 100644
+--- a/src/test/objectstore/store_test.cc
++++ b/src/test/objectstore/store_test.cc
+@@ -9453,6 +9453,363 @@ TEST_P(RVReclaimTest, DeletionCounters) {
+   ASSERT_NE("", stored(pool, hour));
+ }
+ 
++// ---- ReplicaVault dynamic windows (notes/dyn/design.md) ----
++class RVDynTest : public RVReclaimTest {
++public:
++  using Rows = replicavault::GroupCounters::Rows;
++  replicavault::GroupCounters& groups() {
++    return store->rv_counters()->groups();
++  }
++  static replicavault::GroupConfig gcfg(
++    replicavault::GroupMode m = replicavault::GroupMode::RBD,
++    uint64_t w_s = 3600, uint64_t history = 168) {
++    replicavault::GroupConfig c;
++    c.mode = m;
++    c.w_s = w_s;
++    c.history = history;
++    return c;
++  }
++  // the control object's omap, as stored
++  map<string, string> stored() {
++    map<string, string> out;
++    if (!store->exists(mch, replicavault::groups_oid())) {
++      return out;
++    }
++    bufferlist h;
++    map<string, bufferlist> m;
++    EXPECT_EQ(0, store->omap_get(mch, replicavault::groups_oid(), &h, &m));
++    for (auto& [k, v] : m) {
++      out[k] = v.to_str();
++    }
++    return out;
++  }
++  // a pool's bytes in one column, over every bucket of one group
++  static uint64_t total(const Rows& r, const string& group,
++                        replicavault::GroupColumn col) {
++    uint64_t n = 0;
++    if (auto g = r.find(group); g != r.end()) {
++      for (auto& [b, row] : g->second) {
++        n += row.bytes[col];
++      }
++    }
++    return n;
++  }
++  // counts arrive from the commit callbacks
++  bool wait_total(int64_t pool, const string& group,
++                  replicavault::GroupColumn col, uint64_t want) {
++    for (int i = 0; i < 500; ++i) {
++      if (total(groups().rows(pool), group, col) == want) {
++        return true;
++      }
++      usleep(10000);
++    }
++    return false;
++  }
++};
++
++// Design section 2.1: the group is a function of the name alone, and no
++// name a client can choose maps to the whole-pool or overflow group.
++TEST_P(RVDynTest, GroupNames) {
++  using namespace replicavault;
++  auto rbd = [](const string& n) { return group_of(GroupMode::RBD, n); };
++  ASSERT_EQ("rbd_data.5e1b6b8b4567", rbd("rbd_data.5e1b6b8b4567.0000000000000a1f"));
++  ASSERT_EQ("rbd_data.7.5e1b6b8b4567", rbd("rbd_data.7.5e1b6b8b4567.0000000000000000"));
++  ASSERT_EQ("rbd_data.5e1b6b8b4567", rbd("rbd_header.5e1b6b8b4567"));
++  ASSERT_EQ("rbd_data.5e1b6b8b4567", rbd("rbd_object_map.5e1b6b8b4567"));
++  ASSERT_EQ("rbd_data.5e1b6b8b4567", rbd("rbd_object_map.5e1b6b8b4567.0000000000000004"));
++  for (const char* n : {"rbd_id.vm1", "rbd_directory", "rbd_trash", "rb.0.1234.5678.000000000000",
++                        "rbd_data.", "rbd_data..", "rbd_data.x", "rbd_header.",
++                        "rbd_object_map.", "rbd_object_map..4", "", "*", "!", "-"}) {
++    ASSERT_EQ(GROUP_OTHER, rbd(n)) << n;
++  }
++  auto rgw = [](const string& n) { return group_of(GroupMode::RGW, n); };
++  const string mk = "0b7c1d2e-5a6f-4e6b-9c1d-0123456789ab.4155.1";
++  ASSERT_EQ(mk + "_", rgw(mk + "_photos/a_b.jpg"));
++  ASSERT_EQ(mk + "_", rgw(mk + "__multipart_big.2~x.1"));
++  ASSERT_EQ(GROUP_OTHER, rgw("nounderscore"));
++  for (const char* n : {"*_x", "!_x", "-_x", "_x", "*", "!"}) {
++    ASSERT_NE(GROUP_POOL, rgw(n)) << n;
++    ASSERT_NE(GROUP_OVERFLOW, rgw(n)) << n;
++  }
++  ASSERT_EQ(GROUP_POOL, group_of(GroupMode::POOL, "anything.at_all"));
++  GroupMode m;
++  ASSERT_TRUE(parse_group_mode("rgw", &m));
++  ASSERT_EQ(GroupMode::RGW, m);
++  ASSERT_FALSE(parse_group_mode("cephfs", &m));
++  // keys and rows read back; malformed ones are refused
++  const string odd("a.b_\n\x01\xff", 7);
++  int64_t pool;
++  uint64_t w, b;
++  string g;
++  ASSERT_TRUE(parse_group_key(group_key(12, 3600, 0xabcdef, odd), &pool, &w, &b, &g));
++  ASSERT_EQ(12, pool);
++  ASSERT_EQ(3600u, w);
++  ASSERT_EQ(0xabcdefu, b);
++  ASSERT_EQ(odd, g);
++  for (const char* k : {"g.1.3600.0000000000000001", "g.1.3600.1.61", "c.1.3600.0000000000000001.61",
++                        "g.1.3600.0000000000000001.6", "g.1.3600.0000000000000001.zz", "p.1"}) {
++    ASSERT_FALSE(parse_group_key(k, &pool, &w, &b, &g)) << k;
++  }
++  GroupRow r, back;
++  r.bytes = {1, 0, 3, UINT64_MAX};
++  ASSERT_EQ("del=1 trim=3 stray=18446744073709551615", encode_group_row(r));
++  ASSERT_TRUE(decode_group_row(encode_group_row(r), &back));
++  ASSERT_TRUE(r == back);
++  ASSERT_EQ(1u, r.signal()) << "trims and strays are not in the signal";
++  for (const char* v : {"del", "del=", "del=x", "foo=1", "del=-1"}) {
++    ASSERT_FALSE(decode_group_row(v, &back)) << v;
++  }
++}
++
++// With every pool in fixed mode nothing is counted per group and nothing is
++// written: no rvctl_groups object, across a remount too.
++TEST_P(RVDynTest, FixedModeLeavesNoTrace) {
++  OW_BLUESTORE_ONLY();
++  ow_setup();
++  ghobject_t a = ow_obj("rbd_data.aa.0000000000000000", 0x2201);
++  ow_put(a, 0, rv_bytes(128 << 10, 81));
++  ow_begin(600);
++  store->set_rv_role(pch, ObjectStore::RV_ROLE_PRIMARY);
++  ASSERT_FALSE(groups().active());
++  ASSERT_EQ(0, groups().configure(store.get(), {}, store->rv_vault_time()));
++  ow_put(a, 0, rv_bytes(128 << 10, 82));
++  groups().add(a.hobj.pool, "rbd_data.aa.0", replicavault::GC_DEL,
++               store->rv_vault_time(), 4096);
++  pch->flush();
++  mch->flush();
++  ASSERT_EQ(0, groups().flush(store.get(), store->rv_vault_time()));
++  ASSERT_FALSE(store->exists(mch, replicavault::groups_oid()));
++  ow_remount();
++  ASSERT_FALSE(store->exists(mch, replicavault::groups_oid()));
++  ASSERT_EQ(1u, count_records()) << "the overwrite itself was retained";
++}
++
++// Design section 3.1, through the real write path: unique pre-existing bytes
++// only. Holes, bytes already retained in this epoch and unretained writes
++// are not counted; bytes a snapshot still holds are; a clone's bytes are
++// counted as trims, outside the signal.
++TEST_P(RVDynTest, CountsFromOverwrites) {
++  OW_BLUESTORE_ONLY();
++  using namespace replicavault;
++  ow_setup();
++  const uint64_t K = 1024;
++  ghobject_t a = ow_obj("rbd_data.aa.0000000000000000", 0x2301);
++  ghobject_t b = ow_obj("rbd_data.bb.0000000000000000", 0x2302);
++  ghobject_t s = ow_obj("rbd_data.aa.0000000000000001", 0x2303);
++  const int64_t pool = a.hobj.pool;
++  const string ga = "rbd_data.aa", gb = "rbd_data.bb";
++  ow_put(a, 0, rv_bytes(256 * K, 83));
++  ow_put(b, 0, rv_bytes(256 * K, 84));
++  ow_put(s, 512 * K, rv_bytes(64 * K, 85));	// a hole before its data
++  ow_begin(86400);
++  const uint64_t e = ow_epoch();
++  store->set_rv_role(pch, ObjectStore::RV_ROLE_PRIMARY);
++  const uint64_t vt0 = store->rv_vault_time();
++  ASSERT_EQ(0, groups().configure(store.get(), {{pool, gcfg()}}, vt0));
++  ASSERT_TRUE(groups().tracks(pool));
++  ASSERT_FALSE(groups().tracks(pool + 1));
++  ASSERT_EQ(vt0, groups().since(pool));
++
++  ow_put(a, 0, rv_bytes(64 * K, 86));
++  ASSERT_TRUE(wait_total(pool, ga, GC_OW, 64 * K));
++  ow_put(a, 0, rv_bytes(64 * K, 87));		// retained already
++  ow_put(s, 0, rv_bytes(256 * K, 88));		// fills a hole
++  ow_put(a, 64 * K, rv_bytes(64 * K, 89));	// new bytes
++  ASSERT_TRUE(wait_total(pool, ga, GC_OW, 128 * K));
++  ow_put(b, 0, rv_bytes(128 * K, 90));
++  ASSERT_TRUE(wait_total(pool, gb, GC_OW, 128 * K));
++  pch->flush();
++  mch->flush();
++  ASSERT_EQ(128 * K, total(groups().rows(pool), ga, GC_OW)) << "hole or repeat counted";
++  // the old counters do include the hole: a separate series (section 3.1)
++  uint64_t old = 0;
++  for (auto& [k, r] : store->rv_counters()->pending()) {
++    old += k.first == pool ? r.bytes[CK_OVERWRITE] : 0;
++  }
++  ASSERT_EQ((128 + 128 + 256) * K, old);
++
++  // a snapshot still holds the rest of b: overwriting it counts
++  ghobject_t c = b;
++  c.hobj.snap = 4;
++  {
++    ObjectStore::Transaction t;
++    t.clone(pg, b, c);
++    ASSERT_EQ(0, queue_transaction(store, pch, std::move(t)));
++  }
++  ow_put(b, 128 * K, rv_bytes(128 * K, 91));
++  ASSERT_TRUE(wait_total(pool, gb, GC_OW, 256 * K));
++  ASSERT_EQ(0u, total(groups().rows(pool), gb, GC_TRIM));
++  // a retainer-less role counts nothing
++  store->set_rv_role(pch, ObjectStore::RV_ROLE_NONE);
++  ow_put(a, 128 * K, rv_bytes(64 * K, 92));
++  pch->flush();
++  mch->flush();
++  ASSERT_EQ(128 * K, total(groups().rows(pool), ga, GC_OW));
++  ASSERT_EQ(e, ow_epoch()) << "epoch rolled during the test";
++  deep_fsck_remount();
++}
++
++// A snapshot clone's removal goes to the trim column.
++TEST_P(RVDynTest, CloneRemovalIsTrim) {
++  OW_BLUESTORE_ONLY();
++  using namespace replicavault;
++  ow_setup();
++  ghobject_t h = ow_obj("rbd_data.cc.0000000000000000", 0x2401), c = h;
++  c.hobj.snap = 4;
++  const int64_t pool = h.hobj.pool;
++  ow_put(h, 0, rv_bytes(128 << 10, 93));
++  {
++    ObjectStore::Transaction t;
++    t.clone(pg, h, c);
++    ASSERT_EQ(0, queue_transaction(store, pch, std::move(t)));
++  }
++  ow_put(h, 0, rv_bytes(128 << 10, 94));	// the clone is now the sole owner
++  ow_begin(86400);
++  store->set_rv_role(pch, ObjectStore::RV_ROLE_PRIMARY);
++  ASSERT_EQ(0, groups().configure(store.get(), {{pool, gcfg()}}, store->rv_vault_time()));
++  {
++    ObjectStore::Transaction t;
++    t.remove(pg, c);
++    ASSERT_EQ(0, queue_transaction(store, pch, std::move(t)));
++  }
++  ASSERT_TRUE(wait_total(pool, "rbd_data.cc", GC_TRIM, 128 << 10));
++  auto r = groups().rows(pool);
++  ASSERT_EQ(0u, total(r, "rbd_data.cc", GC_OW));
++  ASSERT_EQ(0u, total(r, "rbd_data.cc", GC_DEL));
++  deep_fsck_remount();
++}
++
++// Design section 3.3: what a flush committed is all there after a crash (a
++// second reader of the store, no clean stop); what came later is lost; a
++// clean umount loses nothing; old buckets are pruned in memory and on disk.
++TEST_P(RVDynTest, CountersDurableAndPruned) {
++  OW_BLUESTORE_ONLY();
++  using namespace replicavault;
++  ow_setup();
++  ow_begin(600);
++  const int64_t pool = 7;
++  const uint64_t W = 60 * NS, b0 = 1000000;	// bucket numbers, w = 60 s
++  const map<int64_t, GroupConfig> want = {{pool, gcfg(GroupMode::RBD, 60, 24)}};
++  auto vt = [&](uint64_t b) { return b * W + 5 * NS; };
++  const string x = "rbd_data.xx.0000000000000000", y = "rbd_data.yy.0000000000000000";
++  const string gx = "rbd_data.xx", gy = "rbd_data.yy";
++  ASSERT_EQ(0, groups().configure(store.get(), want, vt(b0)));
++  groups().add(pool, x, GC_DEL, vt(b0), 100);
++  groups().add(pool, x, GC_DEL, vt(b0), 11);
++  groups().add(pool, x, GC_OW, vt(b0 + 1), 7);
++  groups().add(pool, y, GC_STRAY, vt(b0 + 1), 5);
++  groups().add(pool, x, GC_DEL, 0, 999);	// no vault time
++  groups().add(pool + 1, x, GC_DEL, vt(b0), 999);	// not dynamic
++  ASSERT_EQ(0, groups().flush(store.get(), vt(b0 + 1)));
++  const map<string, string> first = {
++    {group_key(pool, 60, b0, gx), "del=111"},
++    {group_key(pool, 60, b0 + 1, gx), "ow=7"},
++    {group_key(pool, 60, b0 + 1, gy), "stray=5"},
++    {"p.7", "w=60 group=rbd since=" + stringify(vt(b0))}};
++  ASSERT_EQ(first, stored());
++  const Rows at_flush = groups().rows(pool);
++  groups().add(pool, x, GC_DEL, vt(b0 + 1), 1000);	// not flushed
++  {
++    GroupCounters crashed(g_ceph_context);
++    ASSERT_EQ(0, crashed.configure(store.get(), want, vt(b0 + 2)));
++    ASSERT_EQ(at_flush, crashed.rows(pool));
++    ASSERT_EQ(vt(b0), crashed.since(pool)) << "a restart must not restart the history";
++    ASSERT_EQ(first, stored()) << "loading wrote something";
++  }
++  // a clean umount writes the rest, and counting goes on where it stopped
++  ow_remount();
++  ASSERT_EQ(0, groups().configure(store.get(), want, vt(b0 + 2)));
++  groups().add(pool, x, GC_DEL, vt(b0 + 1), 1);
++  ASSERT_EQ(0, groups().flush(store.get(), vt(b0 + 2)));
++  ASSERT_EQ("del=1001 ow=7", stored()[group_key(pool, 60, b0 + 1, gx)]);
++  // kept: the current bucket and history + 1 before it
++  ASSERT_EQ(0, groups().flush(store.get(), vt(b0 + 25)));
++  ASSERT_EQ(1u, stored().count(group_key(pool, 60, b0, gx)));
++  ASSERT_EQ(0, groups().flush(store.get(), vt(b0 + 26)));
++  ASSERT_EQ(0u, stored().count(group_key(pool, 60, b0, gx)));
++  ASSERT_EQ(1u, stored().count(group_key(pool, 60, b0 + 1, gx)));
++  ASSERT_EQ(0u, groups().rows(pool)[gx].count(b0));
++  groups().add(pool, x, GC_DEL, vt(b0), 1);	// too late to matter
++  ASSERT_EQ(0, groups().flush(store.get(), vt(b0 + 40)));
++  ASSERT_EQ(1u, stored().size()) << "only the pool's own key is left";
++  ASSERT_TRUE(groups().rows(pool).empty()) << "an idle group was not dropped";
++  deep_fsck_remount();
++}
++
++// A pool's history follows its w and group function: changing either, or
++// leaving dynamic mode, starts afresh; other parameters and other pools
++// (7 against 70: key prefixes) do not touch it.
++TEST_P(RVDynTest, CountersReconfigure) {
++  OW_BLUESTORE_ONLY();
++  using namespace replicavault;
++  ow_setup();
++  ow_begin(600);
++  const uint64_t t0 = 5000000 * NS, t1 = t0 + 60 * NS;
++  const string x = "rbd_data.xx.0000000000000000", gx = "rbd_data.xx";
++  ASSERT_EQ(0, groups().configure(store.get(), {{7, gcfg()}, {70, gcfg()}}, t0));
++  groups().add(7, x, GC_DEL, t0, 10);
++  groups().add(70, x, GC_DEL, t0, 20);
++  ASSERT_EQ(0, groups().flush(store.get(), t0));
++  ASSERT_EQ(0, groups().configure(
++                 store.get(), {{7, gcfg(GroupMode::RBD, 3600, 48)}, {70, gcfg()}}, t1));
++  ASSERT_EQ(10u, total(groups().rows(7), gx, GC_DEL)) << "history length is not identity";
++  ASSERT_EQ(t0, groups().since(7));
++  ASSERT_EQ(0, groups().configure(
++                 store.get(), {{7, gcfg(GroupMode::RBD, 1800)}, {70, gcfg()}}, t1));
++  ASSERT_TRUE(groups().rows(7).empty());
++  ASSERT_EQ(t1, groups().since(7));
++  ASSERT_EQ(20u, total(groups().rows(70), gx, GC_DEL));
++  ASSERT_EQ(0, groups().flush(store.get(), t1));
++  ASSERT_EQ(0u, stored().count(group_key(7, 3600, t0 / (3600 * NS), gx)));
++  ASSERT_EQ(1u, stored().count(group_key(70, 3600, t0 / (3600 * NS), gx)));
++  // changed while down: the stored history of pool 70 is per rbd image
++  ow_remount();
++  ASSERT_EQ(0, groups().configure(store.get(), {{70, gcfg(GroupMode::POOL)}}, t1));
++  ASSERT_TRUE(groups().rows(70).empty());
++  ASSERT_EQ(0, groups().flush(store.get(), t1));
++  ASSERT_EQ((map<string, string>{{"p.70", "w=3600 group=pool since=" + stringify(t1)}}),
++            stored());
++  // back to fixed mode: nothing is left to count
++  ASSERT_EQ(0, groups().configure(store.get(), {}, t1));
++  ASSERT_FALSE(groups().active());
++  ASSERT_TRUE(stored().empty());
++  deep_fsck_remount();
++}
++
++// Names are the client's to choose: beyond the limit, new groups share the
++// overflow group, and no count is lost.
++TEST_P(RVDynTest, GroupLimit) {
++  OW_BLUESTORE_ONLY();
++  using namespace replicavault;
++  ow_setup();
++  ow_begin(600);
++  const uint64_t t0 = 5000000 * NS;
++  ASSERT_EQ(0, groups().configure(store.get(), {{7, gcfg()}}, t0));
++  groups().set_max_groups(10);
++  for (int i = 0; i < 50; ++i) {
++    groups().add(7, "rbd_data.i" + stringify(i) + ".0", GC_DEL, t0, 1);
++  }
++  groups().add(7, "rbd_data.i3.1", GC_DEL, t0, 1);	// known: its own group
++  auto r = groups().rows(7);
++  ASSERT_EQ(11u, r.size());
++  ASSERT_EQ(2u, total(r, "rbd_data.i3", GC_DEL));
++  ASSERT_EQ(40u, total(r, GROUP_OVERFLOW, GC_DEL));
++  ASSERT_EQ(0, groups().flush(store.get(), t0));
++  ow_remount();
++  ASSERT_EQ(0, groups().configure(store.get(), {{7, gcfg()}}, t0));
++  ASSERT_EQ(r, groups().rows(7));
++  // a reclaimer pass leaves the control object alone, and ticks
++  make_entry("e1", {{"rv.vt", "1"}, {"rv.kind", "delete"}, {"rv.role", "primary"}}, 4096);
++  int ticks = 0;
++  auto cfg = fast_cfg();
++  cfg.tick = [&] { ++ticks; };
++  auto p = policy("0 0 0");
++  ASSERT_EQ(1u, run(&p, cfg).released);
++  ASSERT_GT(ticks, 1);
++  ASSERT_TRUE(store->exists(mch, groups_oid()));
++  deep_fsck_remount();
++}
++
+ INSTANTIATE_TEST_SUITE_P(
+   ObjectStore,
+   RVOverwriteTest,
+@@ -9471,6 +9828,15 @@ INSTANTIATE_TEST_SUITE_P(
+ #endif
+   ));
+ 
++INSTANTIATE_TEST_SUITE_P(
++  ObjectStore,
++  RVDynTest,
++  ::testing::Values(
++#if defined(WITH_BLUESTORE)
++    "bluestore"
++#endif
++  ));
++
+ INSTANTIATE_TEST_SUITE_P(
+   ObjectStore,
+   RVMoveTest,
+-- 
+2.43.0
+

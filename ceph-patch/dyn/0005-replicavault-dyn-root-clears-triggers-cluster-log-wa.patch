@@ -1,0 +1,811 @@
+From 3992907bc0e7f429c667d5dda1af790ed032fcfb Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Sat, 19 Dec 2026 16:17:33 -0600
+Subject: [PATCH 5/5] replicavault: dyn: root clears triggers; cluster-log
+ warnings
+
+A higher trigger_reset in the policy file closes the pool's triggers, and
+what was destroyed until then does not trigger again. Leaving dynamic mode
+closes them too. What was granted stays. Expired records are dropped.
+
+One cluster-log warning per trigger, 10 per 10 minutes, then the number
+not shown; one line at start if triggers are active.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZFfg7MXJTGuKzaQLCo
+---
+ src/os/RVGroups.cc                 |  37 ++++-
+ src/os/RVGroups.h                  |  12 +-
+ src/os/RVTriggers.cc               | 240 ++++++++++++++++++++++++++++-
+ src/os/RVTriggers.h                |  52 ++++++-
+ src/osd/OSD.cc                     |  27 ++++
+ src/test/objectstore/store_test.cc | 172 +++++++++++++++++++++
+ 6 files changed, 531 insertions(+), 9 deletions(-)
+
+diff --git a/src/os/RVGroups.cc b/src/os/RVGroups.cc
+index 26f21d7..f8e5309 100644
+--- a/src/os/RVGroups.cc
++++ b/src/os/RVGroups.cc
+@@ -239,6 +239,9 @@ string encode_group_row(const GroupRow &r)
+ 	std::to_string(r.bytes[c]);
+     }
+   }
++  if (r.reset) {
++    out += " reset=" + std::to_string(r.reset);
++  }
+   return out;
+ }
+ 
+@@ -252,6 +255,12 @@ bool decode_group_row(const string &s, GroupRow *r)
+     if (eq == string::npos) {
+       return false;
+     }
++    if (f.compare(0, eq, "reset") == 0) {
++      if (!rv_parse_u64(f.substr(eq + 1), 10, &out.reset)) {
++	return false;
++      }
++      continue;
++    }
+     int c = 0;
+     while (c < GC_MAX && f.compare(0, eq, COLUMN_NAMES[c]) != 0) {
+       ++c;
+@@ -711,7 +720,7 @@ std::vector<Firing> GroupCounters::evaluate(uint64_t now_vt)
+       for (uint64_t b : {cur, cur - 1}) {
+ 	auto row = rows.find(b);
+ 	uint64_t live;
+-	if (row == rows.end() || !row->second.signal() ||
++	if (row == rows.end() || !row->second.unseen() ||
+ 	    b < first + ps.cfg.eligible ||
+ 	    !ps.find_live(group, now_vt, &live)) {
+ 	  continue;
+@@ -724,7 +733,7 @@ std::vector<Firing> GroupCounters::evaluate(uint64_t now_vt)
+ 	  }
+ 	}
+ 	Firing f;
+-	if (rule_triggers(row->second.signal(), std::move(nonzero), n,
++	if (rule_triggers(row->second.unseen(), std::move(nonzero), n,
+ 			  ps.cfg.k, ps.cfg.floor_ppm, live, &f.median2)) {
+ 	  f.pool = pool;
+ 	  f.group = group;
+@@ -732,7 +741,7 @@ std::vector<Firing> GroupCounters::evaluate(uint64_t now_vt)
+ 	  f.incident_s = ps.cfg.incident_s;
+ 	  f.history_ns = L;
+ 	  f.bucket = b;
+-	  f.signal = row->second.signal();
++	  f.signal = row->second.unseen();
+ 	  f.live = live;
+ 	  out.push_back(std::move(f));
+ 	  break;
+@@ -743,6 +752,28 @@ std::vector<Firing> GroupCounters::evaluate(uint64_t now_vt)
+   return out;
+ }
+ 
++int GroupCounters::forgive(ObjectStore *store, int64_t pool, uint64_t now_vt)
++{
++  {
++    std::lock_guard l(lock);
++    auto p = pools.find(pool);
++    if (p == pools.end()) {
++      return 0;
++    }
++    // the rule looks at the current bucket and the one before it
++    const uint64_t cur = now_vt / (p->second.cfg.w_s * NS);
++    for (auto &[group, rows] : p->second.groups) {
++      for (auto i = rows.lower_bound(cur ? cur - 1 : 0); i != rows.end(); ++i) {
++	if (i->second.unseen()) {
++	  i->second.reset = i->second.signal();
++	  p->second.dirty.insert({i->first, group});
++	}
++      }
++    }
++  }
++  return flush(store, 0);
++}
++
+ std::set<int64_t> GroupCounters::census_due(uint64_t now_vt)
+ {
+   std::set<int64_t> out;
+diff --git a/src/os/RVGroups.h b/src/os/RVGroups.h
+index f51c9eb..7b3f942 100644
+--- a/src/os/RVGroups.h
++++ b/src/os/RVGroups.h
+@@ -28,6 +28,7 @@
+ 
+ #include <array>
+ #include <atomic>
++#include <algorithm>
+ #include <cstdint>
+ #include <functional>
+ #include <map>
+@@ -60,8 +61,13 @@ enum GroupColumn { GC_DEL, GC_OW, GC_TRIM, GC_STRAY, GC_MAX };
+ 
+ struct GroupRow {
+   std::array<uint64_t, GC_MAX> bytes{};
++  /// the part of signal() that root has seen: a trigger was reset after it
++  uint64_t reset = 0;
+   uint64_t signal() const { return bytes[GC_DEL] + bytes[GC_OW]; }
+-  bool operator==(const GroupRow &o) const { return bytes == o.bytes; }
++  uint64_t unseen() const { return signal() - std::min(reset, signal()); }
++  bool operator==(const GroupRow &o) const {
++    return bytes == o.bytes && reset == o.reset;
++  }
+ };
+ std::string encode_group_row(const GroupRow &r);
+ bool decode_group_row(const std::string &s, GroupRow *r);
+@@ -146,6 +152,10 @@ public:
+   /// GROUP_OTHER; never a group no census has found.
+   std::vector<Firing> evaluate(uint64_t now_vt);
+ 
++  /// Root reset the pool's triggers: what its groups have destroyed so far
++  /// does not trigger again. It stays in their history. Committed on return.
++  int forgive(ObjectStore *store, int64_t pool, uint64_t now_vt);
++
+   /// When the group was first known here: its first count, or the first
+   /// census that found data of it. 0 if it is not. Its age follows the group
+   /// key, so renaming an image does not change it; kept until the group has
+diff --git a/src/os/RVTriggers.cc b/src/os/RVTriggers.cc
+index 17b835f..18146c3 100644
+--- a/src/os/RVTriggers.cc
++++ b/src/os/RVTriggers.cc
+@@ -4,6 +4,7 @@
+ #include "os/RVTriggers.h"
+ 
+ #include <algorithm>
++#include <utility>
+ #include <cinttypes>
+ #include <cstdio>
+ #include <sstream>
+@@ -25,6 +26,46 @@ namespace replicavault {
+ namespace {
+ constexpr uint64_t NS = 1000000000ull;
+ const string DELETION = "pool_deleted";
++/// how long an expired record is kept after its last extension: a record's
++/// vault time is the end of its epoch, so past the interval that covers it
++constexpr uint64_t PRUNE_MARGIN_S = 2 * 86400;
++
++/// a group's name is the client's to choose
++string printable(const string &g)
++{
++  string out;
++  for (char c : g.substr(0, 128)) {
++    out += c > ' ' && c < 127 ? c : '?';
++  }
++  return out + (g.size() > 128 ? "..." : "");
++}
++}
++
++bool AlertLimit::allow(uint64_t now)
++{
++  if (!sent || now - start >= per_ns) {
++    if (lost) {
++      ++lost;		// dropped() has not been asked: not a fresh period yet
++      return false;
++    }
++    start = now;
++    sent = 0;
++  }
++  if (sent >= n) {
++    ++lost;
++    return false;
++  }
++  ++sent;
++  return true;
++}
++
++uint64_t AlertLimit::dropped(uint64_t now)
++{
++  if (!lost || now - start < per_ns) {
++    return 0;
++  }
++  sent = 0;
++  return std::exchange(lost, 0);
+ }
+ 
+ bool Trigger::deletion() const
+@@ -130,6 +171,7 @@ int Triggers::load(ObjectStore *store)
+     }
+   }
+   triggers.clear();
++  resets.clear();
+   bad_pools.clear();
+   bad_all = false;
+   for (auto &[k, v] : all) {
+@@ -138,8 +180,19 @@ int Triggers::load(ObjectStore *store)
+       triggers[t.pool][t.group].push_back(std::move(t));
+       continue;
+     }
++    uint64_t pool, n;
++    if (k.compare(0, 2, "r.") == 0 && rv_parse_u64(k.substr(2), 10, &pool)) {
++      if (rv_parse_u64(v.to_str(), 10, &n)) {
++	resets[int64_t(pool)] = n;
++	continue;
++      }
++      // reset or not: unknown, so as bad as a bad trigger
++      bad_pools.insert(int64_t(pool));
++      lderr(cct) << "unreadable record '" << k << "' = '" << v.to_str()
++		 << "': nothing of the pool will be released" << dendl;
++      continue;
++    }
+     // whose entries it extends: its pool's, if the key still says so
+-    uint64_t pool;
+     auto dot = k.find('.', 2);
+     if (k.compare(0, 2, "t.") == 0 && dot != string::npos &&
+ 	rv_parse_u64(k.substr(2, dot - 2), 10, &pool)) {
+@@ -173,12 +226,13 @@ bool Triggers::active(int64_t pool, const string &group) const
+   return false;
+ }
+ 
+-int Triggers::put(ObjectStore *store, const std::vector<Trigger> &ts)
++int Triggers::put(ObjectStore *store, const std::vector<Trigger> &ts,
++		  const std::pair<int64_t, uint64_t> *reset)
+ {
+   if (!loaded_) {
+     return -EIO;
+   }
+-  if (ts.empty()) {
++  if (ts.empty() && !reset) {
+     return 0;
+   }
+   auto ch = store->open_collection(coll_t::meta());
+@@ -189,6 +243,10 @@ int Triggers::put(ObjectStore *store, const std::vector<Trigger> &ts)
+   for (auto &x : ts) {
+     upd[trigger_key(x)].append(encode_trigger(x));
+   }
++  if (reset) {
++    upd["r." + std::to_string(reset->first)].append(
++      std::to_string(reset->second));
++  }
+   ObjectStore::Transaction t;
+   t.touch(coll_t::meta(), triggers_oid());
+   t.omap_setkeys(coll_t::meta(), triggers_oid(), upd);
+@@ -198,6 +256,9 @@ int Triggers::put(ObjectStore *store, const std::vector<Trigger> &ts)
+ 	       << dendl;
+     return r;
+   }
++  if (reset) {
++    resets[reset->first] = reset->second;
++  }
+   for (auto &x : ts) {
+     auto &v = triggers[x.pool][x.group];
+     auto old = std::find_if(v.begin(), v.end(),
+@@ -247,6 +308,11 @@ int Triggers::fire(ObjectStore *store, const std::vector<Firing> &f,
+   for (auto &x : add) {
+     ldout(cct, 0) << "fired pool=" << x.pool << " group=" << x.group << " vt="
+ 		  << x.vt << " " << encode_trigger(x) << dendl;
++    events.push_back({true, "pool " + std::to_string(x.pool) + " group " +
++      printable(x.group) + ": unusual destruction (" + x.cause + "); " +
++      (x.capped ? string("the pool is at its cap, so only its fixed windows apply")
++		: "what it destroys is kept for " +
++		  std::to_string(x.incident_s) + " s")});
+     if (fired) {
+       fired->push_back(x);
+     }
+@@ -293,6 +359,8 @@ int Triggers::fire_deletion(ObjectStore *store, int64_t pool, uint64_t oldest,
+   if (r == 0) {
+     ldout(cct, 0) << "fired pool=" << pool << " group=" << t.group << " vt="
+ 		  << t.vt << " " << encode_trigger(t) << dendl;
++    events.push_back({true, "pool " + std::to_string(pool) + " was deleted: "
++      "all of it is kept for " + std::to_string(t.incident_s) + " s"});
+   }
+   return r;
+ }
+@@ -424,10 +492,176 @@ int Triggers::enforce_cap(ObjectStore *store, int64_t pool, uint64_t granted,
+ 		  << cap << " vt=" << now_vt << ": " << change.size()
+ 		  << " triggers " << (over ? "grant nothing new"
+ 				      : "grant again") << dendl;
++    events.push_back({false, "pool " + std::to_string(pool) +
++      (over ? " reached its cap: " : " is below its cap again: ") +
++      std::to_string(granted) + " of " + std::to_string(cap) +
++      " bytes granted; new entries of " + std::to_string(change.size()) +
++      " triggered groups get " + (over ? "their fixed windows only"
++				  : "the incident window")});
+   }
+   return r;
+ }
+ 
++std::vector<Trigger> Triggers::closed(int64_t pool, uint64_t now_vt) const
++{
++  std::vector<Trigger> out;
++  if (auto p = triggers.find(pool); p != triggers.end()) {
++    for (auto &[g, v] : p->second) {
++      for (auto t : v) {
++	if (!t.active()) {
++	  continue;
++	}
++	if (t.open()) {
++	  t.granted.back().second = std::max(now_vt, t.granted.back().first);
++	} else if (t.granted.empty()) {
++	  // fired at the cap and never granted anything: an interval that
++	  // holds nothing, as a closed record needs one
++	  t.granted.emplace_back(1, 1);
++	}
++	t.capped = false;
++	out.push_back(std::move(t));
++      }
++    }
++  }
++  return out;
++}
++
++int Triggers::apply_policy(ObjectStore *store, GroupCounters &groups,
++			   const Policy &policy, uint64_t now_vt)
++{
++  if (!loaded_) {
++    return -EIO;
++  }
++  if (!now_vt) {
++    return 0;
++  }
++  for (auto &[pool, pp] : policy.pools) {
++    if (!pp.dynamic || !readable(pool)) {
++      continue;
++    }
++    const uint64_t want = pp.dyn.trigger_reset;
++    const uint64_t have = resets.count(pool) ? resets[pool] : 0;
++    if (want == have) {
++      lower.erase(pool);
++      continue;
++    }
++    if (want < have) {
++      if (auto l = lower.find(pool); l == lower.end() || l->second != want) {
++	lower[pool] = want;
++	events.push_back({false, "pool " + std::to_string(pool) +
++	  " trigger_reset " + std::to_string(want) + " is lower than " +
++	  std::to_string(have) + ", already applied: no effect"});
++      }
++      continue;
++    }
++    // first what must not fire again, then the reset itself: a crash between
++    // the two leaves the triggers open, and the reset to be done again
++    int r = groups.forgive(store, pool, now_vt);
++    if (r < 0) {
++      return r;
++    }
++    auto c = closed(pool, now_vt);
++    const std::pair<int64_t, uint64_t> n{pool, want};
++    r = put(store, c, &n);
++    if (r < 0) {
++      return r;
++    }
++    ldout(cct, 0) << "reset pool=" << pool << " trigger_reset=" << want
++		  << " vt=" << now_vt << " closed=" << c.size() << dendl;
++    events.push_back({false, "pool " + std::to_string(pool) + " trigger_reset " +
++      std::to_string(want) + ": " + std::to_string(c.size()) +
++      " triggers cleared by the policy file; what they granted stays"});
++  }
++  std::vector<int64_t> left;
++  for (auto &[pool, gs] : triggers) {
++    if (!policy.dynamic_for(pool)) {
++      left.push_back(pool);
++    }
++  }
++  for (auto pool : left) {
++    auto c = closed(pool, now_vt);
++    if (c.empty()) {
++      continue;
++    }
++    int r = put(store, c);
++    if (r < 0) {
++      return r;
++    }
++    events.push_back({false, "pool " + std::to_string(pool) + " is no longer in "
++      "dynamic mode: " + std::to_string(c.size()) +
++      " triggers closed; what they granted stays"});
++  }
++  return prune(store, policy, now_vt);
++}
++
++int Triggers::prune(ObjectStore *store, const Policy &policy, uint64_t now_vt)
++{
++  std::set<string> keys;
++  for (auto &[pool, gs] : triggers) {
++    const DynamicPolicy *d = policy.dynamic_for(pool);
++    for (auto &[g, v] : gs) {
++      for (auto &t : v) {
++	// a deletion trigger says that the collections left were judged
++	if (t.active() || t.deletion()) {
++	  continue;
++	}
++	const uint64_t w = std::max(t.incident_s, d ? d->incident : 0);
++	if (now_vt > t.granted.back().second + (w + PRUNE_MARGIN_S) * NS) {
++	  keys.insert(trigger_key(t));
++	}
++      }
++    }
++  }
++  if (keys.empty()) {
++    return 0;
++  }
++  auto ch = store->open_collection(coll_t::meta());
++  if (!ch) {
++    return -ENOENT;
++  }
++  ObjectStore::Transaction t;
++  t.omap_rmkeys(coll_t::meta(), triggers_oid(), keys);
++  int r = rv_commit(store, ch, std::move(t));
++  if (r < 0) {
++    lderr(cct) << "prune: " << cpp_strerror(r) << dendl;
++    return r;
++  }
++  for (auto p = triggers.begin(); p != triggers.end(); ) {
++    for (auto g = p->second.begin(); g != p->second.end(); ) {
++      auto &v = g->second;
++      v.erase(std::remove_if(v.begin(), v.end(), [&](const Trigger &x) {
++	return keys.count(trigger_key(x)) > 0;
++      }), v.end());
++      g = v.empty() ? p->second.erase(g) : std::next(g);
++    }
++    p = p->second.empty() ? triggers.erase(p) : std::next(p);
++  }
++  ldout(cct, 1) << "dropped " << keys.size() << " expired triggers" << dendl;
++  return 0;
++}
++
++string Triggers::summary() const
++{
++  size_t n = 0, capped = 0;
++  std::set<int64_t> in;
++  for (auto &t : list()) {
++    if (t.active()) {
++      ++n;
++      capped += t.capped;
++      in.insert(t.pool);
++    }
++  }
++  if (!n) {
++    return "";
++  }
++  std::ostringstream o;
++  o << n << " active triggers (" << capped << " at a cap) in pools";
++  for (auto p : in) {
++    o << " " << p;
++  }
++  return o.str();
++}
++
+ int Triggers::evaluate(ObjectStore *store, GroupCounters &groups,
+ 		       const Policy *policy, uint64_t now_vt,
+ 		       std::vector<Trigger> *fired)
+diff --git a/src/os/RVTriggers.h b/src/os/RVTriggers.h
+index bd31395..a8a2b30 100644
+--- a/src/os/RVTriggers.h
++++ b/src/os/RVTriggers.h
+@@ -11,6 +11,8 @@
+  * get it too. A capped trigger is active, but grants nothing new until the
+  * pool's granted bytes fall (design section 6); it may have no interval yet.
+  *
++ *   "r.<pool>"  ->  "<trigger_reset last applied>"
++ *
+  * Nothing here ever narrows what an interval covered: closing one ends it at
+  * the current vault time, which no existing entry is past.
+  *
+@@ -67,6 +69,24 @@ std::string trigger_key(const Trigger &t);
+ std::string encode_trigger(const Trigger &t);
+ bool decode_trigger(const std::string &key, const std::string &val, Trigger *t);
+ 
++/// At most `n` lines per `per_s` seconds; the rest are counted. For the
++/// cluster log: an attacker can cause triggers, not a flood of them.
++class AlertLimit {
++public:
++  AlertLimit(unsigned n, uint64_t per_s) : n(n), per_ns(per_s * 1000000000ull) {}
++  /// may a line go out at `now` (monotonic, ns)?
++  bool allow(uint64_t now);
++  /// lines dropped in the period that has ended by `now`; 0 if none, or if
++  /// it has not ended. Each is reported once.
++  uint64_t dropped(uint64_t now);
++private:
++  const unsigned n;
++  const uint64_t per_ns;
++  uint64_t start = 0;
++  unsigned sent = 0;
++  uint64_t lost = 0;
++};
++
+ class Triggers {
+ public:
+   explicit Triggers(CephContext *cct) : cct(cct) {}
+@@ -101,6 +121,15 @@ public:
+   /// does a deletion trigger of `pool` cover vault time `vt`?
+   bool deletion_covers(int64_t pool, uint64_t vt) const;
+ 
++  /// What root's policy, valid now, says about triggers. A higher
++  /// trigger_reset than the one applied last closes every open interval of
++  /// its pool, and what was destroyed so far does not trigger again. A pool
++  /// that left dynamic mode has its intervals closed too. What was granted
++  /// stays granted. Records whose extensions have all expired are dropped.
++  /// On error the caller must release nothing and try again.
++  int apply_policy(ObjectStore *store, GroupCounters &groups,
++		   const Policy &policy, uint64_t now_vt);
++
+   /// The rule and the cap, for every pool in dynamic mode: fire what the
+   /// counters say; close every open interval of a pool whose granted bytes
+   /// reach its cap; open new ones once they are below 90 % of it. What was
+@@ -126,6 +155,17 @@ public:
+ 
+   std::vector<Trigger> list() const;
+ 
++  /// What the operator should hear about, once each, in order.
++  struct Event {
++    bool trigger = false;	///< one group fired: subject to the rate limit
++    std::string text;
++  };
++  std::vector<Event> take_events() {
++    return std::exchange(events, {});
++  }
++  /// one line on the active triggers, "" if there is none: for OSD start
++  std::string summary() const;
++
+ private:
+   CephContext *cct;
+   bool loaded_ = false;
+@@ -135,8 +175,16 @@ private:
+   /// pool, group -> its triggers
+   std::map<int64_t, std::map<std::string, std::vector<Trigger>>> triggers;
+ 
+-  /// store `t` (new, or changed), and only then put them in force
+-  int put(ObjectStore *store, const std::vector<Trigger> &t);
++  std::map<int64_t, uint64_t> resets;	///< trigger_reset last applied
++  std::map<int64_t, uint64_t> lower;	///< a lower one, already reported
++  std::vector<Event> events;
++
++  /// store `t` (new, or changed), and only then put them in force. With
++  /// `reset`, also the pool's applied trigger_reset, in the same transaction.
++  int put(ObjectStore *store, const std::vector<Trigger> &t,
++	  const std::pair<int64_t, uint64_t> *reset = nullptr);
++  std::vector<Trigger> closed(int64_t pool, uint64_t now_vt) const;
++  int prune(ObjectStore *store, const Policy &policy, uint64_t now_vt);
+   int enforce_cap(ObjectStore *store, int64_t pool, uint64_t granted,
+ 		  uint64_t cap, uint64_t now_vt);
+   bool any_capped(int64_t pool) const;
+diff --git a/src/osd/OSD.cc b/src/osd/OSD.cc
+index 42bcaba..91be9c0 100644
+--- a/src/osd/OSD.cc
++++ b/src/osd/OSD.cc
+@@ -5557,6 +5557,22 @@ void OSD::rv_reclaim_entry()
+   // trigger that should exist could not be stored: then nothing may be
+   // released until it is.
+   uint64_t evaluated = 0;
++  // the operator hears of every trigger, at a limited rate: names and
++  // triggers are the client's to cause (design section 8)
++  AlertLimit alerts(10, 600);
++  auto alert = [&] {
++    const uint64_t t = ceph::mono_clock::now().time_since_epoch().count();
++    if (uint64_t n = alerts.dropped(t); n) {
++      clog->warn() << "replicavault: " << n << " more triggers not shown here; "
++		   << "see the OSD's log";
++    }
++    for (auto &e : triggers.take_events()) {
++      dout(0) << "replicavault: " << e.text << dendl;
++      if (!e.trigger || alerts.allow(t)) {
++	clog->warn() << "replicavault: " << e.text;
++      }
++    }
++  };
+   auto evaluate = [&] {
+     auto *c = store->rv_counters();
+     if (!triggers.loaded()) {
+@@ -5564,6 +5580,14 @@ void OSD::rv_reclaim_entry()
+       if (r < 0) {
+ 	return false;
+       }
++      if (string s = triggers.summary(); !s.empty()) {
++	clog->warn() << "replicavault: " << s;
++      }
++    }
++    // only what the file says now; never an earlier policy
++    if (c && policy && triggers.apply_policy(store.get(), c->groups(), *policy,
++					     store->rv_vault_time()) < 0) {
++      return false;
+     }
+     evaluated = ceph::mono_clock::now().time_since_epoch().count();
+     if (!c || !c->groups().active()) {
+@@ -5583,6 +5607,7 @@ void OSD::rv_reclaim_entry()
+ 	ceph::mono_clock::now().time_since_epoch().count() - evaluated >=
+ 	  GROUP_FLUSH_S * NS) {
+       evaluated_ok = evaluate();
++      alert();
+     }
+     return evaluated_ok;
+   };
+@@ -5734,6 +5759,7 @@ void OSD::rv_reclaim_entry()
+       }
+     }
+     evaluated_ok = evaluate();
++    alert();
+     const uint64_t vt = store->rv_vault_time();
+     if (evaluated_ok &&
+ 	(mono() >= next_pass || changed || (vt && vt >= next_due))) {
+@@ -5742,6 +5768,7 @@ void OSD::rv_reclaim_entry()
+       if (r < 0) {
+ 	derr << "replicavault: reclaim pass: " << cpp_strerror(r) << dendl;
+       }
++      alert();
+       next_due = st.next_due;
+       next_pass = st.truncated ? 0 : mono() + interval_s * NS;
+       // the vault warning (fail-closed (a), design section 5): Ceph's own
+diff --git a/src/test/objectstore/store_test.cc b/src/test/objectstore/store_test.cc
+index 378b377..445f73d 100644
+--- a/src/test/objectstore/store_test.cc
++++ b/src/test/objectstore/store_test.cc
+@@ -10726,6 +10726,178 @@ TEST_P(RVDynWindowTest, PoolDeletion) {
+   deep_fsck_remount();
+ }
+ 
++// Design section 7: only a higher trigger_reset, or leaving dynamic mode,
++// closes triggers. What was granted stays, the same burst does not fire
++// again, and all of it survives a restart.
++TEST_P(RVDynWindowTest, Reset) {
++  OW_BLUESTORE_ONLY();
++  using namespace replicavault;
++  ow_setup();
++  const uint64_t W = 60 * NS, b0 = 1000000, M = 1 << 20;
++  auto vt = [&](uint64_t b) { return b * W + 5 * NS; };
++  for (auto& [id, h] : map<string, int>{{"aa", 1}, {"bb", 2}}) {
++    ow_put(ow_obj(obj(id), 0x2900 + h), 0, rv_bytes(M, h));
++  }
++  const int64_t pool = ow_obj("x", 1).hobj.pool;
++  ow_begin(600);
++  auto pol = [&](const string& more) {
++    return policy("10m 10m 0", "[pool " + stringify(pool) + "]\nmode = dynamic\ngroup = rbd\n"
++                  "w = 60s\nhistory = 24m\nincident = 1h\ncap = 1G\n" + more);
++  };
++  auto p0 = pol("");
++  ASSERT_EQ(0, groups().configure(store.get(), p0.group_configs(), vt(b0)));
++  ASSERT_EQ(0, groups().census(store.get(), {pool}, vt(b0), {}));
++  ASSERT_EQ(0, trg.load(store.get()));
++  // as the reclaimer does: the policy, then the rule
++  auto step = [&](const Policy& p, uint64_t now) {
++    vector<Trigger> f;
++    EXPECT_EQ(0, trg.apply_policy(store.get(), groups(), p, now));
++    EXPECT_EQ(0, trg.evaluate(store.get(), groups(), &p, now, &f));
++    return f.size();
++  };
++  auto win = [&](const string& id, uint64_t t) {
++    return trg.window(pool, obj(id), t, t, p0.dynamic_for(pool));
++  };
++  auto texts = [&] {
++    string s;
++    for (auto& e : trg.take_events()) {
++      s += e.text + "\n";
++    }
++    return s;
++  };
++  const uint64_t b1 = b0 + 30;
++  groups().add(pool, obj("aa"), GC_DEL, vt(b1), M);
++  ASSERT_EQ(1u, step(p0, vt(b1)));
++  ASSERT_NE(string::npos, texts().find("group rbd_data.aa: unusual destruction"));
++  // the same value changes nothing
++  const auto open = trg.list();
++  ASSERT_EQ(0u, step(p0, vt(b1) + 1));
++  ASSERT_EQ(open, trg.list());
++  ASSERT_EQ("", texts());
++  // raised: closed now, what was granted stays, the burst is not judged again
++  auto p2 = pol("trigger_reset = 2\n");
++  const uint64_t tr = vt(b1) + NS;
++  ASSERT_EQ(0u, step(p2, tr));
++  ASSERT_FALSE(trg.active(pool, "rbd_data.aa"));
++  ASSERT_EQ(3600u, win("aa", tr));
++  ASSERT_EQ(3600u, win("aa", vt(b1 - 10)));
++  ASSERT_EQ(0u, win("aa", tr + 1));
++  ASSERT_NE(string::npos, texts().find("trigger_reset 2: 1 triggers cleared"));
++  ASSERT_EQ(0u, step(p2, vt(b1 + 1))) << "judged again as the bucket before";
++  // not by a restart either, nor by a lower value, which is reported once
++  ow_remount();
++  ASSERT_EQ(0, groups().configure(store.get(), p2.group_configs(), vt(b1 + 1)));
++  const auto closed = trg.list();
++  ASSERT_EQ(0, trg.load(store.get()));
++  ASSERT_EQ(closed, trg.list());
++  ASSERT_EQ(0u, step(p2, vt(b1 + 1)));
++  ASSERT_EQ("", texts());
++  ASSERT_EQ(0u, step(pol("trigger_reset = 1\n"), vt(b1 + 1)));
++  ASSERT_NE(string::npos, texts().find("lower than 2"));
++  ASSERT_EQ(0u, step(pol("trigger_reset = 1\n"), vt(b1 + 1)));
++  ASSERT_EQ("", texts());
++  ASSERT_EQ(closed, trg.list());
++  // new destruction after the reset is judged by itself: 3 % of 1 M
++  const uint64_t thr = (M * 30 + 999) / 1000;
++  groups().add(pool, obj("aa"), GC_OW, vt(b1 + 1), thr - 1);
++  ASSERT_EQ(0u, step(p2, vt(b1 + 1)));
++  groups().add(pool, obj("aa"), GC_OW, vt(b1 + 1), 1);
++  ASSERT_EQ(1u, step(p2, vt(b1 + 1)));
++  ASSERT_EQ(2u, trg.list().size()) << "the old record went";
++  // leaving dynamic mode closes, and keeps what was granted
++  const uint64_t tf = vt(b1 + 2);
++  ASSERT_EQ(0, trg.apply_policy(store.get(), groups(), policy("10m 10m 0"), tf));
++  ASSERT_FALSE(trg.active(pool, "rbd_data.aa"));
++  ASSERT_EQ(3600u, trg.window(pool, obj("aa"), tf, tf, nullptr));
++  ASSERT_EQ(0u, trg.window(pool, obj("aa"), tf + 1, tf + 1, nullptr));
++  // a trigger that fired at the cap, never granted, can be cleared too
++  Firing f = firing("bb", vt(b1 + 3));
++  f.pool = pool;
++  ASSERT_EQ(0, trg.fire(store.get(), {f}, nullptr, {pool}));
++  ASSERT_TRUE(trg.active(pool, "rbd_data.bb"));
++  ASSERT_EQ(0, trg.apply_policy(store.get(), groups(), pol("trigger_reset = 3\n"), vt(b1 + 3)));
++  ASSERT_FALSE(trg.active(pool, "rbd_data.bb"));
++  ASSERT_EQ(0u, win("bb", vt(b1 + 3)));
++  Triggers u(g_ceph_context);
++  ASSERT_EQ(0, u.load(store.get()));
++  ASSERT_TRUE(u.readable(pool));
++  ASSERT_EQ(trg.list(), u.list());
++  // records go once nothing they cover can be left; a deletion's stays
++  ASSERT_EQ(0, trg.fire_deletion(store.get(), pool, vt(b1 + 3), vt(b1 + 3), *p0.dynamic_for(pool)));
++  ASSERT_EQ(0, trg.apply_policy(store.get(), groups(), pol("trigger_reset = 4\n"), vt(b1 + 4)));
++  const uint64_t last = tf + (3600 + 2 * 86400) * NS;
++  auto p4 = pol("trigger_reset = 4\n");
++  ASSERT_EQ(0, trg.apply_policy(store.get(), groups(), p4, last));
++  ASSERT_TRUE(trg.window(pool, obj("aa"), tf, tf, nullptr));
++  ASSERT_EQ(2u, trg.list().size()) << "aa's second record, and the deletion";
++  ASSERT_EQ(0, trg.apply_policy(store.get(), groups(), p4, last + 1));
++  ASSERT_EQ(1u, trg.list().size());
++  ASSERT_TRUE(trg.list()[0].deletion());
++  ASSERT_EQ(0, u.load(store.get()));
++  ASSERT_EQ(trg.list(), u.list());
++  // an unreadable reset counter holds the pool
++  map<string, bufferlist> m;
++  m["r." + stringify(pool)].append("x");
++  ObjectStore::Transaction x;
++  x.omap_setkeys(meta, triggers_oid(), m);
++  ASSERT_EQ(0, queue_transaction(store, mch, std::move(x)));
++  ASSERT_EQ(0, u.load(store.get()));
++  ASSERT_FALSE(u.readable(pool));
++  ASSERT_TRUE(u.readable(pool + 1));
++  deep_fsck_remount();
++}
++
++// Design section 8: one event per trigger, names made printable, and a rate
++// limit that says how many lines it dropped.
++TEST_P(RVDynWindowTest, Alerts) {
++  OW_BLUESTORE_ONLY();
++  using namespace replicavault;
++  ow_setup();
++  ow_begin(600);
++  ASSERT_EQ(0, trg.load(store.get()));
++  ASSERT_EQ("", trg.summary());
++  vector<Firing> f;
++  for (int i = 0; i < 25; ++i) {
++    f.push_back(firing("i" + stringify(i), 5000 * NS));
++  }
++  f[0].group = "rbd_data.x\n\x01 [ERR] fake" + string(500, 'y');
++  ASSERT_EQ(0, trg.fire(store.get(), f, nullptr));
++  ASSERT_EQ(0, trg.fire(store.get(), f, nullptr));
++  auto ev = trg.take_events();
++  ASSERT_EQ(25u, ev.size()) << "one per group, once";
++  ASSERT_TRUE(trg.take_events().empty());
++  for (auto& e : ev) {
++    ASSERT_TRUE(e.trigger);
++    ASSERT_LT(e.text.size(), 400u);
++    for (char c : e.text) {
++      ASSERT_TRUE(isprint((unsigned char)c));
++    }
++  }
++  // after a restart: one line for all of them
++  Triggers u(g_ceph_context);
++  ASSERT_EQ(0, u.load(store.get()));
++  ASSERT_TRUE(u.take_events().empty());
++  ASSERT_EQ("25 active triggers (0 at a cap) in pools 7", u.summary());
++
++  AlertLimit a(10, 600);
++  const uint64_t t0 = 12345 * NS;
++  int out = 0;
++  for (int i = 0; i < 25; ++i) {
++    out += a.allow(t0 + i);
++  }
++  ASSERT_EQ(10, out);
++  ASSERT_EQ(0u, a.dropped(t0 + 599 * NS));
++  ASSERT_EQ(15u, a.dropped(t0 + 600 * NS));
++  ASSERT_EQ(0u, a.dropped(t0 + 600 * NS));
++  ASSERT_TRUE(a.allow(t0 + 601 * NS));
++  // a quiet period ends without a line, and the next starts full
++  for (int i = 0; i < 10; ++i) {
++    ASSERT_TRUE(a.allow(t0 + 2000 * NS));
++  }
++  ASSERT_FALSE(a.allow(t0 + 2000 * NS));
++  deep_fsck_remount();
++}
++
+ INSTANTIATE_TEST_SUITE_P(
+   ObjectStore,
+   RVDynWindowTest,
+-- 
+2.43.0
+

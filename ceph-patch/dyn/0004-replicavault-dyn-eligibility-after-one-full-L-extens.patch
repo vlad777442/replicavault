@@ -1,0 +1,2255 @@
+From 85e71169d0eaa2dd2c4cd0d31fe34cf6841d4ac2 Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Sat, 19 Dec 2026 14:55:18 -0600
+Subject: [PATCH 4/5] replicavault: dyn: eligibility after one full L;
+ extension and cap
+
+A group can trigger only once it has been known on this OSD for L, from
+its first count or the first census that found data of it. The start is
+stored per group and survives restarts. L is 3 d by default, for the
+median, the lowest live figure and eligibility.
+
+What triggers grant enters an item's window as one more term of its
+maximum. A deleted pool's retired collections trigger for the whole pool
+before anything is released. At the cap nothing new is granted, and
+nothing granted is taken back. A pass ends when something new is granted,
+and holds pools whose triggers are unreadable.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZFfg7MXJTGuKzaQLCo
+---
+ src/os/RVGroups.cc                 | 211 ++++++++--
+ src/os/RVGroups.h                  |  52 ++-
+ src/os/RVPolicy.cc                 |  21 +-
+ src/os/RVPolicy.h                  |   9 +-
+ src/os/RVReclaim.cc                |  88 ++++-
+ src/os/RVReclaim.h                 |  26 +-
+ src/os/RVTriggers.cc               | 335 ++++++++++++++--
+ src/os/RVTriggers.h                |  79 +++-
+ src/osd/OSD.cc                     |  38 +-
+ src/test/objectstore/store_test.cc | 612 +++++++++++++++++++++++++++--
+ 10 files changed, 1327 insertions(+), 144 deletions(-)
+
+diff --git a/src/os/RVGroups.cc b/src/os/RVGroups.cc
+index 41ab943..26f21d7 100644
+--- a/src/os/RVGroups.cc
++++ b/src/os/RVGroups.cc
+@@ -76,6 +76,24 @@ bool parse_census_key(const string &k, int64_t *pool, uint64_t *vt,
+   return true;
+ }
+ 
++string seen_key(int64_t pool, const string &group)
++{
++  return "s." + std::to_string(pool) + "." + rv_hex_name(group);
++}
++
++bool parse_seen_key(const string &k, int64_t *pool, string *group)
++{
++  uint64_t p;
++  auto dot = k.find('.', 2);
++  if (k.compare(0, 2, "s.") != 0 || dot == string::npos ||
++      !rv_parse_u64(k.substr(2, dot - 2), 10, &p) ||
++      !rv_unhex_name(k.substr(dot + 1), group)) {
++    return false;
++  }
++  *pool = int64_t(p);
++  return true;
++}
++
+ string head_key(int64_t pool)
+ {
+   return "p." + std::to_string(pool);
+@@ -340,6 +358,17 @@ int GroupCounters::configure(ObjectStore *store,
+ 	} else if (rv_parse_u64(v.to_str(), 10, &n)) {
+ 	  p->second.census[vt][group] = n;
+ 	}
++      } else if (uint64_t seen; parse_seen_key(k, &pool, &group)) {
++	auto p = stored.find(pool);
++	if (p == stored.end()) {
++	  drop.insert(pool);
++	} else if (rv_parse_u64(v.to_str(), 10, &seen) && seen) {
++	  p->second.seen[group] = seen;
++	} else {
++	  // the group's age starts again: fixed windows until it is L old
++	  lderr(cct) << "undecodable " << k << " '" << v.to_str()
++		     << "', ignored" << dendl;
++	}
+       } else if (uint64_t p; k.compare(0, 2, "p.") == 0 &&
+ 		 rv_parse_u64(k.substr(2), 10, &p) && !stored.count(int64_t(p))) {
+ 	drop.insert(int64_t(p));
+@@ -382,6 +411,8 @@ int GroupCounters::configure(ObjectStore *store,
+       t.omap_rmkeyrange(coll_t::meta(), oid, g + ".", g + "/");
+       const string c = "l." + std::to_string(pool);
+       t.omap_rmkeyrange(coll_t::meta(), oid, c + ".", c + "/");
++      const string s = "s." + std::to_string(pool);
++      t.omap_rmkeyrange(coll_t::meta(), oid, s + ".", s + "/");
+       t.omap_rmkeys(coll_t::meta(), oid, std::set<string>{head_key(pool)});
+     }
+     int r = rv_commit(store, ch, std::move(t));
+@@ -442,11 +473,15 @@ void GroupCounters::add(int64_t pool, const string &name, GroupColumn col,
+       (ps.census.empty() || !ps.census.rbegin()->second.count(group))) {
+     group = GROUP_OVERFLOW;
+   }
++  if (group != GROUP_OTHER && ps.seen.emplace(group, vt).second) {
++    ps.seen_dirty.insert(group);
++  }
+   ps.groups[group][bucket].bytes[col] += bytes;
+   ps.dirty.insert({bucket, group});
+ }
+ 
+-int GroupCounters::flush(ObjectStore *store, uint64_t now_vt)
++int GroupCounters::flush(ObjectStore *store, uint64_t now_vt,
++			 const KeepFn &keep)
+ {
+   if (!active()) {
+     return 0;
+@@ -455,12 +490,14 @@ int GroupCounters::flush(ObjectStore *store, uint64_t now_vt)
+   // what this flush writes: whole rows, as memory has the full history
+   struct Taken {
+     std::set<std::pair<uint64_t, string>> dirty;
++    std::set<string> seen;
+     bool head = false;
+     uint64_t pruned_from = 0;
+   };
+   map<int64_t, Taken> taken;
+   map<string, bufferlist> upd;
+   std::vector<std::pair<string, string>> rm;
++  std::set<string> rm_keys;
+   {
+     std::lock_guard l(lock);
+     for (auto &[pool, ps] : pools) {
+@@ -471,19 +508,35 @@ int GroupCounters::flush(ObjectStore *store, uint64_t now_vt)
+       }
+       // kept: the current bucket, the one before it, and its whole history
+       const uint64_t cur = now_vt / (ps.cfg.w_s * NS);
+-      const uint64_t keep = ps.cfg.history + 1;
++      const uint64_t keep_n = ps.cfg.history + 1, w = ps.cfg.w_s * NS;
+       tk.pruned_from = ps.oldest;
+-      if (cur > keep && cur - keep > ps.oldest) {
+-	ps.oldest = cur - keep;
+-	rm.emplace_back(bucket_prefix(pool, ps.cfg.w_s, 0),
+-			bucket_prefix(pool, ps.cfg.w_s, ps.oldest));
++      if (cur > keep_n && cur - keep_n > ps.oldest) {
++	ps.oldest = cur - keep_n;
++	// memory has every stored row, so what `keep` lets go can be removed
++	// key by key if it wants any, and as one range if not
++	bool kept = false;
++	std::set<string> gone;
+ 	for (auto g = ps.groups.begin(); g != ps.groups.end(); ) {
+ 	  auto &b = g->second;
+-	  b.erase(b.begin(), b.lower_bound(ps.oldest));
++	  for (auto i = b.begin(); i != b.end() && i->first < ps.oldest; ) {
++	    if (keep && keep(pool, g->first, i->first * w,
++			     (i->first + 1) * w - 1)) {
++	      kept = true;
++	      ++i;
++	      continue;
++	    }
++	    gone.insert(group_key(pool, ps.cfg.w_s, i->first, g->first));
++	    ps.dirty.erase({i->first, g->first});
++	    i = b.erase(i);
++	  }
+ 	  g = b.empty() ? ps.groups.erase(g) : std::next(g);
+ 	}
+-	ps.dirty.erase(ps.dirty.begin(),
+-		       ps.dirty.lower_bound({ps.oldest, string()}));
++	if (kept) {
++	  rm_keys.merge(gone);
++	} else {
++	  rm.emplace_back(bucket_prefix(pool, ps.cfg.w_s, 0),
++			  bucket_prefix(pool, ps.cfg.w_s, ps.oldest));
++	}
+       }
+       tk.head = ps.head_dirty && ps.since;
+       if (tk.head) {
+@@ -494,11 +547,15 @@ int GroupCounters::flush(ObjectStore *store, uint64_t now_vt)
+ 	upd[group_key(pool, ps.cfg.w_s, bucket, group)].append(
+ 	  encode_group_row(ps.groups[group][bucket]));
+       }
++      for (auto &group : ps.seen_dirty) {
++	upd[seen_key(pool, group)].append(std::to_string(ps.seen[group]));
++      }
+       tk.dirty.swap(ps.dirty);
++      tk.seen.swap(ps.seen_dirty);
+       taken[pool] = std::move(tk);
+     }
+   }
+-  if (upd.empty() && rm.empty()) {
++  if (upd.empty() && rm.empty() && rm_keys.empty()) {
+     return 0;
+   }
+   int r = -ENOENT;
+@@ -509,6 +566,9 @@ int GroupCounters::flush(ObjectStore *store, uint64_t now_vt)
+     for (auto &[a, b] : rm) {
+       t.omap_rmkeyrange(coll_t::meta(), oid, a, b);
+     }
++    if (!rm_keys.empty()) {
++      t.omap_rmkeys(coll_t::meta(), oid, rm_keys);
++    }
+     if (!upd.empty()) {
+       t.omap_setkeys(coll_t::meta(), oid, upd);
+     }
+@@ -520,6 +580,7 @@ int GroupCounters::flush(ObjectStore *store, uint64_t now_vt)
+     for (auto &[pool, tk] : taken) {
+       auto &ps = pools[pool];	// configure, the only eraser, is locked out
+       ps.dirty.merge(tk.dirty);
++      ps.seen_dirty.merge(tk.seen);
+       ps.head_dirty = ps.head_dirty || tk.head;
+       ps.oldest = tk.pruned_from;	// its range is removed next time
+     }
+@@ -556,12 +617,21 @@ string Firing::cause() const
+   return o.str();
+ }
+ 
+-bool GroupCounters::PoolState::find_live(const string &group,
++bool GroupCounters::PoolState::find_live(const string &group, uint64_t now_vt,
+ 					 uint64_t *bytes) const
+ {
++  if (census.empty()) {
++    return false;
++  }
+   bool found = false;
+-  for (auto &[vt, c] : census) {
+-    if (auto g = c.find(group); g != c.end()) {
++  const uint64_t L = span_ns();
++  auto i = census.lower_bound(now_vt > L ? now_vt - L : 0);
++  if (i == census.end()) {
++    --i;
++  }
++  for (; i != census.end(); ++i) {
++    // no bytes: the same as not found
++    if (auto g = i->second.find(group); g != i->second.end() && g->second) {
+       *bytes = found ? std::min(*bytes, g->second) : g->second;
+       found = true;
+     }
+@@ -569,11 +639,57 @@ bool GroupCounters::PoolState::find_live(const string &group,
+   return found;
+ }
+ 
+-bool GroupCounters::live(int64_t pool, const string &group, uint64_t *bytes)
++bool GroupCounters::PoolState::eligible(const string &group, uint64_t now_vt,
++					uint64_t *seen_vt) const
++{
++  auto s = seen.find(group);
++  if (s == seen.end()) {
++    return false;
++  }
++  *seen_vt = s->second;
++  return now_vt >= s->second + cfg.eligible * cfg.w_s * NS;
++}
++
++bool GroupCounters::live(int64_t pool, const string &group, uint64_t now_vt,
++			 uint64_t *bytes)
+ {
+   std::lock_guard l(lock);
+   auto p = pools.find(pool);
+-  return p != pools.end() && p->second.find_live(group, bytes);
++  return p != pools.end() && p->second.find_live(group, now_vt, bytes);
++}
++
++uint64_t GroupCounters::seen(int64_t pool, const string &group)
++{
++  std::lock_guard l(lock);
++  auto p = pools.find(pool);
++  if (p == pools.end()) {
++    return 0;
++  }
++  auto s = p->second.seen.find(group);
++  return s == p->second.seen.end() ? 0 : s->second;
++}
++
++uint64_t GroupCounters::granted_bytes(
++  int64_t pool,
++  const std::function<bool(const string &, uint64_t, uint64_t)> &covered)
++{
++  std::lock_guard l(lock);
++  auto p = pools.find(pool);
++  if (p == pools.end()) {
++    return 0;
++  }
++  const uint64_t w = p->second.cfg.w_s * NS;
++  uint64_t total = 0;
++  for (auto &[group, rows] : p->second.groups) {
++    for (auto &[b, row] : rows) {
++      if (covered(group, b * w, (b + 1) * w - 1)) {
++	for (auto n : row.bytes) {
++	  total += n;
++	}
++      }
++    }
++  }
++  return total;
+ }
+ 
+ std::vector<Firing> GroupCounters::evaluate(uint64_t now_vt)
+@@ -585,19 +701,19 @@ std::vector<Firing> GroupCounters::evaluate(uint64_t now_vt)
+   std::lock_guard l(lock);
+   for (auto &[pool, ps] : pools) {
+     const uint64_t L = ps.span_ns(), w = ps.cfg.w_s * NS;
+-    if (!ps.since || now_vt < ps.since || now_vt - ps.since < L / 7 * 3) {
+-      continue;
+-    }
+-    const uint64_t cur = now_vt / w, first = ps.since / w;
++    const uint64_t cur = now_vt / w;
+     for (auto &[group, rows] : ps.groups) {
+-      if (group == GROUP_OTHER) {
++      uint64_t seen_vt;
++      if (group == GROUP_OTHER || !ps.eligible(group, now_vt, &seen_vt)) {
+ 	continue;
+       }
++      const uint64_t first = seen_vt / w;
+       for (uint64_t b : {cur, cur - 1}) {
+ 	auto row = rows.find(b);
+ 	uint64_t live;
+-	if (row == rows.end() || !row->second.signal() || b <= first ||
+-	    !ps.find_live(group, &live)) {
++	if (row == rows.end() || !row->second.signal() ||
++	    b < first + ps.cfg.eligible ||
++	    !ps.find_live(group, now_vt, &live)) {
+ 	  continue;
+ 	}
+ 	const uint64_t n = std::min(ps.cfg.history, b - first);
+@@ -645,10 +761,12 @@ std::set<int64_t> GroupCounters::census_due(uint64_t now_vt)
+       continue;
+     }
+     for (auto &[group, rows] : ps.groups) {
+-      uint64_t live;
++      uint64_t live, seen_vt;
+       if (group != GROUP_OTHER && group != GROUP_OVERFLOW &&
++	  ps.eligible(group, now_vt, &seen_vt) &&
+ 	  rows.rbegin()->first + 1 >= now_vt / w &&
+-	  rows.rbegin()->second.signal() && !ps.find_live(group, &live)) {
++	  rows.rbegin()->second.signal() &&
++	  !ps.find_live(group, now_vt, &live)) {
+ 	out.insert(pool);
+ 	break;
+       }
+@@ -767,6 +885,7 @@ int GroupCounters::census(ObjectStore *store, const std::set<int64_t> &want,
+   }
+   const ghobject_t oid = groups_oid();
+   map<int64_t, uint64_t> keep;		// censuses before it are dropped
++  map<int64_t, std::set<string>> young, gone;	// first known now; forgotten
+   ObjectStore::Transaction t;
+   t.touch(coll_t::meta(), oid);
+   {
+@@ -774,11 +893,44 @@ int GroupCounters::census(ObjectStore *store, const std::set<int64_t> &want,
+     for (auto &[pool, sum] : live) {
+       const uint64_t L = pools.count(pool) ? pools[pool].span_ns() : 0;
+       keep[pool] = now_vt > L ? now_vt - L : 0;
++      if (!pools.count(pool)) {
++	continue;
++      }
++      const auto &ps = pools[pool];
++      for (auto &[g, n] : sum) {
++	if (n && g != GROUP_OTHER && !ps.seen.count(g)) {
++	  young[pool].insert(g);
++	  upd[seen_key(pool, g)].append(std::to_string(now_vt));
++	}
++      }
++      // neither data nor counts for L: if the key comes back, it is new
++      std::set<string> known;
++      for (auto c = ps.census.lower_bound(keep[pool]); c != ps.census.end(); ++c) {
++	for (auto &[g, n] : c->second) {
++	  if (n) {
++	    known.insert(g);
++	  }
++	}
++      }
++      for (auto &[g, vt] : ps.seen) {
++	auto s = sum.find(g);
++	if (!known.count(g) && !ps.groups.count(g) && now_vt >= vt + L &&
++	    (s == sum.end() || !s->second)) {
++	  gone[pool].insert(g);
++	}
++      }
+     }
+   }
+   for (auto &[pool, from] : keep) {
+     t.omap_rmkeyrange(coll_t::meta(), oid, census_prefix(pool, 0),
+ 		      census_prefix(pool, from));
++    std::set<string> keys;
++    for (auto &g : gone[pool]) {
++      keys.insert(seen_key(pool, g));
++    }
++    if (!keys.empty()) {
++      t.omap_rmkeys(coll_t::meta(), oid, keys);
++    }
+   }
+   t.omap_setkeys(coll_t::meta(), oid, upd);
+   r = rv_commit(store, ch, std::move(t));
+@@ -789,6 +941,17 @@ int GroupCounters::census(ObjectStore *store, const std::set<int64_t> &want,
+   std::lock_guard l(lock);
+   for (auto &[pool, sum] : live) {
+     if (auto p = pools.find(pool); p != pools.end()) {
++      for (auto &g : gone[pool]) {
++	if (p->second.groups.count(g)) {
++	  p->second.seen_dirty.insert(g);	// counted meanwhile: still known
++	} else {
++	  p->second.seen.erase(g);
++	}
++      }
++      for (auto &g : young[pool]) {
++	// counted meanwhile: that vt is written by the next flush
++	p->second.seen.emplace(g, now_vt);
++      }
+       auto &c = p->second.census;
+       c.erase(c.begin(), c.lower_bound(keep[pool]));
+       ldout(cct, 1) << "census of pool " << pool << ": " << sum.size()
+diff --git a/src/os/RVGroups.h b/src/os/RVGroups.h
+index c4437a2..f51c9eb 100644
+--- a/src/os/RVGroups.h
++++ b/src/os/RVGroups.h
+@@ -19,6 +19,7 @@
+  *   "p.<pool>"  ->  "w=<s> group=<function> since=<vt, ns>"
+  *   "g.<pool>.<w>.<bucket, 16 hex>.<group, hex>"  ->  "del=<n> ow=<n> ..."
+  *   "l.<pool>.<census vt, 16 hex>.<group, hex>"  ->  "<live bytes>"
++ *   "s.<pool>.<group, hex>"  ->  "<vt the group was first known here, ns>"
+  * A crash loses at most what was counted since the last flush. With no pool
+  * in dynamic mode, nothing is counted and the object is never created.
+  */
+@@ -72,11 +73,14 @@ bool parse_group_key(const std::string &k, int64_t *pool, uint64_t *w_s,
+ struct GroupConfig {
+   GroupMode mode = GroupMode::POOL;
+   uint64_t w_s = 3600;		///< bucket length, seconds of vault time
+-  uint64_t history = 168;	///< buckets the median is taken over (L / w)
++  uint64_t history = 72;	///< buckets the median is taken over (L / w)
+   // the rule's parameters; changing them keeps the history
+   uint64_t k = 30;
+   uint64_t floor_ppm = 1000;	///< of the group's live bytes
+   uint64_t incident_s = 0;	///< W_inc, recorded with a trigger
++  /// buckets a group must have been known for before it can trigger: L, as
++  /// in the simulator (sim/MODEL.md 10.8, "a trigger needs h >= L")
++  uint64_t eligible = 72;
+ };
+ 
+ /// Rule (b) (design section 4.1; sim/scripts/s5_dynamic.py rel_trigger):
+@@ -120,18 +124,36 @@ public:
+   void add(int64_t pool, const std::string &name, GroupColumn col,
+ 	   uint64_t vt, uint64_t bytes);
+ 
++  /// must the counts of `group` for [from, to] (vt, ns) be kept although the
++  /// rule is done with them?
++  using KeepFn = std::function<bool(int64_t pool, const std::string &group,
++				    uint64_t from, uint64_t to)>;
++
+   /// Write what changed since the last flush, drop buckets too old for the
+-  /// rule, and wait for the commit. now_vt 0: write only. On error the
+-  /// changes stay pending.
+-  int flush(ObjectStore *store, uint64_t now_vt);
++  /// rule unless `keep` wants them, and wait for the commit. now_vt 0: write
++  /// only. On error the changes stay pending.
++  int flush(ObjectStore *store, uint64_t now_vt, const KeepFn &keep = {});
++
++  /// Bytes of `pool` in the vault by its buckets, every column, where
++  /// covered(group, from, to) says that the bucket is granted.
++  uint64_t granted_bytes(
++    int64_t pool,
++    const std::function<bool(const std::string &, uint64_t, uint64_t)> &covered);
+ 
+   /// The groups the rule triggers for now, judged on the current bucket and
+-  /// the one before it, flushed or not. None in a pool counted for less than
+-  /// 3/7 of L; never GROUP_OTHER; never a group no census has found.
++  /// the one before it, flushed or not. Only eligible groups: those known
++  /// here for `eligible` buckets, and only on buckets that old. Never
++  /// GROUP_OTHER; never a group no census has found.
+   std::vector<Firing> evaluate(uint64_t now_vt);
+ 
++  /// When the group was first known here: its first count, or the first
++  /// census that found data of it. 0 if it is not. Its age follows the group
++  /// key, so renaming an image does not change it; kept until the group has
++  /// had neither data nor counts for L.
++  uint64_t seen(int64_t pool, const std::string &group);
++
+   /// Pools whose live bytes should be counted now: every L/7, and at most
+-  /// once per w while a group with destruction has no figure.
++  /// once per w while an eligible group with destruction has no figure.
+   std::set<int64_t> census_due(uint64_t now_vt);
+ 
+   struct CensusConfig {
+@@ -148,9 +170,11 @@ public:
+ 	     uint64_t now_vt, const CensusConfig &cc);
+ 
+   /// The group's live bytes for the rule: the lowest census of the last L
+-  /// that found it, so that data added to it cannot raise the floor soon.
+-  /// false if no census found it.
+-  bool live(int64_t pool, const std::string &group, uint64_t *bytes);
++  /// that found data of it, so that data added to it cannot raise the floor
++  /// soon. With no census at all in the last L, the latest. false if none
++  /// found it.
++  bool live(int64_t pool, const std::string &group, uint64_t now_vt,
++	    uint64_t *bytes);
+ 
+   /// a pool's history in memory, flushed or not
+   Rows rows(int64_t pool);
+@@ -173,8 +197,14 @@ private:
+     /// by vault time. Each has GROUP_OTHER, so none is ever empty
+     std::map<uint64_t, std::map<std::string, uint64_t>> census;
+ 
++    std::map<std::string, uint64_t> seen;	///< first known, vt ns
++    std::set<std::string> seen_dirty;
++
+     uint64_t span_ns() const { return cfg.w_s * cfg.history * 1000000000ull; }
+-    bool find_live(const std::string &group, uint64_t *bytes) const;
++    bool find_live(const std::string &group, uint64_t now_vt,
++		   uint64_t *bytes) const;
++    bool eligible(const std::string &group, uint64_t now_vt,
++		  uint64_t *seen_vt) const;
+   };
+ 
+   CephContext *cct;
+diff --git a/src/os/RVPolicy.cc b/src/os/RVPolicy.cc
+index 3394051..7bdfcfe 100644
+--- a/src/os/RVPolicy.cc
++++ b/src/os/RVPolicy.cc
+@@ -155,6 +155,8 @@ bool parse_dynamic_key(const std::string &key, std::string_view val,
+       bad("60s to 1d");
+   } else if (key == "history") {
+     return parse_duration(val, &d->history) || bad("a duration");
++  } else if (key == "eligible_after") {
++    return parse_duration(val, &d->eligible_after) || bad("a duration");
+   } else if (key == "floor") {
+     return (parse_percent(val, &d->floor_ppm) && d->floor_ppm >= 10 &&
+ 	    d->floor_ppm <= 100000) || bad("0.001% to 10%");
+@@ -234,7 +236,8 @@ std::map<int64_t, GroupConfig> Policy::group_configs() const
+   for (auto &[id, pp] : pools) {
+     if (pp.dynamic) {
+       out[id] = GroupConfig{pp.dyn.group, pp.dyn.w, pp.dyn.history / pp.dyn.w,
+-			    pp.dyn.k, pp.dyn.floor_ppm, pp.dyn.incident};
++			    pp.dyn.k, pp.dyn.floor_ppm, pp.dyn.incident,
++			    pp.dyn.eligible_after / pp.dyn.w};
+     }
+   }
+   return out;
+@@ -248,7 +251,8 @@ std::string dynamic_str(const DynamicPolicy &d)
+ 	   (unsigned long long)d.floor_ppm % 10000);
+   std::ostringstream o;
+   o << "group=" << group_mode_name(d.group) << " k=" << d.k << " w=" << d.w
+-    << "s history=" << d.history << "s floor=" << floor << " incident="
++    << "s history=" << d.history << "s eligible_after="
++    << d.eligible_after << "s floor=" << floor << " incident="
+     << d.incident << "s cap=" << (d.cap >> 10) << "K trigger_reset="
+     << d.trigger_reset;
+   return o.str();
+@@ -263,6 +267,11 @@ std::string policy_warnings(const Policy &p)
+ 	<< "s is shorter than w " << pp.dyn.w << "s: the retainer's copies may "
+ 	<< "expire before a trigger can extend them\n";
+     }
++    if (pp.dynamic && pp.dyn.eligible_after < pp.dyn.history) {
++      o << "policy pool=" << id << " eligible_after " << pp.dyn.eligible_after
++	<< "s is shorter than history " << pp.dyn.history << "s: new groups may "
++	<< "trigger on normal writes\n";
++    }
+   }
+   return o.str();
+ }
+@@ -452,7 +461,10 @@ int parse_policy(std::string_view text, Policy *out, std::string *err)
+ 	return bad(std::string("mode = dynamic needs ") + k);
+       }
+     }
+-    const auto &d = pp.dyn;
++    auto &d = pp.dyn;
++    if (!given.count("eligible_after")) {
++      d.eligible_after = d.history;
++    }
+     const uint64_t t1 = p.windows_for(id).t1;
+     if (d.w > t1) {
+       return bad("w must be at most T1, or entries expire before a trigger");
+@@ -461,6 +473,9 @@ int parse_policy(std::string_view text, Policy *out, std::string *err)
+ 	d.history / d.w > MAX_HISTORY) {
+       return bad("history must be 24 to 2160 times w");
+     }
++    if (d.eligible_after % d.w || d.eligible_after > d.history) {
++      return bad("eligible_after must be a multiple of w, at most history");
++    }
+     if (d.incident < t1) {
+       return bad("incident must be at least T1");
+     }
+diff --git a/src/os/RVPolicy.h b/src/os/RVPolicy.h
+index b89e57f..fca30ce 100644
+--- a/src/os/RVPolicy.h
++++ b/src/os/RVPolicy.h
+@@ -23,7 +23,10 @@
+  *   cap = 200G                  # granted bytes per OSD (K M G T); required
+  *   k = 30                      # trigger at k times the group's median
+  *   w = 1h                      # bucket length
+- *   history = 7d                # what the median is taken over
++ *   history = 3d                # L: what the median and the lowest live
++ *                               # figure are taken over
++ *   eligible_after = 3d         # a group known here for less never triggers;
++ *                               # default and most: history
+  *   floor = 0.1%                # of live bytes, the least median assumed
+  *   trigger_reset = 0           # raise it to clear the pool's triggers
+  *
+@@ -62,13 +65,15 @@ struct DynamicPolicy {
+   GroupMode group = GroupMode::POOL;
+   uint64_t k = 30;
+   uint64_t w = 3600;			///< seconds
+-  uint64_t history = 7 * 86400;		///< seconds, a multiple of w
++  uint64_t history = 3 * 86400;		///< L, seconds, a multiple of w
++  uint64_t eligible_after = 3 * 86400;	///< seconds, 0 to history
+   uint64_t floor_ppm = 1000;		///< of the group's live bytes
+   uint64_t incident = 0;		///< seconds
+   uint64_t cap = 0;			///< bytes
+   uint64_t trigger_reset = 0;
+   bool operator==(const DynamicPolicy &o) const {
+     return group == o.group && k == o.k && w == o.w && history == o.history &&
++      eligible_after == o.eligible_after &&
+       floor_ppm == o.floor_ppm && incident == o.incident && cap == o.cap &&
+       trigger_reset == o.trigger_reset;
+   }
+diff --git a/src/os/RVReclaim.cc b/src/os/RVReclaim.cc
+index f5b298c..b7235b6 100644
+--- a/src/os/RVReclaim.cc
++++ b/src/os/RVReclaim.cc
+@@ -143,9 +143,7 @@ int Reclaimer::scan_meta(ObjectStore::CollectionHandle &mch,
+       return r;
+     }
+     for (auto &g : ls) {
+-      if (cfg.tick) {
+-	cfg.tick();
+-      }
++      tick();
+       const string &name = g.hobj.oid.name;
+       if (g.hobj.nspace != NSPACE || name.compare(0, 6, "rvctl_") == 0) {
+ 	continue;
+@@ -166,8 +164,10 @@ int Reclaimer::scan_meta(ObjectStore::CollectionHandle &mch,
+       if (name.compare(0, 6, "rvow1_") == 0) {
+ 	it.kind = ItemKind::RECORD;
+ 	it.pool = strtoll(attr(a, "rv.ow.pool").c_str(), nullptr, 10);
++	const string oid = attr(a, "rv.ow.oid");
+ 	it.chain = chain_key(it.pool, attr(a, "rv.ow.nspace"),
+-			     attr(a, "rv.ow.key"), attr(a, "rv.ow.oid"));
++			     attr(a, "rv.ow.key"), oid);
++	it.name_len = oid.size();
+ 	it.epoch = num(attr(a, "rv.ow.epoch"));
+ 	it.epoch_seconds = num(attr(a, "rv.ow.epoch_seconds"));
+ 	set_vt(&it, vt_found, vt, legacy_vt);
+@@ -189,8 +189,10 @@ int Reclaimer::scan_meta(ObjectStore::CollectionHandle &mch,
+ 	  it.kind = ItemKind::DELETE;
+ 	}
+ 	it.pool = strtoll(attr(a, "rv.pool").c_str(), nullptr, 10);
++	const string oid = attr(a, "rv.oid");
+ 	it.chain = chain_key(it.pool, attr(a, "rv.nspace"), attr(a, "rv.key"),
+-			     attr(a, "rv.oid"));
++			     oid);
++	it.name_len = oid.size();
+ 	bool sl_found = false;
+ 	string sl = attr(a, "rv.stray_lost", &sl_found);
+ 	it.stray_lost = sl_found ? int(num(sl)) : -1;
+@@ -272,9 +274,7 @@ int Reclaimer::scan_retired(uint64_t legacy_vt, vector<ReclaimItem> *items)
+ 	break;
+       }
+       for (auto &g : ls) {
+-	if (cfg.tick) {
+-	  cfg.tick();
+-	}
++	tick();
+ 	if (g == pgmeta) {
+ 	  continue;
+ 	}
+@@ -282,6 +282,7 @@ int Reclaimer::scan_retired(uint64_t legacy_vt, vector<ReclaimItem> *items)
+ 	it.oid = g;
+ 	it.chain = chain_key(g.hobj.pool, g.hobj.nspace, g.hobj.get_key(),
+ 			     g.hobj.oid.name);
++	it.name_len = g.hobj.oid.name.size();
+ 	struct stat st;
+ 	if (store->stat(ch, g, &st) == 0) {
+ 	  it.size = st.st_size;
+@@ -298,8 +299,20 @@ int Reclaimer::scan_retired(uint64_t legacy_vt, vector<ReclaimItem> *items)
+ 
+ void Reclaimer::compute_expiry(const Policy &policy, vector<ReclaimItem> *items)
+ {
++  generation = cfg.triggers ? cfg.triggers->generation() : 0;
+   for (auto &it : *items) {
+     it.window = item_window(it, policy.windows_for(it.pool));
++    if (cfg.triggers && it.vt != VT_NEVER) {
++      // A record stands for its whole epoch, start (order) to end (vt). The
++      // maximum: a trigger can only lengthen.
++      const uint64_t from = it.kind == ItemKind::RECORD
++	? std::min(it.order, it.vt) : it.vt;
++      it.window = std::max(
++	it.window,
++	cfg.triggers->window(it.pool, it.chain.substr(it.chain.size() -
++						      it.name_len),
++			     from, it.vt, policy.dynamic_for(it.pool)));
++    }
+     it.own_expiry = it.vt == VT_NEVER ? VT_NEVER
+ 				      : sat_add(it.vt, it.window * NS);
+   }
+@@ -353,6 +366,33 @@ int Reclaimer::scan(const Policy &policy, uint64_t now_vt, uint64_t legacy_vt,
+   return 0;
+ }
+ 
++// A retired collection of a dynamic pool is the evidence that the pool was
++// deleted, and it is already durable. One not covered yet gets a pool-wide
++// trigger, before anything is released.
++int Reclaimer::retired_triggers(const Policy &policy, uint64_t now_vt,
++				const vector<ReclaimItem> &items, bool *fired)
++{
++  map<int64_t, uint64_t> oldest;
++  for (auto &it : items) {
++    if (it.kind == ItemKind::RETIRED && it.oid.is_pgmeta() &&
++	it.vt != VT_NEVER && policy.dynamic_for(it.pool) &&
++	cfg.triggers->readable(it.pool) &&
++	!cfg.triggers->deletion_covers(it.pool, it.vt)) {
++      auto p = oldest.emplace(it.pool, it.vt).first;
++      p->second = std::min(p->second, it.vt);
++    }
++  }
++  for (auto &[pool, vt] : oldest) {
++    int r = cfg.triggers->fire_deletion(store, pool, vt, now_vt,
++					*policy.dynamic_for(pool));
++    if (r < 0) {
++      return r;
++    }
++    *fired = true;
++  }
++  return 0;
++}
++
+ int Reclaimer::release(const vector<const ReclaimItem*> &batch,
+ 		       uint64_t now_vt, PassStats *st)
+ {
+@@ -499,11 +539,22 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+     st->failed_closed = true;
+     return 0;
+   }
++  ended = false;
+   vector<ReclaimItem> items;
+   int r = scan(*policy, now, ci.legacy_vt, &items);
+   if (r < 0) {
+     return r;
+   }
++  if (cfg.triggers) {
++    bool fired = false;
++    r = retired_triggers(*policy, now, items, &fired);
++    if (r < 0) {
++      return r;
++    }
++    if (fired) {
++      compute_expiry(*policy, &items);
++    }
++  }
+   st->items = items.size();
+   for (auto &it : items) {
+     if (it.kind == ItemKind::RETIRED) {
+@@ -550,6 +601,11 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+       held_chain = it->chain;
+       continue;
+     }
++    if (cfg.triggers && !cfg.triggers->readable(it->pool)) {
++      ++st->held_triggers;	// a window it should have may be unknown
++      held_chain = it->chain;
++      continue;
++    }
+     if (it->kind == ItemKind::RECORD && it->order >= epoch_floor) {
+       ++st->held_epoch;
+       uint64_t when = sat_add(it->order, 2 * it->epoch_seconds * NS);
+@@ -592,14 +648,14 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+ 	uint64_t step = std::min<uint64_t>(left, 100000000ull);
+ 	std::this_thread::sleep_for(std::chrono::nanoseconds(step));
+ 	left -= step;
+-	if (cfg.tick) {
+-	  cfg.tick();
+-	}
++	tick();
+       }
+     }
+     first = false;
+-    if (cfg.tick) {
+-      cfg.tick();
++    tick();
++    if (!current()) {
++      st->truncated = true;	// the next pass starts with the new windows
++      break;
+     }
+     r = release(batch, now, st);
+     if (r < 0) {
+@@ -607,6 +663,9 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+     }
+     done_n += batch.size();
+   }
++  if (!current()) {
++    st->truncated = true;
++  }
+   if (!st->truncated) {
+     for (auto &[c, due] : coll_due) {
+       if (stop && stop->load()) {
+@@ -626,6 +685,9 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+ 		<< " held_frozen=" << st->held_frozen << " held_epoch="
+ 		<< st->held_epoch << " unknown_vt=" << st->unknown_vt
+ 		<< " next_due=" << vt_out(st->next_due) << " now_vt=" << now
++		<< (st->held_triggers
++		    ? " held_triggers=" + std::to_string(st->held_triggers)
++		    : string())
+ 		<< (st->truncated ? " truncated" : "") << dendl;
+   return 0;
+ }
+diff --git a/src/os/RVReclaim.h b/src/os/RVReclaim.h
+index 034411b..5e79db2 100644
+--- a/src/os/RVReclaim.h
++++ b/src/os/RVReclaim.h
+@@ -35,6 +35,7 @@
+ #include "common/ceph_context.h"
+ #include "os/ObjectStore.h"
+ #include "os/RVPolicy.h"
++#include "os/RVTriggers.h"
+ 
+ namespace replicavault {
+ 
+@@ -52,7 +53,12 @@ struct ReclaimConfig {
+   uint64_t max_per_pass = 10000;	///< objects released per pass
+   /// called often during a pass, between objects and txcs, with no lock
+   /// held: work that cannot wait for a long pass to end. Must be cheap.
+-  std::function<void()> tick;
++  /// false ends the pass before it releases anything more.
++  std::function<bool()> tick;
++  /// Pools in dynamic mode (notes/dyn/design.md section 5): what triggers
++  /// grant is one more term in the maximum of an item's window. Nothing of a
++  /// pool whose triggers cannot be read is released. nullptr: no triggers.
++  Triggers *triggers = nullptr;
+ };
+ 
+ enum class ItemKind { DELETE, RECORD, STRAY, RECOVERY, RETIRED };
+@@ -64,6 +70,7 @@ struct ReclaimItem {
+   ghobject_t oid;
+   int64_t pool = -1;		///< the user pool the item belongs to
+   std::string chain;		///< chain key (pool, nspace, key, name)
++  uint32_t name_len = 0;	///< the object's name: the end of `chain`
+   uint64_t vt = 0;		///< vault time, ns; VT_NEVER if unknown
+   uint64_t order = 0;		///< age within the chain: records by epoch
+ 				///< start, the rest by vt (ns)
+@@ -93,6 +100,7 @@ struct PassStats {
+   uint64_t held_chain = 0;	///< own expiry reached, held by the chain rule
+   uint64_t held_frozen = 0;	///< due, but frozen
+   uint64_t held_epoch = 0;	///< due records of the current or previous epoch
++  uint64_t held_triggers = 0;	///< due, but the pool's triggers are unreadable
+   uint64_t unknown_vt = 0;	///< items with an unknown vault time
+   uint64_t collections_removed = 0;
+   uint64_t next_due = VT_NEVER;	///< earliest effective expiry not yet released
+@@ -125,7 +133,21 @@ private:
+   CephContext *cct;
+   ObjectStore *store;
+   ReclaimConfig cfg;
+-
++  bool ended = false;		///< cfg.tick ended this pass
++  uint64_t generation = 0;	///< of cfg.triggers, at compute_expiry
++
++  void tick() {
++    if (cfg.tick && !cfg.tick()) {
++      ended = true;
++    }
++  }
++  /// what the pass decided still holds
++  bool current() const {
++    return !ended &&
++      (!cfg.triggers || cfg.triggers->generation() == generation);
++  }
++  int retired_triggers(const Policy &policy, uint64_t now_vt,
++		       const std::vector<ReclaimItem> &items, bool *fired);
+   int scan_meta(ObjectStore::CollectionHandle &mch, uint64_t legacy_vt,
+ 		std::vector<ReclaimItem> *items);
+   int scan_retired(uint64_t legacy_vt, std::vector<ReclaimItem> *items);
+diff --git a/src/os/RVTriggers.cc b/src/os/RVTriggers.cc
+index c0faca6..17b835f 100644
+--- a/src/os/RVTriggers.cc
++++ b/src/os/RVTriggers.cc
+@@ -3,6 +3,7 @@
+ 
+ #include "os/RVTriggers.h"
+ 
++#include <algorithm>
+ #include <cinttypes>
+ #include <cstdio>
+ #include <sstream>
+@@ -21,6 +22,16 @@ using ceph::bufferlist;
+ 
+ namespace replicavault {
+ 
++namespace {
++constexpr uint64_t NS = 1000000000ull;
++const string DELETION = "pool_deleted";
++}
++
++bool Trigger::deletion() const
++{
++  return cause == DELETION;
++}
++
+ ghobject_t triggers_oid()
+ {
+   return ghobject_t(hobject_t(object_t("rvctl_triggers"), "", CEPH_NOSNAP, 0,
+@@ -44,7 +55,7 @@ string encode_trigger(const Trigger &t)
+       o << t.granted[i].second;
+     }
+   }
+-  o << " cause=" << t.cause;
++  o << (t.capped ? " capped=1" : "") << " cause=" << t.cause;
+   return o.str();
+ }
+ 
+@@ -72,7 +83,15 @@ bool decode_trigger(const string &key, const string &val, Trigger *out)
+     return false;
+   }
+   t.cause = val.substr(c + C.size());
+-  std::istringstream iv(val.substr(g + G.size(), c - g - G.size()));
++  string ivs = val.substr(g + G.size(), c - g - G.size());
++  if (auto k = ivs.find(' '); k != string::npos) {
++    if (ivs.substr(k) != " capped=1") {
++      return false;
++    }
++    t.capped = true;
++    ivs.resize(k);
++  }
++  std::istringstream iv(ivs);
+   uint64_t last = 0;
+   while (std::getline(iv, part, ',')) {
+     auto dash = part.find('-');
+@@ -86,7 +105,7 @@ bool decode_trigger(const string &key, const string &val, Trigger *out)
+     last = to;
+     t.granted.emplace_back(from, to);
+   }
+-  if (t.granted.empty()) {
++  if (t.capped ? t.open() : t.granted.empty()) {
+     return false;
+   }
+   *out = std::move(t);
+@@ -116,7 +135,7 @@ int Triggers::load(ObjectStore *store)
+   for (auto &[k, v] : all) {
+     Trigger t;
+     if (decode_trigger(k, v.to_str(), &t)) {
+-      triggers[{t.pool, t.group}].push_back(std::move(t));
++      triggers[t.pool][t.group].push_back(std::move(t));
+       continue;
+     }
+     // whose entries it extends: its pool's, if the key still says so
+@@ -132,16 +151,21 @@ int Triggers::load(ObjectStore *store)
+ 	       << "': nothing it may apply to will be released" << dendl;
+   }
+   loaded_ = true;
++  ++generation_;
+   return 0;
+ }
+ 
+ bool Triggers::active(int64_t pool, const string &group) const
+ {
+-  auto p = triggers.find({pool, group});
++  auto p = triggers.find(pool);
+   if (p == triggers.end()) {
+     return false;
+   }
+-  for (auto &t : p->second) {
++  auto g = p->second.find(group);
++  if (g == p->second.end()) {
++    return false;
++  }
++  for (auto &t : g->second) {
+     if (t.active()) {
+       return true;
+     }
+@@ -149,14 +173,54 @@ bool Triggers::active(int64_t pool, const string &group) const
+   return false;
+ }
+ 
+-int Triggers::fire(ObjectStore *store, const std::vector<Firing> &f,
+-		   std::vector<Trigger> *fired)
++int Triggers::put(ObjectStore *store, const std::vector<Trigger> &ts)
+ {
+   if (!loaded_) {
+     return -EIO;
+   }
++  if (ts.empty()) {
++    return 0;
++  }
++  auto ch = store->open_collection(coll_t::meta());
++  if (!ch) {
++    return -ENOENT;
++  }
+   map<string, bufferlist> upd;
++  for (auto &x : ts) {
++    upd[trigger_key(x)].append(encode_trigger(x));
++  }
++  ObjectStore::Transaction t;
++  t.touch(coll_t::meta(), triggers_oid());
++  t.omap_setkeys(coll_t::meta(), triggers_oid(), upd);
++  int r = rv_commit(store, ch, std::move(t));
++  if (r < 0) {
++    lderr(cct) << "store " << ts.size() << " triggers: " << cpp_strerror(r)
++	       << dendl;
++    return r;
++  }
++  for (auto &x : ts) {
++    auto &v = triggers[x.pool][x.group];
++    auto old = std::find_if(v.begin(), v.end(),
++			    [&](const Trigger &o) { return o.vt == x.vt; });
++    if (old == v.end()) {
++      v.push_back(x);
++    } else {
++      *old = x;
++    }
++  }
++  ++generation_;
++  return 0;
++}
++
++int Triggers::fire(ObjectStore *store, const std::vector<Firing> &f,
++		   std::vector<Trigger> *fired,
++		   const std::set<int64_t> &over_cap)
++{
++  if (!loaded_) {
++    return -EIO;
++  }
+   std::vector<Trigger> add;
++  std::set<string> keys;
+   for (auto &x : f) {
+     if (active(x.pool, x.group)) {
+       continue;
+@@ -166,34 +230,23 @@ int Triggers::fire(ObjectStore *store, const std::vector<Firing> &f,
+     t.group = x.group;
+     t.vt = x.vt;
+     t.incident_s = x.incident_s;
+-    t.granted.emplace_back(x.vt > x.history_ns ? x.vt - x.history_ns : 0, 0);
+     t.cause = x.cause();
+-    if (upd.count(trigger_key(t))) {
+-      continue;
++    if (over_cap.count(x.pool)) {
++      t.capped = true;
++    } else {
++      t.granted.emplace_back(x.vt > x.history_ns ? x.vt - x.history_ns : 0, 0);
++    }
++    if (keys.insert(trigger_key(t)).second) {
++      add.push_back(std::move(t));
+     }
+-    upd[trigger_key(t)].append(encode_trigger(t));
+-    add.push_back(std::move(t));
+-  }
+-  if (add.empty()) {
+-    return 0;
+-  }
+-  auto ch = store->open_collection(coll_t::meta());
+-  if (!ch) {
+-    return -ENOENT;
+   }
+-  ObjectStore::Transaction t;
+-  t.touch(coll_t::meta(), triggers_oid());
+-  t.omap_setkeys(coll_t::meta(), triggers_oid(), upd);
+-  int r = rv_commit(store, ch, std::move(t));
++  int r = put(store, add);
+   if (r < 0) {
+-    lderr(cct) << "store " << add.size() << " triggers: " << cpp_strerror(r)
+-	       << dendl;
+     return r;
+   }
+   for (auto &x : add) {
+     ldout(cct, 0) << "fired pool=" << x.pool << " group=" << x.group << " vt="
+ 		  << x.vt << " " << encode_trigger(x) << dendl;
+-    triggers[{x.pool, x.group}].push_back(x);
+     if (fired) {
+       fired->push_back(x);
+     }
+@@ -201,11 +254,235 @@ int Triggers::fire(ObjectStore *store, const std::vector<Firing> &f,
+   return 0;
+ }
+ 
++bool Triggers::deletion_covers(int64_t pool, uint64_t vt) const
++{
++  auto p = triggers.find(pool);
++  if (p == triggers.end()) {
++    return false;
++  }
++  auto g = p->second.find(GROUP_POOL);
++  if (g == p->second.end()) {
++    return false;
++  }
++  for (auto &t : g->second) {
++    if (t.deletion() && t.covers(vt, vt)) {
++      return true;
++    }
++  }
++  return false;
++}
++
++int Triggers::fire_deletion(ObjectStore *store, int64_t pool, uint64_t oldest,
++			    uint64_t now_vt, const DynamicPolicy &d)
++{
++  Trigger t;
++  t.pool = pool;
++  t.group = GROUP_POOL;
++  t.vt = now_vt;
++  t.incident_s = d.incident;
++  t.cause = DELETION;
++  const uint64_t end = std::min(oldest, now_vt), L = d.history * NS;
++  t.granted.emplace_back(end > L ? end - L : 0, 0);
++  if (auto p = triggers.find(pool); p != triggers.end()) {
++    // a trigger's vault time is its key: never overwrite another one
++    for (auto &o : p->second[GROUP_POOL]) {
++      t.vt = std::max(t.vt, o.vt + 1);
++    }
++  }
++  int r = put(store, {t});
++  if (r == 0) {
++    ldout(cct, 0) << "fired pool=" << pool << " group=" << t.group << " vt="
++		  << t.vt << " " << encode_trigger(t) << dendl;
++  }
++  return r;
++}
++
++uint64_t Triggers::group_window(int64_t pool, const string &group,
++				uint64_t from, uint64_t to,
++				const DynamicPolicy *d) const
++{
++  auto p = triggers.find(pool);
++  if (p == triggers.end()) {
++    return 0;
++  }
++  uint64_t w = 0;
++  auto look = [&](const std::vector<Trigger> &v) {
++    for (auto &t : v) {
++      if (t.covers(from, to)) {
++	w = std::max(w, d ? d->incident : t.incident_s);
++      }
++    }
++  };
++  if (group == GROUP_OTHER) {
++    // what is in no image is kept with whatever image is
++    for (auto &[g, v] : p->second) {
++      look(v);
++    }
++    return w;
++  }
++  // the overflow group stands for images that are not told apart, so its
++  // trigger covers the pool
++  for (const string &g : {group, GROUP_POOL, GROUP_OVERFLOW}) {
++    if (auto v = p->second.find(g); v != p->second.end()) {
++      look(v->second);
++    }
++  }
++  return w;
++}
++
++uint64_t Triggers::window(int64_t pool, const string &name, uint64_t from,
++			  uint64_t to, const DynamicPolicy *d) const
++{
++  auto p = triggers.find(pool);
++  if (p == triggers.end()) {
++    return 0;
++  }
++  // By every group function, not only the pool's current one: a trigger
++  // stays in force when root changes the function or leaves dynamic mode.
++  // An rbd group ("rbd_data.<id>") is never an rgw one ("<marker>_").
++  uint64_t w = group_window(pool, GROUP_POOL, from, to, d);
++  for (auto m : {GroupMode::RBD, GroupMode::RGW}) {
++    const string g = group_of(m, name);
++    if (g != GROUP_OTHER) {
++      w = std::max(w, group_window(pool, g, from, to, d));
++      continue;
++    }
++    // in no image: with any trigger of this function's groups
++    auto i = m == GroupMode::RBD ? p->second.lower_bound("rbd_data.")
++				 : p->second.begin();
++    for (; i != p->second.end(); ++i) {
++      const bool rbd = i->first.compare(0, 9, "rbd_data.") == 0;
++      if (m == GroupMode::RBD && !rbd) {
++	break;
++      }
++      if (rbd != (m == GroupMode::RBD)) {
++	continue;
++      }
++      for (auto &t : i->second) {
++	if (t.covers(from, to)) {
++	  w = std::max(w, d ? d->incident : t.incident_s);
++	}
++      }
++    }
++  }
++  return w;
++}
++
++uint64_t Triggers::granted_bytes(GroupCounters &groups, int64_t pool,
++				 uint64_t now_vt, const DynamicPolicy *d) const
++{
++  if (!triggers.count(pool)) {
++    return 0;
++  }
++  return groups.granted_bytes(
++    pool, [&](const string &group, uint64_t from, uint64_t to) {
++      const uint64_t w = group_window(pool, group, from, to, d);
++      return w && to + w * NS > now_vt;
++    });
++}
++
++bool Triggers::any_capped(int64_t pool) const
++{
++  if (auto p = triggers.find(pool); p != triggers.end()) {
++    for (auto &[g, v] : p->second) {
++      for (auto &t : v) {
++	if (t.capped) {
++	  return true;
++	}
++      }
++    }
++  }
++  return false;
++}
++
++int Triggers::enforce_cap(ObjectStore *store, int64_t pool, uint64_t granted,
++			  uint64_t cap, uint64_t now_vt)
++{
++  const bool over = granted >= cap, below = granted < cap / 10 * 9;
++  std::vector<Trigger> change;
++  if (auto p = triggers.find(pool); p != triggers.end() && (over || below)) {
++    for (auto &[g, v] : p->second) {
++      for (auto t : v) {
++	if (over && t.open() && !t.deletion()) {
++	  t.granted.back().second = std::max(now_vt, t.granted.back().first);
++	  t.capped = true;
++	  change.push_back(std::move(t));
++	} else if (below && t.capped) {
++	  t.granted.emplace_back(now_vt, 0);
++	  t.capped = false;
++	  change.push_back(std::move(t));
++	}
++      }
++    }
++  }
++  if (change.empty()) {
++    return 0;
++  }
++  int r = put(store, change);
++  if (r == 0) {
++    ldout(cct, 0) << "cap pool=" << pool << " granted=" << granted << " cap="
++		  << cap << " vt=" << now_vt << ": " << change.size()
++		  << " triggers " << (over ? "grant nothing new"
++				      : "grant again") << dendl;
++  }
++  return r;
++}
++
++int Triggers::evaluate(ObjectStore *store, GroupCounters &groups,
++		       const Policy *policy, uint64_t now_vt,
++		       std::vector<Trigger> *fired)
++{
++  if (!loaded_) {
++    return -EIO;
++  }
++  if (!now_vt) {
++    return 0;
++  }
++  std::map<int64_t, const DynamicPolicy*> dyn;
++  if (policy) {
++    for (auto &[pool, pp] : policy->pools) {
++      if (pp.dynamic && readable(pool)) {
++	dyn[pool] = &pp.dyn;
++      }
++    }
++  }
++  auto caps = [&] {
++    for (auto &[pool, d] : dyn) {
++      if (triggers.count(pool)) {
++	int r = enforce_cap(store, pool, granted_bytes(groups, pool, now_vt, d),
++			    d->cap, now_vt);
++	if (r < 0) {
++	  return r;
++	}
++      }
++    }
++    return 0;
++  };
++  // before firing: a pool at its cap grants a new trigger nothing. After it:
++  // one below was granted the whole backlog, which may have filled it.
++  int r = caps();
++  if (r < 0) {
++    return r;
++  }
++  std::set<int64_t> over;
++  for (auto &[pool, d] : dyn) {
++    if (any_capped(pool)) {
++      over.insert(pool);
++    }
++  }
++  std::vector<Firing> f = groups.evaluate(now_vt);
++  const uint64_t before = generation_;
++  r = fire(store, f, fired, over);
++  return r < 0 || generation_ == before ? r : caps();
++}
++
+ std::vector<Trigger> Triggers::list() const
+ {
+   std::vector<Trigger> out;
+-  for (auto &[k, v] : triggers) {
+-    out.insert(out.end(), v.begin(), v.end());
++  for (auto &[pool, gs] : triggers) {
++    for (auto &[g, v] : gs) {
++      out.insert(out.end(), v.begin(), v.end());
++    }
+   }
+   return out;
+ }
+diff --git a/src/os/RVTriggers.h b/src/os/RVTriggers.h
+index 34e1937..bd31395 100644
+--- a/src/os/RVTriggers.h
++++ b/src/os/RVTriggers.h
+@@ -5,10 +5,14 @@
+  * section 5). One omap key per trigger on the meta object rvctl_triggers
+  * (vault namespace):
+  *   "t.<pool>.<group, hex>.<trigger vt, 16 hex>"  ->
+- *   "incident=<s> granted=<from>-<to>,<from>- cause=<text>"
+- * A granted interval without an end is open: the trigger is active. The
+- * entries of the group with a vault time in a granted interval get the
+- * incident window.
++ *   "incident=<s> granted=<from>-<to>,<from>- [capped=1] cause=<text>"
++ * The entries of the group with a vault time in a granted interval get the
++ * incident window. An interval without an end is open: entries still to come
++ * get it too. A capped trigger is active, but grants nothing new until the
++ * pool's granted bytes fall (design section 6); it may have no interval yet.
++ *
++ * Nothing here ever narrows what an interval covered: closing one ends it at
++ * the current vault time, which no existing entry is past.
+  *
+  * Committed before it is used: what this class says is on disk. A record
+  * that cannot be read holds every entry it could apply to. Used by the
+@@ -27,6 +31,7 @@
+ #include "common/ceph_context.h"
+ #include "os/ObjectStore.h"
+ #include "os/RVGroups.h"
++#include "os/RVPolicy.h"
+ 
+ namespace replicavault {
+ 
+@@ -37,12 +42,25 @@ struct Trigger {
+   uint64_t incident_s = 0;	///< W_inc when it fired
+   /// [from, to] in vault time, ns, in order; to 0: open
+   std::vector<std::pair<uint64_t, uint64_t>> granted;
++  bool capped = false;		///< closed, or never opened, by the cap
+   std::string cause;
+ 
+-  bool active() const { return !granted.empty() && !granted.back().second; }
++  bool open() const { return !granted.empty() && !granted.back().second; }
++  bool active() const { return open() || capped; }
++  /// the pool was deleted: covers all of it, whatever the cap
++  bool deletion() const;
++  bool covers(uint64_t from, uint64_t to) const {
++    for (auto &[a, b] : granted) {
++      if (a <= to && (!b || b >= from)) {
++	return true;
++      }
++    }
++    return false;
++  }
+   bool operator==(const Trigger &o) const {
+     return pool == o.pool && group == o.group && vt == o.vt &&
+-      incident_s == o.incident_s && granted == o.granted && cause == o.cause;
++      incident_s == o.incident_s && granted == o.granted &&
++      capped == o.capped && cause == o.cause;
+   }
+ };
+ std::string trigger_key(const Trigger &t);
+@@ -68,10 +86,43 @@ public:
+   bool active(int64_t pool, const std::string &group) const;
+ 
+   /// Store one trigger per firing, granted from a history before it, and
+-  /// wait for the commit. Groups already active are skipped. On error none
+-  /// is in force, and the caller must release nothing and try again.
++  /// wait for the commit. Groups already active are skipped. Those of a pool
++  /// in `over_cap` are granted nothing yet. On error none is in force, and
++  /// the caller must release nothing and try again.
+   int fire(ObjectStore *store, const std::vector<Firing> &f,
+-	   std::vector<Trigger> *fired);
++	   std::vector<Trigger> *fired,
++	   const std::set<int64_t> &over_cap = {});
++
++  /// Store a pool-wide trigger for a deleted pool whose retired collections
++  /// have vault times from `oldest`, granted from a history before it, and
++  /// not subject to the cap.
++  int fire_deletion(ObjectStore *store, int64_t pool, uint64_t oldest,
++		    uint64_t now_vt, const DynamicPolicy &d);
++  /// does a deletion trigger of `pool` cover vault time `vt`?
++  bool deletion_covers(int64_t pool, uint64_t vt) const;
++
++  /// The rule and the cap, for every pool in dynamic mode: fire what the
++  /// counters say; close every open interval of a pool whose granted bytes
++  /// reach its cap; open new ones once they are below 90 % of it. What was
++  /// granted stays granted. On error the caller must release nothing.
++  int evaluate(ObjectStore *store, GroupCounters &groups, const Policy *policy,
++	       uint64_t now_vt, std::vector<Trigger> *fired = nullptr);
++
++  /// The window (s) granted to what has vault time [from, to] (ns) and
++  /// belongs to the object `name`, or to the counters' group `group`; 0 if
++  /// none. `d`, the pool's parameters now, says how long; nullptr (no longer
++  /// in dynamic mode): as long as when the trigger fired.
++  uint64_t window(int64_t pool, const std::string &name, uint64_t from,
++		  uint64_t to, const DynamicPolicy *d) const;
++  uint64_t group_window(int64_t pool, const std::string &group, uint64_t from,
++			uint64_t to, const DynamicPolicy *d) const;
++
++  /// vault bytes of `pool` that granted intervals hold now, by the counters
++  uint64_t granted_bytes(GroupCounters &groups, int64_t pool, uint64_t now_vt,
++			 const DynamicPolicy *d) const;
++
++  /// changes whenever what is granted does
++  uint64_t generation() const { return generation_; }
+ 
+   std::vector<Trigger> list() const;
+ 
+@@ -80,7 +131,15 @@ private:
+   bool loaded_ = false;
+   bool bad_all = false;
+   std::set<int64_t> bad_pools;
+-  std::map<std::pair<int64_t, std::string>, std::vector<Trigger>> triggers;
++  uint64_t generation_ = 0;
++  /// pool, group -> its triggers
++  std::map<int64_t, std::map<std::string, std::vector<Trigger>>> triggers;
++
++  /// store `t` (new, or changed), and only then put them in force
++  int put(ObjectStore *store, const std::vector<Trigger> &t);
++  int enforce_cap(ObjectStore *store, int64_t pool, uint64_t granted,
++		  uint64_t cap, uint64_t now_vt);
++  bool any_capped(int64_t pool) const;
+ };
+ 
+ /// the control object holding the triggers
+diff --git a/src/osd/OSD.cc b/src/osd/OSD.cc
+index e9076ff..42bcaba 100644
+--- a/src/osd/OSD.cc
++++ b/src/osd/OSD.cc
+@@ -5523,6 +5523,20 @@ void OSD::rv_reclaim_entry()
+   // every pool is in fixed mode.
+   constexpr uint64_t GROUP_FLUSH_S = 10;
+   uint64_t groups_flushed = 0;
++  std::optional<Policy> policy, last_good;
++  Triggers triggers(cct);
++  // what is granted counts toward the cap until it expires, long after the
++  // rule is done with it
++  auto keep_counts = [&](int64_t pool, const string &group, uint64_t from,
++			 uint64_t to) {
++    if (!triggers.readable(pool)) {
++      return true;
++    }
++    const Policy *p = policy ? &*policy : last_good ? &*last_good : nullptr;
++    const uint64_t w = triggers.group_window(
++      pool, group, from, to, p ? p->dynamic_for(pool) : nullptr);
++    return w && to + w * NS > store->rv_vault_time();
++  };
+   auto flush_groups = [&] {
+     auto *c = store->rv_counters();
+     if (!c || !c->groups().active()) {
+@@ -5533,15 +5547,15 @@ void OSD::rv_reclaim_entry()
+       return;
+     }
+     groups_flushed = t;
+-    int r = c->groups().flush(store.get(), store->rv_vault_time());
++    int r = c->groups().flush(store.get(), store->rv_vault_time(), keep_counts);
+     if (r < 0) {
+       derr << "replicavault: group counters flush: " << cpp_strerror(r) << dendl;
+     }
+   };
+   // The rule (notes/dyn/design.md section 4): evaluated before every pass,
+-  // and during long ones. False if a trigger that should exist could not be
+-  // stored: then nothing may be released until it is.
+-  Triggers triggers(cct);
++  // and during long ones, which end if it grants anything new. False if a
++  // trigger that should exist could not be stored: then nothing may be
++  // released until it is.
+   uint64_t evaluated = 0;
+   auto evaluate = [&] {
+     auto *c = store->rv_counters();
+@@ -5555,9 +5569,12 @@ void OSD::rv_reclaim_entry()
+     if (!c || !c->groups().active()) {
+       return true;
+     }
+-    return triggers.fire(store.get(),
+-			 c->groups().evaluate(store->rv_vault_time()),
+-			 nullptr) == 0;
++    // with the last valid policy if the file is invalid now: nothing is
++    // released then, but destruction is still judged
++    return triggers.evaluate(
++      store.get(), c->groups(),
++      policy ? &*policy : last_good ? &*last_good : nullptr,
++      store->rv_vault_time()) == 0;
+   };
+   bool evaluated_ok = false;
+   cfg.tick = [&] {
+@@ -5567,9 +5584,10 @@ void OSD::rv_reclaim_entry()
+ 	  GROUP_FLUSH_S * NS) {
+       evaluated_ok = evaluate();
+     }
++    return evaluated_ok;
+   };
++  cfg.triggers = &triggers;
+   Reclaimer rc(cct, store.get(), cfg);
+-  std::optional<Policy> policy, last_good;
+   PolicyStamp stamp;
+   string fail_err;
+   // the last valid policy this OSD applied, kept in the store across
+@@ -5696,7 +5714,7 @@ void OSD::rv_reclaim_entry()
+       const uint64_t now = store->rv_vault_time();
+       if (auto due = c->groups().census_due(now); !due.empty()) {
+ 	GroupCounters::CensusConfig cc;
+-	cc.tick = cfg.tick;
++	cc.tick = [&] { cfg.tick(); };
+ 	cc.stop = &rv_reclaim_stopping;
+ 	cc.counts_pg = [this](const spg_t &pgid) {
+ 	  auto m = get_osdmap();
+@@ -5768,7 +5786,7 @@ void OSD::rv_reclaim_entry()
+   }
+   if (auto *c = store->rv_counters()) {
+     c->flush(store.get(), store->rv_vault_time(), keep_hours);
+-    c->groups().flush(store.get(), store->rv_vault_time());
++    c->groups().flush(store.get(), store->rv_vault_time(), keep_counts);
+   }
+   dout(1) << "replicavault: reclaimer stopped" << dendl;
+ }
+diff --git a/src/test/objectstore/store_test.cc b/src/test/objectstore/store_test.cc
+index 624fa63..378b377 100644
+--- a/src/test/objectstore/store_test.cc
++++ b/src/test/objectstore/store_test.cc
+@@ -9468,6 +9468,7 @@ public:
+     c.mode = m;
+     c.w_s = w_s;
+     c.history = history;
++    c.eligible = history;	// the default: one whole history window
+     return c;
+   }
+   // the control object's omap, as stored
+@@ -9706,7 +9707,9 @@ TEST_P(RVDynTest, CountersDurableAndPruned) {
+     {group_key(pool, 60, b0, gx), "del=111"},
+     {group_key(pool, 60, b0 + 1, gx), "ow=7"},
+     {group_key(pool, 60, b0 + 1, gy), "stray=5"},
+-    {"p.7", "w=60 group=rbd since=" + stringify(vt(b0))}};
++    {"p.7", "w=60 group=rbd since=" + stringify(vt(b0))},
++    {"s.7." + rv_hex_name(gx), stringify(vt(b0))},
++    {"s.7." + rv_hex_name(gy), stringify(vt(b0 + 1))}};
+   ASSERT_EQ(first, stored());
+   const Rows at_flush = groups().rows(pool);
+   groups().add(pool, x, GC_DEL, vt(b0 + 1), 1000);	// not flushed
+@@ -9714,6 +9717,7 @@ TEST_P(RVDynTest, CountersDurableAndPruned) {
+     GroupCounters crashed(g_ceph_context);
+     ASSERT_EQ(0, crashed.configure(store.get(), want, vt(b0 + 2)));
+     ASSERT_EQ(at_flush, crashed.rows(pool));
++    ASSERT_EQ(vt(b0), crashed.seen(pool, gx)) << "a restart must not reset a group's age";
+     ASSERT_EQ(vt(b0), crashed.since(pool)) << "a restart must not restart the history";
+     ASSERT_EQ(first, stored()) << "loading wrote something";
+   }
+@@ -9732,7 +9736,9 @@ TEST_P(RVDynTest, CountersDurableAndPruned) {
+   ASSERT_EQ(0u, groups().rows(pool)[gx].count(b0));
+   groups().add(pool, x, GC_DEL, vt(b0), 1);	// too late to matter
+   ASSERT_EQ(0, groups().flush(store.get(), vt(b0 + 40)));
+-  ASSERT_EQ(1u, stored().size()) << "only the pool's own key is left";
++  // a group's age outlives its counts, until a census misses it for L
++  ASSERT_EQ(3u, stored().size());
++  ASSERT_EQ(vt(b0), groups().seen(pool, gx));
+   ASSERT_TRUE(groups().rows(pool).empty()) << "an idle group was not dropped";
+   deep_fsck_remount();
+ }
+@@ -9803,7 +9809,7 @@ TEST_P(RVDynTest, GroupLimit) {
+   make_entry("e1", {{"rv.vt", "1"}, {"rv.kind", "delete"}, {"rv.role", "primary"}}, 4096);
+   int ticks = 0;
+   auto cfg = fast_cfg();
+-  cfg.tick = [&] { ++ticks; };
++  cfg.tick = [&] { ++ticks; return true; };
+   auto p = policy("0 0 0");
+   ASSERT_EQ(1u, run(&p, cfg).released);
+   ASSERT_GT(ticks, 1);
+@@ -9818,7 +9824,7 @@ TEST_P(RVDynTest, PolicyDynamic) {
+   const string head = "[global]\nversion = 1\n[default]\nwindows = 7d 1d 0\n";
+   const string full = head +
+     "[pool 9]\nwindows = 1h 1h 0\nmode = dynamic\ngroup = rbd\nk = 20\nw = 30m\n"
+-    "history = 2d\nfloor = 0.25%\nincident = 14d\ncap = 200G\ntrigger_reset = 3\n"
++    "history = 2d\neligible_after = 1d\nfloor = 0.25%\nincident = 14d\ncap = 200G\ntrigger_reset = 3\n"
+     "[pool 10]\nmode = dynamic\ngroup = rgw\nincident = 7d\ncap = 64M\n"
+     "[pool 11]\nmode = fixed\n";
+   Policy p, q;
+@@ -9830,6 +9836,7 @@ TEST_P(RVDynTest, PolicyDynamic) {
+   ASSERT_EQ(20u, d->k);
+   ASSERT_EQ(1800u, d->w);
+   ASSERT_EQ(2u * 86400, d->history);
++  ASSERT_EQ(86400u, d->eligible_after);
+   ASSERT_EQ(2500u, d->floor_ppm);
+   ASSERT_EQ(14u * 86400, d->incident);
+   ASSERT_EQ(200ull << 30, d->cap);
+@@ -9839,14 +9846,17 @@ TEST_P(RVDynTest, PolicyDynamic) {
+   ASSERT_TRUE(d);
+   ASSERT_EQ(30u, d->k);
+   ASSERT_EQ(3600u, d->w);
+-  ASSERT_EQ(7u * 86400, d->history);
++  ASSERT_EQ(3u * 86400, d->history);
++  ASSERT_EQ(3u * 86400, d->eligible_after) << "one whole history window";
+   ASSERT_EQ(1000u, d->floor_ppm);
+   ASSERT_FALSE(p.dynamic_for(11));
+   ASSERT_FALSE(p.dynamic_for(12));
+   auto g = p.group_configs();
+   ASSERT_EQ(2u, g.size());
+   ASSERT_EQ(96u, g[9].history);
+-  ASSERT_EQ(168u, g[10].history);
++  ASSERT_EQ(48u, g[9].eligible);
++  ASSERT_EQ(72u, g[10].history);
++  ASSERT_EQ(72u, g[10].eligible);
+   // the stored text reads back to the same policy
+   ASSERT_EQ(0, parse_policy(encode_policy(p), &q, &err)) << err << encode_policy(p);
+   ASSERT_EQ(encode_policy(p), encode_policy(q));
+@@ -9870,16 +9880,23 @@ TEST_P(RVDynTest, PolicyDynamic) {
+   const string ok = "mode = dynamic\ngroup = rbd\nincident = 1d\ncap = 1G\n";
+   ASSERT_EQ(0, parse_policy(sect(ok), &q, &err)) << err;
+   ASSERT_NE(string::npos, policy_warnings(q).find("pool=9 T2 1800s")) << policy_warnings(q);
+-  ASSERT_EQ("", policy_warnings(p));
++  ASSERT_EQ(string::npos, policy_warnings(q).find("eligible_after"));
++  ASSERT_NE(string::npos, policy_warnings(p).find("pool=9 eligible_after 86400s"));
++  ASSERT_EQ(string::npos, policy_warnings(p).find("pool=10"));
++  // it follows history unless given
++  ASSERT_EQ(0, parse_policy(sect(ok + "history = 5d\n"), &q, &err)) << err;
++  ASSERT_EQ(5u * 86400, q.dynamic_for(9)->eligible_after);
+   for (const char* good : {"k = 2\n", "k = 1000\n", "w = 60s\nhistory = 24m\n",
+                            "floor = 0.001%\n", "floor = 10%\n", "history = 24h\n",
+-                           "history = 90d\n"}) {
++                           "history = 90d\n", "eligible_after = 0\n",
++                           "eligible_after = 3d\n"}) {
+     ASSERT_EQ(0, parse_policy(sect(ok + good), &q, &err)) << good << err;
+   }
+   for (const char* bad : {"k = 1\n", "k = 1001\n", "k = 2.5\n", "k =\n", "w = 59s\n", "w = 2h\n",
+                           "w = 11m\n", "history = 23h\n", "history = 91d\n", "history = 100000s\n",
+                           "floor = 0.0009%\n", "floor = 10.0001%\n", "floor = 0.1\n",
+                           "floor = 0.%\n", "floor = 0.00001%\n", "floor = -1%\n",
++                          "eligible_after = 73h\n", "eligible_after = 90m\n", "eligible_after = x\n",
+                           "trigger_reset = -1\n", "trigger_reset = x\n", "bogus = 1\n",
+                           "cap = 2G\n" /* duplicate */}) {
+     err.clear();
+@@ -10008,29 +10025,38 @@ TEST_P(RVDynTest, Census) {
+   GroupCounters::CensusConfig none;
+   none.counts_pg = [](const spg_t&) { return false; };
+   ASSERT_EQ(0, groups().census(store.get(), {pool}, t0, none));
+-  ASSERT_FALSE(groups().live(pool, "rbd_data.aa", &n)) << "a PG it does not retain for";
++  ASSERT_FALSE(groups().live(pool, "rbd_data.aa", t0, &n)) << "a PG it does not retain for";
+   ASSERT_TRUE(groups().census_due(t0).empty());
+   GroupCounters::CensusConfig all;
+   int ticks = 0;
+   all.tick = [&] { ++ticks; };
+   ASSERT_EQ(0, groups().census(store.get(), {pool}, t0 + W, all));
+   ASSERT_GT(ticks, 3);
+-  ASSERT_TRUE(groups().live(pool, "rbd_data.aa", &n));
++  ASSERT_TRUE(groups().live(pool, "rbd_data.aa", t0 + W, &n));
+   ASSERT_EQ(320 * K, n) << "hole or clone counted";
+-  ASSERT_TRUE(groups().live(pool, "rbd_data.bb", &n));
++  ASSERT_TRUE(groups().live(pool, "rbd_data.bb", t0 + W, &n));
+   ASSERT_EQ(128 * K, n);
+   // growth does not raise the figure while an older census is kept
+   ow_put(b, 128 * K, rv_bytes(512 * K, 98));
+   pch->flush();
+   ASSERT_EQ(0, groups().census(store.get(), {pool}, t0 + 11 * W, all));
+-  ASSERT_TRUE(groups().live(pool, "rbd_data.bb", &n));
++  ASSERT_TRUE(groups().live(pool, "rbd_data.bb", t0 + 11 * W, &n));
+   ASSERT_EQ(128 * K, n);
+   // due every L/7, or after w if a group with destruction has no figure
+   ASSERT_TRUE(groups().census_due(t0 + 12 * W).empty());
+   ASSERT_EQ(1u, groups().census_due(t0 + 21 * W).size());
++  // (only one that could trigger: an early census of a young group would
++  // only record how small it still is)
+   groups().add(pool, "rbd_data.new.0000000000000000", GC_OW, t0 + 11 * W, 10);
+-  ASSERT_TRUE(groups().census_due(t0 + 11 * W + W / 2).empty());
+-  ASSERT_EQ(1u, groups().census_due(t0 + 12 * W).size());
++  ASSERT_TRUE(groups().census_due(t0 + 12 * W).empty());
++  {
++    auto now = want;
++    now[pool].eligible = 0;
++    ASSERT_EQ(0, groups().configure(store.get(), now, t0 + 11 * W));
++    ASSERT_TRUE(groups().census_due(t0 + 11 * W + W / 2).empty());
++    ASSERT_EQ(1u, groups().census_due(t0 + 12 * W).size());
++    ASSERT_EQ(0, groups().configure(store.get(), want, t0 + 11 * W));
++  }
+   // an interrupted census stores nothing
+   auto before = stored();
+   std::atomic<bool> stop = {true};
+@@ -10041,10 +10067,10 @@ TEST_P(RVDynTest, Census) {
+   // kept across a restart; dropped once older than L
+   ow_remount();
+   ASSERT_EQ(0, groups().configure(store.get(), want, t0 + 14 * W));
+-  ASSERT_TRUE(groups().live(pool, "rbd_data.bb", &n));
++  ASSERT_TRUE(groups().live(pool, "rbd_data.bb", t0 + 14 * W, &n));
+   ASSERT_EQ(128 * K, n);
+   ASSERT_EQ(0, groups().census(store.get(), {pool}, t0 + 2 * W + L, all));
+-  ASSERT_TRUE(groups().live(pool, "rbd_data.bb", &n));
++  ASSERT_TRUE(groups().live(pool, "rbd_data.bb", t0 + 2 * W + L, &n));
+   ASSERT_EQ(640 * K, n);
+   for (auto& [k, v] : stored()) {
+     char old[32];
+@@ -10090,41 +10116,42 @@ TEST_P(RVDynTest, Evaluate) {
+   auto obj = [](int i) { return "rbd_data.i" + stringify(i) + ".0000000000000000"; };
+   const uint64_t live = 1000 * K, thr = live / 1000 * 30;
+   // i1 is busy: 2000 bytes in every bucket, so it needs 60000
+-  for (uint64_t b = b0; b < b0 + 40; ++b) {
++  for (int i = 0; i < 3; ++i) {
++    groups().add(pool, obj(i), GC_OW, vt(b0), 1);	// known since b0
++  }
++  for (uint64_t b = b0; b < b0 + 80; ++b) {
+     groups().add(pool, obj(1), GC_OW, vt(b), 2000);
+   }
+-  groups().add(pool, obj(0), GC_DEL, vt(b0 + 29), 10 * live);
+-  ASSERT_EQ(S{}, fires(vt(b0 + 29))) << "before 3/7 of L, which is 30 buckets";
+-  groups().add(pool, obj(0), GC_DEL, vt(b0 + 40), thr - 1);
+-  ASSERT_EQ(S{}, fires(vt(b0 + 40))) << "no census yet";
+-  ASSERT_EQ(0, groups().census(store.get(), {pool}, vt(b0 + 40), {}));
+-  ASSERT_EQ(S{}, fires(vt(b0 + 40))) << "one byte below 3 % of live";
+-  groups().add(pool, obj(0), GC_TRIM, vt(b0 + 40), live);
+-  groups().add(pool, obj(0), GC_STRAY, vt(b0 + 40), live);
+-  ASSERT_EQ(S{}, fires(vt(b0 + 40))) << "trims and strays are not in the signal";
+-  groups().add(pool, obj(0), GC_OW, vt(b0 + 40), 1);	// del and ow add up
+-  ASSERT_EQ(S{"rbd_data.i0"}, fires(vt(b0 + 40)));
+-  ASSERT_EQ(S{"rbd_data.i0"}, fires(vt(b0 + 41))) << "the bucket before counts";
+-  ASSERT_EQ(S{}, fires(vt(b0 + 42)));
+-  auto f = groups().evaluate(vt(b0 + 40));
++  groups().add(pool, obj(0), GC_DEL, vt(b0 + 80), thr - 1);
++  ASSERT_EQ(S{}, fires(vt(b0 + 80))) << "no census yet";
++  ASSERT_EQ(0, groups().census(store.get(), {pool}, vt(b0 + 80), {}));
++  ASSERT_EQ(S{}, fires(vt(b0 + 80))) << "one byte below 3 % of live";
++  groups().add(pool, obj(0), GC_TRIM, vt(b0 + 80), live);
++  groups().add(pool, obj(0), GC_STRAY, vt(b0 + 80), live);
++  ASSERT_EQ(S{}, fires(vt(b0 + 80))) << "trims and strays are not in the signal";
++  groups().add(pool, obj(0), GC_OW, vt(b0 + 80), 1);	// del and ow add up
++  ASSERT_EQ(S{"rbd_data.i0"}, fires(vt(b0 + 80)));
++  ASSERT_EQ(S{"rbd_data.i0"}, fires(vt(b0 + 81))) << "the bucket before counts";
++  ASSERT_EQ(S{}, fires(vt(b0 + 82)));
++  auto f = groups().evaluate(vt(b0 + 80));
+   ASSERT_EQ(1u, f.size());
+   ASSERT_EQ(thr, f[0].signal);
+   ASSERT_EQ(live, f[0].live);
+   ASSERT_EQ(7777u, f[0].incident_s);
+   ASSERT_EQ(70 * W, f[0].history_ns);
+   // the same burst on the busy image is within its own history
+-  groups().add(pool, obj(1), GC_OW, vt(b0 + 50), 59999);
+-  ASSERT_EQ(S{}, fires(vt(b0 + 50)));
+-  groups().add(pool, obj(1), GC_OW, vt(b0 + 50), 1);
+-  ASSERT_EQ(S{"rbd_data.i1"}, fires(vt(b0 + 50)));
++  groups().add(pool, obj(1), GC_OW, vt(b0 + 90), 59999);
++  ASSERT_EQ(S{}, fires(vt(b0 + 90)));
++  groups().add(pool, obj(1), GC_OW, vt(b0 + 90), 1);
++  ASSERT_EQ(S{"rbd_data.i1"}, fires(vt(b0 + 90)));
+   // what is in no image never triggers
+-  groups().add(pool, "rbd_directory", GC_DEL, vt(b0 + 60), 64 * K);
+-  ASSERT_EQ(S{}, fires(vt(b0 + 60)));
++  groups().add(pool, "rbd_directory", GC_DEL, vt(b0 + 100), 64 * K);
++  ASSERT_EQ(S{}, fires(vt(b0 + 100)));
+   // and the counts decide the same after a restart
+-  groups().add(pool, obj(2), GC_DEL, vt(b0 + 60), thr);
++  groups().add(pool, obj(2), GC_DEL, vt(b0 + 100), thr);
+   ow_remount();
+-  ASSERT_EQ(0, groups().configure(store.get(), {{pool, cfg}}, vt(b0 + 60)));
+-  ASSERT_EQ(S{"rbd_data.i2"}, fires(vt(b0 + 60)));
++  ASSERT_EQ(0, groups().configure(store.get(), {{pool, cfg}}, vt(b0 + 100)));
++  ASSERT_EQ(S{"rbd_data.i2"}, fires(vt(b0 + 100)));
+ }
+ 
+ // Design section 5.1: a trigger is on disk before it is in force, survives,
+@@ -10203,6 +10230,511 @@ TEST_P(RVDynTest, TriggersDurable) {
+   deep_fsck_remount();
+ }
+ 
++// Design section 4.2: a group triggers only once it has been known here for
++// L, however strong its destruction; the age survives a restart, and belongs
++// to the image's ID, not to its name.
++TEST_P(RVDynTest, Eligibility) {
++  OW_BLUESTORE_ONLY();
++  using namespace replicavault;
++  ow_setup();
++  const uint64_t K = 1024, live = 1000 * K;
++  auto put = [&](const string& id, uint32_t h) {
++    ow_put(ow_obj("rbd_data." + id + ".0000000000000000", h), 0, rv_bytes(live, h));
++  };
++  put("old", 0x2700);
++  // the image's name is only in rbd_id.<name> and rbd_directory
++  ow_put(ow_obj("rbd_id.before", 0x2701), 0, rv_bytes(16, 1));
++  const int64_t pool = ow_obj("x", 1).hobj.pool;
++  ow_begin(600);
++  const uint64_t W = 60 * NS, b0 = 1000000, L = 70;
++  auto vt = [&](uint64_t b) { return b * W + 5 * NS; };
++  const auto cfg = gcfg(GroupMode::RBD, 60, L);
++  const map<int64_t, GroupConfig> want = {{pool, cfg}};
++  auto fires = [&](uint64_t now) {
++    std::set<string> out;
++    for (auto& f : groups().evaluate(now)) {
++      out.insert(f.group);
++    }
++    return out;
++  };
++  using S = std::set<string>;
++  const string o_old = "rbd_data.old.0000000000000000", o_new = "rbd_data.new.0000000000000000";
++  const string g_old = "rbd_data.old", g_new = "rbd_data.new";
++  ASSERT_EQ(0, groups().configure(store.get(), want, vt(b0)));
++  ASSERT_EQ(0u, groups().seen(pool, g_old));
++  // an image nobody overwrites is known from the first census on: its first
++  // destruction is then judged, if it comes L later
++  ASSERT_EQ(0, groups().census(store.get(), {pool}, vt(b0), {}));
++  ASSERT_EQ(vt(b0), groups().seen(pool, g_old));
++  ASSERT_EQ(0u, groups().seen(pool, GROUP_OTHER));
++  groups().add(pool, o_old, GC_DEL, vt(b0 + L - 1), live);
++  ASSERT_EQ(S{}, fires(vt(b0 + L - 1))) << "one bucket too young";
++  ASSERT_EQ(S{}, fires(vt(b0 + L) - 1)) << "a moment too young";
++  ASSERT_EQ(S{}, fires(vt(b0 + L))) << "destroyed while too young, judged later";
++  ASSERT_EQ(0, groups().census(store.get(), {pool}, vt(b0 + L), {}));
++  // a new image appears, by a count before any census
++  groups().add(pool, o_new, GC_OW, vt(b0 + L), 10);
++  ASSERT_EQ(vt(b0 + L), groups().seen(pool, g_new));
++  groups().add(pool, o_old, GC_DEL, vt(b0 + L), live);
++  ASSERT_EQ(S{g_old}, fires(vt(b0 + L)));
++  // rbd rename, trash mv and trash restore change rbd_id.<name> and the
++  // directory; the data keeps its names, and the group its age
++  {
++    ObjectStore::Transaction t;
++    t.remove(pg, ow_obj("rbd_id.before", 0x2701));
++    ASSERT_EQ(0, queue_transaction(store, pch, std::move(t)));
++  }
++  ow_put(ow_obj("rbd_id.after", 0x2702), 0, rv_bytes(16, 1));
++  pch->flush();
++  put("new", 0x2703);
++  ASSERT_EQ(0, groups().census(store.get(), {pool}, vt(b0 + L + 1), {}));
++  ASSERT_EQ(vt(b0), groups().seen(pool, g_old));
++  ASSERT_EQ(vt(b0 + L), groups().seen(pool, g_new)) << "a census made it younger";
++  // a restart changes no age, flushed by then or written by the umount
++  ow_remount();
++  ASSERT_EQ(0, groups().configure(store.get(), want, vt(b0 + L + 2)));
++  ASSERT_EQ(vt(b0), groups().seen(pool, g_old));
++  ASSERT_EQ(vt(b0 + L), groups().seen(pool, g_new));
++  groups().add(pool, o_new, GC_OW, vt(b0 + 2 * L - 2), live);
++  groups().add(pool, o_old, GC_OW, vt(b0 + 2 * L - 2), live);
++  ASSERT_EQ(S{g_old}, fires(vt(b0 + 2 * L - 2))) << "the same burst, two ages";
++  groups().add(pool, o_new, GC_OW, vt(b0 + 2 * L), live);
++  ASSERT_EQ(0, groups().census(store.get(), {pool}, vt(b0 + 2 * L), {}));
++  ASSERT_EQ(S{g_new}, fires(vt(b0 + 2 * L))) << "eligible after L";
++  // eligible_after = 0, for the d03 comparison: judged from the first bucket
++  auto zero = want;
++  zero[pool].eligible = 0;
++  ASSERT_EQ(0, groups().configure(store.get(), zero, vt(b0 + 2 * L)));
++  put("newest", 0x2704);
++  groups().add(pool, "rbd_data.newest.0000000000000000", GC_OW, vt(b0 + 2 * L + 5), live);
++  ASSERT_EQ(0, groups().census(store.get(), {pool}, vt(b0 + 2 * L + 5), {}));
++  ASSERT_EQ(S{"rbd_data.newest"}, fires(vt(b0 + 2 * L + 5)));
++  ASSERT_EQ(0, groups().configure(store.get(), want, vt(b0 + 2 * L + 5)));
++  ASSERT_EQ(S{}, fires(vt(b0 + 2 * L + 5)));
++  // an image that has been gone for L is forgotten; what is there is not
++  {
++    ObjectStore::Transaction t;
++    t.remove(pg, ow_obj(o_new, 0x2703));
++    ASSERT_EQ(0, queue_transaction(store, pch, std::move(t)));
++  }
++  pch->flush();
++  ASSERT_EQ(0, groups().flush(store.get(), vt(b0 + 4 * L)));
++  ASSERT_EQ(0, groups().census(store.get(), {pool}, vt(b0 + 4 * L), {}));
++  ASSERT_EQ(0u, groups().seen(pool, g_new));
++  ASSERT_EQ(0u, stored().count("s." + stringify(pool) + "." + rv_hex_name(g_new)));
++  ASSERT_EQ(vt(b0), groups().seen(pool, g_old));
++  ASSERT_EQ(1u, stored().count("s." + stringify(pool) + "." + rv_hex_name(g_old)));
++  deep_fsck_remount();
++}
++
++// What a trigger does to items in the vault: helpers for design sections 5, 6.
++class RVDynWindowTest : public RVDynTest {
++public:
++  static constexpr const char* DYN =
++    "[pool 7]\nmode = dynamic\ngroup = rbd\nw = 60s\nhistory = 24m\nincident = 1h\ncap = 1G\n";
++  replicavault::Triggers trg{g_ceph_context};
++  static string obj(const string& id, int n = 0) {
++    char b[40];
++    snprintf(b, sizeof(b), ".%016x", n);
++    return "rbd_data." + id + b;
++  }
++  replicavault::Firing firing(const string& id, uint64_t vt, uint64_t hist_s = 1440) {
++    replicavault::Firing f;
++    f.pool = 7;
++    f.group = "rbd_data." + id;
++    f.vt = vt;
++    f.incident_s = 3600;
++    f.history_ns = hist_s * NS;
++    return f;
++  }
++  ghobject_t entry(const string& name, uint64_t vt, int64_t pool = 7, int tag = 0) {
++    ghobject_t g(hobject_t(object_t("rv1_" + stringify(tag) + name), "", CEPH_NOSNAP, 0x3000,
++                           hobject_t::POOL_META, "replicavault"));
++    map<string, bufferlist, std::less<>> a;
++    for (auto& [k, v] : map<string, string>{
++           {"rv.pool", stringify(pool)}, {"rv.oid", name}, {"rv.nspace", ""}, {"rv.key", ""},
++           {"rv.vt", stringify(vt)}, {"rv.kind", "delete"}, {"rv.role", "primary"}}) {
++      a[k].append(v);
++    }
++    put_meta(g, a);
++    return g;
++  }
++  ghobject_t record(const string& name, uint64_t start, uint64_t end) {
++    ghobject_t g(hobject_t(object_t("rvow1_" + stringify(start) + name), "", CEPH_NOSNAP,
++                           0x3000, hobject_t::POOL_META, "replicavault"));
++    map<string, bufferlist, std::less<>> a;
++    for (auto& [k, v] : map<string, string>{
++           {"rv.ow.pool", "7"}, {"rv.ow.oid", name}, {"rv.ow.nspace", ""}, {"rv.ow.key", ""},
++           {"rv.ow.epoch", "5"}, {"rv.ow.epoch_seconds", "60"},
++           {"rv.ow.start_vt", stringify(start)}, {"rv.vt", stringify(end)},
++           {"rv.role", "primary"}}) {
++      a[k].append(v);
++    }
++    put_meta(g, a);
++    return g;
++  }
++  void put_meta(const ghobject_t& g, map<string, bufferlist, std::less<>>& a) {
++    ObjectStore::Transaction t;
++    t.touch(meta, g);
++    t.setattrs(meta, g, a);
++    ASSERT_EQ(0, queue_transaction(store, mch, std::move(t)));
++  }
++  // object -> effective window beyond its own vt, s
++  map<ghobject_t, uint64_t> windows(const replicavault::Policy& p, bool with_triggers) {
++    auto c = fast_cfg();
++    c.triggers = with_triggers ? &trg : nullptr;
++    replicavault::Reclaimer rc(g_ceph_context, store.get(), c);
++    vector<replicavault::ReclaimItem> items;
++    EXPECT_EQ(0, rc.scan(p, 0, 1, &items));
++    map<ghobject_t, uint64_t> out;
++    for (auto& i : items) {
++      out[i.oid] = (i.expiry - i.vt) / NS;
++    }
++    return out;
++  }
++  replicavault::PassStats pass(const replicavault::Policy& p,
++                               std::function<bool()> tick = {}, uint64_t batch = 30) {
++    auto c = fast_cfg();
++    c.triggers = &trg;
++    c.tick = tick;
++    c.batch_objects = batch;
++    return run(&p, c);
++  }
++};
++
++// Design section 5.2: who is covered, and that no expiry gets earlier.
++TEST_P(RVDynWindowTest, Covered) {
++  OW_BLUESTORE_ONLY();
++  using namespace replicavault;
++  ow_setup();
++  ow_begin(600);
++  const uint64_t T = 100000;	// s
++  auto p = policy("10m 10m 0", DYN);
++  ASSERT_EQ(0, trg.load(store.get()));
++  auto a_in = entry(obj("aa", 1), (T - 100) * NS);
++  auto a_old = entry(obj("aa", 2), (T - 1441) * NS);	// before the history
++  auto a_edge = entry(obj("aa", 3), (T - 1440) * NS);
++  auto a_new = entry(obj("aa", 4), (T + 5000) * NS);	// still to come
++  auto b = entry(obj("bb"), (T - 100) * NS);
++  auto prefix = entry(obj("aab"), (T - 100) * NS);	// "aa" is a prefix of it
++  auto hdr = entry("rbd_header.aa", (T - 100) * NS);
++  auto map_ = entry("rbd_object_map.aa.0000000000000004", (T - 100) * NS);
++  auto dir = entry("rbd_directory", (T - 100) * NS);	// in no image
++  auto other_pool = entry(obj("aa", 1), (T - 100) * NS, 8, 9);
++  auto before = windows(p, true);
++  ASSERT_EQ(before, windows(p, false)) << "no trigger: nothing may change";
++  for (auto& [o, w] : before) {
++    ASSERT_EQ(600u, w) << o;
++  }
++  ASSERT_EQ(0, trg.fire(store.get(), {firing("aa", T * NS)}, nullptr));
++  auto w = windows(p, true);
++  for (auto& o : {a_in, a_edge, a_new, hdr, map_, dir}) {
++    ASSERT_EQ(3600u, w[o]) << o;
++  }
++  for (auto& o : {a_old, b, prefix, other_pool}) {
++    ASSERT_EQ(600u, w[o]) << o;
++  }
++  // the windows in force now say how long; never below the fixed one
++  auto p2 = policy("10m 10m 0", "[pool 7]\nmode = dynamic\ngroup = rbd\nw = 60s\n"
++                   "history = 24m\nincident = 2h\ncap = 1G\n");
++  ASSERT_EQ(7200u, windows(p2, true)[a_in]);
++  auto p3 = policy("3h 3h 0", "[pool 7]\nmode = dynamic\ngroup = rbd\nincident = 3h\ncap = 1G\n");
++  ASSERT_EQ(10800u, windows(p3, true)[a_in]);
++  // back in fixed mode, or another function: the extension granted stays
++  ASSERT_EQ(3600u, windows(policy("10m 10m 0"), true)[a_in]);
++  ASSERT_EQ(10800u, windows(policy("3h 3h 0"), true)[a_in]) << "shorter than the fixed window";
++  auto p4 = policy("10m 10m 0", "[pool 7]\nmode = dynamic\ngroup = rgw\nw = 60s\n"
++                   "history = 24m\nincident = 1h\ncap = 1G\n");
++  ASSERT_EQ(3600u, windows(p4, true)[a_in]);
++  // the pool-wide and the overflow group cover every name
++  Firing all = firing("", T * NS);
++  for (auto& g : {GROUP_POOL, GROUP_OVERFLOW}) {
++    Triggers t2(g_ceph_context);
++    ASSERT_EQ(0, t2.load(store.get()));
++    all.group = g;
++    all.pool = 8;
++    ASSERT_EQ(0u, t2.window(8, "noseparator", T * NS, T * NS, nullptr));
++    ASSERT_EQ(0, t2.fire(store.get(), {all}, nullptr));
++    ASSERT_EQ(3600u, t2.window(8, "noseparator", T * NS, T * NS, nullptr));
++    ASSERT_EQ(3600u, t2.window(8, obj("zz"), T * NS, T * NS, nullptr));
++    ObjectStore::Transaction x;
++    x.omap_rmkeyrange(meta, triggers_oid(), "t.8.", "t.8/");
++    ASSERT_EQ(0, queue_transaction(store, mch, std::move(x)));
++  }
++  // rgw: one bucket's trigger leaves the other buckets alone
++  Firing rg = firing("", T * NS);
++  rg.pool = 9;
++  rg.group = "m1_";
++  ASSERT_EQ(0, trg.fire(store.get(), {rg}, nullptr));
++  ASSERT_EQ(3600u, trg.window(9, "m1_key", T * NS, T * NS, nullptr));
++  ASSERT_EQ(0u, trg.window(9, "m2_key", T * NS, T * NS, nullptr));
++  ASSERT_EQ(0u, trg.window(9, "m11_key", T * NS, T * NS, nullptr));
++  deep_fsck_remount();
++}
++
++// Design sections 1 and 5.2: the chain rule holds newer items of an extended
++// object, and a record is covered if its epoch overlaps the interval.
++TEST_P(RVDynWindowTest, ChainAndRecords) {
++  OW_BLUESTORE_ONLY();
++  using namespace replicavault;
++  ow_setup();
++  ow_begin(600);
++  const uint64_t T = 100000;
++  auto p = policy("10m 10m 0", DYN);
++  ASSERT_EQ(0, trg.load(store.get()));
++  // epochs of 60 s; the interval will be [T, T + 90]
++  auto r0 = record(obj("aa", 1), (T - 120) * NS, (T - 60) * NS - 1);
++  auto r1 = record(obj("aa", 2), (T - 30) * NS, (T + 30) * NS);	// spans its start
++  auto r2 = record(obj("aa", 3), (T + 60) * NS, (T + 120) * NS);	// spans its end
++  auto r3 = record(obj("aa", 4), (T + 120) * NS, (T + 180) * NS);
++  // one object: in the interval, then after it
++  auto c1 = entry(obj("aa", 5), (T + 10) * NS, 7, 1);
++  auto c2 = entry(obj("aa", 5), (T + 500) * NS, 7, 2);
++  Trigger t;
++  t.pool = 7;
++  t.group = "rbd_data.aa";
++  t.vt = T * NS;
++  t.incident_s = 3600;
++  t.granted = {{T * NS, (T + 90) * NS}};
++  t.cause = "test";
++  ObjectStore::Transaction x;
++  map<string, bufferlist> m;
++  m[trigger_key(t)].append(encode_trigger(t));
++  x.touch(meta, triggers_oid());
++  x.omap_setkeys(meta, triggers_oid(), m);
++  ASSERT_EQ(0, queue_transaction(store, mch, std::move(x)));
++  ASSERT_EQ(0, trg.load(store.get()));
++  auto f = windows(p, false), w = windows(p, true);
++  ASSERT_EQ(600u, w[r0]);
++  ASSERT_EQ(3600u, w[r1]);
++  ASSERT_EQ(3600u, w[r2]);
++  ASSERT_EQ(600u, w[r3]);
++  ASSERT_EQ(3600u, w[c1]);
++  ASSERT_EQ(3600u - 490, w[c2]) << "held until the older item expires";
++  for (auto& [o, s] : f) {
++    ASSERT_GE(w[o], s) << o;
++  }
++  deep_fsck_remount();
++}
++
++// The release decision itself: extended items stay, others go at their fixed
++// window; a trigger fired during a pass ends it before the next release; and
++// unreadable triggers hold their pool.
++TEST_P(RVDynWindowTest, ReleaseHonorsTriggers) {
++  OW_BLUESTORE_ONLY();
++  using namespace replicavault;
++  ow_setup();
++  ow_begin(600);
++  while (store->rv_vault_time() < 2 * NS) {
++    usleep(100000);
++  }
++  const uint64_t now = store->rv_vault_time();
++  // every entry is past its fixed window
++  auto p = policy("60s 60s 0", DYN);
++  ASSERT_EQ(0, trg.load(store.get()));
++  auto a = entry(obj("aa"), now - 100 * NS), b = entry(obj("bb"), now - 100 * NS);
++  auto c = entry(obj("cc"), now - 100 * NS, 8);
++  auto left = [&] {
++    std::set<string> out;
++    for (auto& [n, o] : map<string, ghobject_t>{{"a", a}, {"b", b}, {"c", c}}) {
++      if (store->exists(mch, o)) {
++        out.insert(n);
++      }
++    }
++    return out;
++  };
++  using S = std::set<string>;
++  // the tick before the first batch fires for aa: nothing has gone yet
++  int in_scan = 0, n = 0;
++  {
++    auto c = fast_cfg();
++    c.tick = [&] { ++in_scan; return true; };
++    Reclaimer rc(g_ceph_context, store.get(), c);
++    vector<ReclaimItem> items;
++    ASSERT_EQ(0, rc.scan(p, now, 1, &items));
++    ASSERT_EQ(3u, items.size());
++  }
++  auto st = pass(p, [&] {
++    if (++n == in_scan + 1) {
++      EXPECT_EQ(0, trg.fire(store.get(), {firing("aa", now)}, nullptr));
++    }
++    return true;
++  }, 1);
++  ASSERT_EQ(in_scan + 1, n);
++  ASSERT_EQ((S{"a", "b", "c"}), left());
++  ASSERT_TRUE(st.truncated);
++  // a tick that reports a failure ends the pass too
++  st = pass(p, [] { return false; });
++  ASSERT_TRUE(st.truncated);
++  ASSERT_EQ((S{"a", "b", "c"}), left());
++  // unreadable triggers of pool 7 hold it; pool 8 goes on
++  map<string, bufferlist> m;
++  m["t.7.zz.0000000000000001"].append("garbage");
++  ObjectStore::Transaction x;
++  x.omap_setkeys(meta, triggers_oid(), m);
++  ASSERT_EQ(0, queue_transaction(store, mch, std::move(x)));
++  ASSERT_EQ(0, trg.load(store.get()));
++  st = pass(p);
++  ASSERT_EQ((S{"a", "b"}), left());
++  ASSERT_EQ(1u, st.held_triggers);	// b; a is not due
++  ObjectStore::Transaction y;
++  y.omap_rmkeys(meta, triggers_oid(), std::set<string>{"t.7.zz.0000000000000001"});
++  ASSERT_EQ(0, queue_transaction(store, mch, std::move(y)));
++  ASSERT_EQ(0, trg.load(store.get()));
++  st = pass(p);
++  ASSERT_EQ(S{"a"}, left());
++  deep_fsck_remount();
++}
++
++// Design section 6: at the cap nothing new is granted and nothing granted is
++// taken back; below 90 % it grants again.
++TEST_P(RVDynWindowTest, Cap) {
++  OW_BLUESTORE_ONLY();
++  using namespace replicavault;
++  ow_setup();
++  const uint64_t W = 60 * NS, b0 = 1000000, M = 1 << 20;
++  auto vt = [&](uint64_t b) { return b * W + 5 * NS; };
++  for (auto& [id, h] : map<string, int>{{"aa", 1}, {"bb", 2}, {"cc", 3}}) {
++    ghobject_t o = ow_obj(obj(id), 0x2800 + h);
++    o.hobj.pool = ow_obj("x", 1).hobj.pool;
++    ow_put(o, 0, rv_bytes(M, h));
++  }
++  const int64_t pool = ow_obj("x", 1).hobj.pool;
++  ow_begin(600);
++  auto p = policy("10m 10m 0", "[pool " + stringify(pool) + "]\nmode = dynamic\ngroup = rbd\n"
++                  "w = 60s\nhistory = 24m\nincident = 1h\ncap = 10M\n");
++  ASSERT_EQ(0, groups().configure(store.get(), p.group_configs(), vt(b0)));
++  ASSERT_EQ(0, groups().census(store.get(), {pool}, vt(b0), {}));
++  ASSERT_EQ(0, trg.load(store.get()));
++  auto eval = [&](uint64_t now) {
++    vector<Trigger> f;
++    EXPECT_EQ(0, trg.evaluate(store.get(), groups(), &p, now, &f));
++    return f.size();
++  };
++  auto win = [&](const string& id, uint64_t t) {
++    return trg.window(pool, obj(id), t, t, p.dynamic_for(pool));
++  };
++  auto keep = [&](int64_t pl, const string& g, uint64_t from, uint64_t to) {
++    uint64_t w = trg.group_window(pl, g, from, to, p.dynamic_for(pl));
++    return w && to + w * NS > vt(b0 + 70);
++  };
++  const uint64_t b1 = b0 + 30;
++  groups().add(pool, obj("aa"), GC_DEL, vt(b1), 9 * M);
++  groups().add(pool, obj("bb"), GC_DEL, vt(b1), 10);	// untriggered: not counted
++  groups().add(pool, obj("aa"), GC_TRIM, vt(b1), M / 2);	// occupies the vault too
++  ASSERT_EQ(1u, eval(vt(b1)));
++  ASSERT_EQ(9 * M + M / 2, trg.granted_bytes(groups(), pool, vt(b1), p.dynamic_for(pool)));
++  ASSERT_EQ(3600u, win("aa", vt(b1 + 5))) << "open";
++  // 10 M: closed. What was granted stays, what comes next is not
++  groups().add(pool, obj("aa"), GC_OW, vt(b1 + 1), M / 2);
++  ASSERT_EQ(0u, eval(vt(b1 + 1)));
++  const auto closed = trg.list();
++  ASSERT_EQ(1u, closed.size());
++  ASSERT_TRUE(closed[0].capped);
++  ASSERT_EQ(3600u, win("aa", vt(b1 + 1)));
++  ASSERT_EQ(3600u, win("aa", vt(b1 - 5)));
++  ASSERT_EQ(0u, win("aa", vt(b1 + 1) + 1));
++  // a record of the epoch that was running stays covered
++  ASSERT_EQ(3600u, trg.window(pool, obj("aa"), vt(b1), vt(b1 + 5), p.dynamic_for(pool)));
++  // another group triggers at the cap: recorded, granted nothing
++  groups().add(pool, obj("bb"), GC_DEL, vt(b1 + 2), M);
++  ASSERT_EQ(1u, eval(vt(b1 + 2)));
++  ASSERT_TRUE(trg.active(pool, "rbd_data.bb"));
++  ASSERT_EQ(0u, win("bb", vt(b1 + 2)));
++  ASSERT_EQ(0u, eval(vt(b1 + 2))) << "fired twice";
++  // the same after a restart
++  Triggers u(g_ceph_context);
++  ASSERT_EQ(0, u.load(store.get()));
++  ASSERT_EQ(trg.list(), u.list());
++  // the counts that fill the cap are kept past the rule's history
++  ASSERT_EQ(0, groups().flush(store.get(), vt(b0 + 70), keep));
++  ASSERT_EQ(10 * M, trg.granted_bytes(groups(), pool, vt(b0 + 70), p.dynamic_for(pool)));
++  ASSERT_EQ(0u, groups().rows(pool)["rbd_data.bb"].count(b1)) << "not covered: pruned";
++  ow_remount();
++  ASSERT_EQ(0, groups().configure(store.get(), p.group_configs(), vt(b0 + 70)));
++  ASSERT_EQ(10 * M, trg.granted_bytes(groups(), pool, vt(b0 + 70), p.dynamic_for(pool)));
++  ASSERT_EQ(0u, eval(vt(b0 + 70)));
++  ASSERT_EQ(0u, win("aa", vt(b0 + 70))) << "still at the cap";
++  // the first bucket expires after an hour: 0.5 M left, both groups open
++  const uint64_t t2 = (b1 + 1) * W + 3600 * NS;
++  ASSERT_EQ(0u, eval(t2));
++  ASSERT_EQ(M / 2, trg.granted_bytes(groups(), pool, t2, p.dynamic_for(pool)));
++  ASSERT_EQ(3600u, win("aa", t2 + NS));
++  ASSERT_EQ(3600u, win("bb", t2 + NS));
++  ASSERT_EQ(0u, win("aa", vt(b0 + 70))) << "made while closed: fixed windows";
++  ASSERT_EQ(0u, win("bb", vt(b1 + 2)));
++  ASSERT_EQ(3600u, win("aa", vt(b1 + 1))) << "granted before: untouched";
++  // one new trigger below the cap gets its whole backlog, then it is closed
++  groups().add(pool, obj("cc"), GC_DEL, t2 + W, 50 * M);
++  ASSERT_EQ(1u, eval(t2 + W));
++  ASSERT_EQ(3600u, win("cc", t2 + W));
++  ASSERT_EQ(0u, win("cc", t2 + W + 1));
++  ASSERT_EQ(0u, win("aa", t2 + W + 1));
++  deep_fsck_remount();
++}
++
++// Design section 5.3: retired collections of a dynamic pool trigger for the
++// whole pool before anything is released, whatever the rule or the cap says.
++TEST_P(RVDynWindowTest, PoolDeletion) {
++  OW_BLUESTORE_ONLY();
++  using namespace replicavault;
++  ow_setup();
++  ow_begin(600);
++  while (store->rv_vault_time() < 3 * NS) {
++    usleep(100000);
++  }
++  const uint64_t now = store->rv_vault_time();
++  const string dyn = "\nmode = dynamic\ngroup = rbd\nw = 60s\nhistory = 24m\nincident = 1h\ncap = 1K\n";
++  auto p = policy("60s 60s 0", "[pool 17]" + dyn);
++  auto zero = policy("0 0 0");
++  ASSERT_EQ(0, trg.load(store.get()));
++  // past its fixed window already: the OSD was down, say
++  auto c7 = make_retired(17, 3, stringify(now - 100 * NS));
++  auto c8 = make_retired(18, 3, stringify(now - 2 * NS));
++  auto e = entry("anything", now - 100 * NS, 17);	// deleted before the pool was
++  auto st = pass(p);
++  ASSERT_EQ(0u, st.released);
++  ASSERT_EQ(1u, trg.list().size()) << "one per pool, dynamic pools only";
++  auto t = trg.list()[0];
++  ASSERT_EQ(17, t.pool);
++  ASSERT_EQ(GROUP_POOL, t.group);
++  ASSERT_TRUE(t.deletion());
++  ASSERT_TRUE(t.open());
++  pass(p);
++  ASSERT_EQ(1u, trg.list().size()) << "fired again";
++  auto w = windows(p, true);
++  ASSERT_EQ(3600u, w[e]);
++  for (auto& [o, s] : w) {
++    ASSERT_EQ(o.hobj.pool == 18 ? 60u : 3600u, s) << o;
++  }
++  // the cap does not close it
++  ASSERT_EQ(0, groups().configure(store.get(), p.group_configs(), now));
++  groups().add(17, "x", GC_DEL, now, 1 << 20);
++  ASSERT_EQ(0, trg.evaluate(store.get(), groups(), &p, store->rv_vault_time(), nullptr));
++  ASSERT_TRUE(trg.list()[0].open());
++  // root removes the section and the fixed windows: pool 18 goes, 17 stays
++  st = pass(zero);
++  ASSERT_EQ(1u, st.collections_removed);
++  ASSERT_FALSE(coll_exists(c8));
++  ASSERT_TRUE(coll_exists(c7));
++  ASSERT_TRUE(store->exists(mch, e));
++  // without its triggers it would have gone
++  ASSERT_EQ(0, trg.load(store.get()));
++  ASSERT_EQ(0u, pass(zero).released);
++  ASSERT_GT(run(&zero).released, 0u);
++  ASSERT_FALSE(coll_exists(c7));
++  deep_fsck_remount();
++}
++
++INSTANTIATE_TEST_SUITE_P(
++  ObjectStore,
++  RVDynWindowTest,
++  ::testing::Values(
++#if defined(WITH_BLUESTORE)
++    "bluestore"
++#endif
++  ));
++
+ INSTANTIATE_TEST_SUITE_P(
+   ObjectStore,
+   RVOverwriteTest,
+-- 
+2.43.0
+
