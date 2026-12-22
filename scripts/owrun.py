@@ -178,7 +178,7 @@ def expect(args):
                 files[osd] = open(os.path.join(outdir, "expect-%d.jsonl" % osd), "w")
             x = {**rec, "role": role}
             if eps is not None:
-                x["start"] = eps[str(osd)] * eps["_es"]
+                x["start"] = eps["_start"][str(osd)] if "_start" in eps else eps[str(osd)] * eps["_es"]
             files[osd].write(json.dumps(x) + "\n")
     print(json.dumps({"objects": len(names), "osds": sorted(files)}))
 

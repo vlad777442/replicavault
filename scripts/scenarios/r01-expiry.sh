@@ -128,7 +128,7 @@ for f in os.listdir(src):
             if rc:
                 if x["role"] != "primary":
                     continue
-                x["start"] = E[osd] * E["_es"]
+                x["start"] = E["_start"][osd] if "_start" in E else E[osd] * E["_es"]
             o.write(json.dumps(x) + "\n")
 EOF
 

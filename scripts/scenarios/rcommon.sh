@@ -16,7 +16,7 @@
 # Scans use the ow build's ceph-objectstore-tool (RC_COT). The rc tool would start the
 # store's vault clock at mount and renew the persisted high-water mark H, which is the
 # value the checks compare against.
-export RV_RESULTS_SUBDIR=rc
+export RV_RESULTS_SUBDIR=${RC_RESULTS_SUBDIR:-rc}
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 RCS=$SCEN_DIR/..
@@ -91,6 +91,19 @@ rc_clocks() {
     res+="\"$n\": $(ceph tell "osd.$n" rv clock dump -f json 2>/dev/null || echo '{}'),"
   done
   echo "${res%,}}" > "$1"
+  # rv_epoch_clock=wall: an epoch starts on the wall clock, records and vault entries carry
+  # vault time; so add the wall time of the dump and each epoch's start in vault seconds
+  # (1 s early: records of the epoch carry its exact start, rv.ow.start_vt)
+  python3 - "$1" <<'PYEOF'
+import json, sys, time
+p = sys.argv[1]; c = json.load(open(p)); w = time.time_ns()
+for v in c.values():
+    if v and "epoch" in v:
+        v["wall_ns"] = w
+        es = v["epoch_seconds"]
+        v["start_vs"] = (v["vt_ns"] - w) / 1e9 + v["epoch"] * es - 1 if v.get("epoch_wall") else v["epoch"] * es
+json.dump(c, open(p, "w"))
+PYEOF
 }
 
 # rc_wait_new_epoch -> JSON {"osd": epoch, ..., "_es": epoch_seconds}, at least 2 s after
@@ -113,7 +126,7 @@ rc_wait_new_epoch() {
   # osd.4's next epoch 5 s after the wait). Dies if the phases leave no such moment.
   w=$(python3 -c 'import json,sys,math
 c = json.load(open(sys.argv[1])); room = int(sys.argv[2])
-left = [((v["epoch"] + 1) * v["epoch_seconds"] - v["vt_ns"] / 1e9) for v in c.values()]
+left = [((v["epoch"] + 1) * v["epoch_seconds"] - (v["wall_ns"] if v.get("epoch_wall") else v["vt_ns"]) / 1e9) for v in c.values()]
 es = list(c.values())[0]["epoch_seconds"]
 t0 = max(math.ceil(l / 0.999) for l in left) + 2
 for t in range(t0, t0 + 2 * es):
@@ -126,7 +139,7 @@ else:
   rc_clocks "$c"
   python3 -c 'import json,sys
 c = json.load(open(sys.argv[1]))
-print(json.dumps({**{n: v["epoch"] for n, v in c.items()}, "_es": list(c.values())[0]["epoch_seconds"]}))' "$c"
+print(json.dumps({**{n: v["epoch"] for n, v in c.items()}, "_es": list(c.values())[0]["epoch_seconds"], "_start": {n: v["start_vs"] for n, v in c.items()}}))' "$c"
 }
 
 # rc_epoch_seconds_left EPOCHS_JSON -> seconds until the first OSD leaves its epoch
@@ -138,7 +151,7 @@ rc_epoch_seconds_left() {
   rc_clocks "$WORK/clock-left.json"
   python3 -c 'import json,sys
 c = json.load(open(sys.argv[1])); e = json.loads(sys.argv[2])
-print(int(min(((e[n] + 1) * v["epoch_seconds"] - v["vt_ns"] / 1e9) for n, v in c.items())))' "$WORK/clock-left.json" "$1"
+print(int(min(((e[n] + 1) * v["epoch_seconds"] - (v["wall_ns"] if v.get("epoch_wall") else v["vt_ns"]) / 1e9) for n, v in c.items())))' "$WORK/clock-left.json" "$1"
 }
 
 # rc_scan TAG POOL_IDS(csv) [--data]: stop each OSD (RC_SCAN_OSDS: only those) (noout), scan its vault entries and

@@ -9,7 +9,7 @@ HERE=$(dirname "$(readlink -f "$0")"); ROOT=$(cd "$HERE/../.." && pwd)
 source "$HERE/env.sh"; rv_require_cluster
 name=${1:?usage: $0 NAME [STEP...]}; shift
 OUTD=$ROOT/results/dyn/regression-$name; mkdir -p "$OUTD"
-export RV_RESULTS_SUBDIR=dyn/regression-$name RC_COT=$CEPH_BUILD/bin/ceph-objectstore-tool RC_POLICY=/etc/ceph/replicavault-policy.conf
+export RV_RESULTS_SUBDIR=dyn/regression-$name RC_RESULTS_SUBDIR=dyn/regression-$name OW_EPOCH_S=$(ceph tell osd.0 config get rv_epoch_seconds -f json | python3 -c "import json,sys; print(json.load(sys.stdin)[\"rv_epoch_seconds\"])") RC_COT=$CEPH_BUILD/bin/ceph-objectstore-tool RC_POLICY=/etc/ceph/replicavault-policy.conf
 # the earlier phases' scripts call the scan tools *.ow (the tree they were built from): here
 # that is the dyn tree's own tools
 for t in ceph-objectstore-tool ceph-bluestore-tool; do ln -sfn "$(readlink -f "$CEPH_BUILD/bin/$t")" "$CEPH_BUILD/bin/$t.ow"; done

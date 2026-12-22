@@ -65,6 +65,19 @@ ow_clocks() {
     res+="\"$n\": $(ceph tell "osd.$n" rv clock dump -f json 2>/dev/null || echo '{}'),"
   done
   echo "${res%,}}" > "$1"
+  # rv_epoch_clock=wall: an epoch starts on the wall clock, records and vault entries carry
+  # vault time; so add the wall time of the dump and each epoch's start in vault seconds
+  # (1 s early: records of the epoch carry its exact start, rv.ow.start_vt)
+  python3 - "$1" <<'PYEOF'
+import json, sys, time
+p = sys.argv[1]; c = json.load(open(p)); w = time.time_ns()
+for v in c.values():
+    if v and "epoch" in v:
+        v["wall_ns"] = w
+        es = v["epoch_seconds"]
+        v["start_vs"] = (v["vt_ns"] - w) / 1e9 + v["epoch"] * es - 1 if v.get("epoch_wall") else v["epoch"] * es
+json.dump(c, open(p, "w"))
+PYEOF
 }
 
 # ow_wait_boundary -> the new epoch, 2 s after its start (rc: see the header)
@@ -81,7 +94,7 @@ ow_wait_boundary() {
   ow_clocks "$c"
   w=$(python3 -c 'import json,sys,math
 c = json.load(open(sys.argv[1])); room = int(sys.argv[2])
-left = [((v["epoch"] + 1) * v["epoch_seconds"] - v["vt_ns"] / 1e9) for v in c.values()]
+left = [((v["epoch"] + 1) * v["epoch_seconds"] - (v["wall_ns"] if v.get("epoch_wall") else v["vt_ns"]) / 1e9) for v in c.values()]
 es = list(c.values())[0]["epoch_seconds"]
 t0 = max(math.ceil(l / 0.999) for l in left) + 2
 for t in range(t0, t0 + 2 * es):
@@ -95,7 +108,7 @@ else:
   e=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["0"]["epoch"])' "$c")
   python3 -c 'import json,sys
 c = json.load(open(sys.argv[1]))
-print(json.dumps({**{n: v["epoch"] for n, v in c.items()}, "_es": list(c.values())[0]["epoch_seconds"]}))' "$c" \
+print(json.dumps({**{n: v["epoch"] for n, v in c.items()}, "_es": list(c.values())[0]["epoch_seconds"], "_start": {n: v["start_vs"] for n, v in c.items()}}))' "$c" \
     > "$RUN_DIR/epochs-$e.json"
   echo "$e"
 }
@@ -106,7 +119,7 @@ ow_seconds_left() {
   ow_clocks "$RUN_DIR/clock-left.json"
   python3 -c 'import json,sys
 c = json.load(open(sys.argv[1])); e = json.load(open(sys.argv[2]))
-print(int(min(((e[n] + 1) * v["epoch_seconds"] - v["vt_ns"] / 1e9) for n, v in c.items() if "epoch" in v)))' \
+print(int(min(((e[n] + 1) * v["epoch_seconds"] - (v["wall_ns"] if v.get("epoch_wall") else v["vt_ns"]) / 1e9) for n, v in c.items() if "epoch" in v)))' \
     "$RUN_DIR/clock-left.json" "$RUN_DIR/epochs-$1.json"
 }
 

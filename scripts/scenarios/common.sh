@@ -48,7 +48,7 @@ scenario_init() {
   rv_check_osd_binaries || die "an OSD runs a stale binary; use scripts/use-build.sh"
   MODE=$(rv_build)
   # the dyn build is rc plus opt-in dynamic windows: its regression runs the rc checks
-  [[ $MODE == dyn ]] && MODE=rc
+  [[ $MODE == dyn || $MODE == rc-eval ]] && MODE=rc
   CEPH_GIT=$(rv_ceph_git)
   SCEN_START=$SECONDS
   log "scenario $SCENARIO: mode=$MODE ceph=$CEPH_GIT runs=$RUNS pool=$POOL"
