@@ -274,3 +274,12 @@ Next, automatically:
   - Unit tests 66 of 66, the same test names as the working build.
 
 **Correction to the d10/d11 entry above (2026-12-20), "rotated":** the entry says that rotation put about 5 % of the image per w "into snapshot trims". Trims never count toward the rule: its signal is del + ow (`src/os/RVGroups.h:66`, **verified**). What triggered was the overwrites, 0.8 % of the image a minute, about 4.8 % per w against the 3 % threshold. On an image with snapshots, those are recorded by reference and counted as `ow`. The conclusion stands: at real scale, hourly snapshots with 0.8 % change per hour stay under 3 % per w, whatever the rotation.
+
+## 2026-12-22: fixed-mode control state passes (`results/dyn/regression-fixed/fixedstate/`)
+
+Every pool was in fixed mode. Each OSD was stopped in turn and its meta collection listed offline (`vault-scan.py --rv-ctl --rv-dyn`). Then 8fa1b44 started on the same stores and the same policy file, and the scan was repeated.
+- **No dyn objects:** every OSD holds exactly `rvctl_clock`, `rvctl_counters` and `rvctl_policy`, on both builds. There is no `rvctl_groups` and no `rvctl_triggers`.
+- **Stored policy text:** byte-identical on all 6 OSDs (179 bytes) before and after 8fa1b44 rewrote it.
+- **8fa1b44's start:** on each OSD, it read the last valid policy that the dyn build stored ("last valid policy read from … rvctl_policy") and logged "compared with the last valid policy". It logged no change line.
+
+Next: the pass with a dynamic pool present (`dynbg`, pool 54) started at 09:30 local.
