@@ -60,6 +60,7 @@ FIO = {   # workload -> (rw, bs, iodepth, extra)
 }
 WORKLOADS = list(FIO) + ["rados-write", "rados-seq", "rados-rand", "rados-delete",
                          "cephfs-create", "cephfs-stat", "cephfs-unlink",
+                         "cephfs-dirs-create", "cephfs-dirs-stat", "cephfs-dirs-unlink",
                          "rgw-put", "rgw-get", "rgw-delete"]
 
 
@@ -368,8 +369,15 @@ def prep_rbd(a):
 
 
 # ------------------------------------------------------------------ CephFS metadata
+DIR_FILES = 1000     # cephfs-dirs-*: far below mds_bal_split_size (10,000), so no directory is ever split
+
+
 def run_cephfs(a):
+    """cephfs-*: all threads in one shared directory, which the MDS splits as it grows, stalling every
+    thread meanwhile. cephfs-dirs-*: each thread fills directories of its own, DIR_FILES files each."""
     import cephfs
+    dirs, op = "-dirs-" in a.workload, a.workload.rsplit("-", 1)[1]
+    tag = "%d-%d" % (a.run, time.time())
     nthreads = 8
     fss = []
     for _ in range(nthreads):
@@ -381,21 +389,27 @@ def run_cephfs(a):
     except cephfs.ObjectExists:
         pass
     data = os.urandom(SMALL)
-    lists = "/var/tmp/bench-cephfs-files.json"
+    lists = "/var/tmp/bench-cephfs-%sfiles.json" % ("dirs-" if dirs else "")
     lock = threading.Lock()
     state_ = {"measuring": False, "lat": [], "made": [], "errors": 0, "stop": False}
 
     def op_create(fs, t, i):
-        p = ("%s/t%d-%d-%d" % (FS_DIR, a.run, t, i)).encode()
+        if dirs:
+            d = "%s/d%s-%d-%d" % (FS_DIR, tag, t, i // DIR_FILES)
+            if i % DIR_FILES == 0:
+                fs.mkdir(d.encode(), 0o755)
+            p = ("%s/%d" % (d, i)).encode()
+        else:
+            p = ("%s/t%d-%d-%d" % (FS_DIR, a.run, t, i)).encode()
         fd = fs.open(p, "w", 0o644)
         fs.write(fd, data, 0)
         fs.close(fd)
         return p.decode()
 
-    names = json.load(open(lists)) if a.workload != "cephfs-create" and os.path.exists(lists) else []
-    if a.workload != "cephfs-create" and not names:
+    names = json.load(open(lists)) if op != "create" and os.path.exists(lists) else []
+    if op != "create" and not names:
         sys.exit("no files: run cephfs-create first")
-    if a.workload == "cephfs-unlink":
+    if op == "unlink":
         random.Random(a.run).shuffle(names)
     nxt = {"i": 0}
 
@@ -403,7 +417,7 @@ def run_cephfs(a):
         with lock:
             i = nxt["i"]
             nxt["i"] += 1
-        if a.workload == "cephfs-unlink":
+        if op == "unlink":
             return names[i] if i < len(names) else None
         return names[random.randrange(len(names))]
 
@@ -412,19 +426,19 @@ def run_cephfs(a):
         while not state_["stop"]:
             t0 = time.monotonic()
             try:
-                if a.workload == "cephfs-create":
+                if op == "create":
                     p = op_create(fs, t, i)
                 else:
                     p = take()
                     if p is None:
                         return
-                    if a.workload == "cephfs-stat":
+                    if op == "stat":
                         fs.stat(p.encode())
                     else:
                         fs.unlink(p.encode())
                 dt = time.monotonic() - t0
                 with lock:
-                    if a.workload == "cephfs-create":
+                    if op == "create":
                         state_["made"].append(p)
                     if state_["measuring"]:
                         state_["lat"].append(dt)
@@ -448,10 +462,10 @@ def run_cephfs(a):
     state_["stop"] = True
     for th in ths:
         th.join()
-    if a.workload == "cephfs-create":
+    if op == "create":
         with open(lists, "w") as f:
             json.dump(state_["made"], f)
-    elif a.workload == "cephfs-unlink":
+    elif op == "unlink":
         left = names[nxt["i"]:]
         with open(lists, "w") as f:
             json.dump(left, f)
@@ -459,8 +473,9 @@ def run_cephfs(a):
         fs.shutdown()
     n = len(state_["lat"])
     res = {"ops": n, "errors": state_["errors"], "seconds": dur, "ops_per_s": n / dur if dur else 0,
-           "lat_ms": lat_summary(state_["lat"]), "threads": nthreads, "file_size": SMALL}
-    if a.workload == "cephfs-unlink" and not any(th.is_alive() for th in ths) and dur < a.runtime - 1:
+           "lat_ms": lat_summary(state_["lat"]), "threads": nthreads, "file_size": SMALL,
+           "files_per_dir": DIR_FILES if dirs else None}
+    if op == "unlink" and not any(th.is_alive() for th in ths) and dur < a.runtime - 1:
         res["note"] = "ran out of files after %.0f s of the measured phase" % dur
     return res
 

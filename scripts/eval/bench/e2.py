@@ -4,6 +4,7 @@ Run on node0: sudo -E env PATH PYTHONPATH LD_LIBRARY_PATH python3 e2.py leg --sy
 
   e2.py leg --system vanilla|rv-full|vanilla-nodefer|rv-noow --out DIR [--rounds 5]
             [--resume]     continue a leg on the cluster as it is (finished runs are skipped)
+            [--tail-only]  only the many-directories CephFS phase and the final fsck, on that leg's cluster
             [--smoke]      1 round, 5 s runs, 2 GiB image: tests the driver, not a measurement
 """
 import argparse
@@ -23,6 +24,8 @@ SYSTEMS = {"vanilla": ("vanilla", "vanilla"), "rv-full": ("rc-eval", "rv-full-wa
 ORDER = ["rbd-randwrite-4k", "rbd-randread-4k", "rbd-mix-4k", "rbd-seqwrite-64k", "rbd-seqread-64k",
          "rbd-seqwrite-1m", "rbd-seqread-1m", "rados-write", "rados-seq", "rados-rand", "rados-delete",
          "cephfs-create", "cephfs-stat", "cephfs-unlink", "rgw-put", "rgw-get", "rgw-delete"]
+TAIL = ["cephfs-dirs-create", "cephfs-dirs-stat", "cephfs-dirs-unlink"]
+SHARED_DIR = ("cephfs-create", "cephfs-stat", "cephfs-unlink")   # may fail twice: the MDS splits the directory
 POOLS = (("bench-rbd", "rbd"), ("bench-rados", "rados"), ("bench-del", "rados"))
 BENCH = os.path.join(HERE, "bench.py")
 CREATE = os.path.join(DEPLOY, "create-cluster.sh")
@@ -197,8 +200,38 @@ def run_one(a, w, k):
             while os.path.exists(path[:-5] + "-failed%d.json" % n):
                 n += 1
             os.replace(path, path[:-5] + "-failed%d.json" % n)
+        if attempt == 2 and w in SHARED_DIR:
+            ev("given_up", workload=w, k=k)
+            return
         if attempt == 2:
             raise RuntimeError("%s run %d failed twice: %s" % (w, k, (r.stdout + r.stderr)[-500:]))
+
+
+def tail(a):
+    """CephFS metadata in many small directories, after the rounds: OSDs restarted, RGW stopped, node2's MDS active."""
+    osds = {str(o): cj("osd", "find", str(o))["host"] for o in cj("osd", "ls")}
+    for h in sorted(set(osds.values())):
+        on(h, "systemctl stop 'rv-ceph@rgw.*' 'rv-ceph@mds.*'", check=False)
+    sh([CEPH, "osd", "set", "noout"])
+    for o, h in osds.items():
+        on(h, "systemctl restart rv-ceph@osd.%s" % o, timeout=900)
+    time.sleep(20)
+    sh([CEPH, "osd", "unset", "noout"])
+    e1.wait_clean()
+    for h in ("node2", "node3"):
+        on(h, "systemctl reset-failed rv-ceph@mds.%s 2>/dev/null; systemctl start rv-ceph@mds.%s" % (h, h))
+        for _ in range(60):
+            info = cj("fs", "dump")["filesystems"][0]["mdsmap"]["info"].values()
+            if any(x["name"] == "node2" and x["state"] == "up:active" for x in info):
+                break
+            time.sleep(5)
+        else:
+            raise RuntimeError("node2's MDS is not active")
+    ev("tail_started")
+    for k in range(1, (1 if a.smoke else a.rounds) + 1):
+        for w in TAIL:
+            run_one(a, w, k)
+    ev("tail_done", health=sh([CEPH, "health"], quiet=True).stdout.strip())
 
 
 def cmd_leg(a):
@@ -208,6 +241,13 @@ def cmd_leg(a):
     os.makedirs(a.out, exist_ok=True)
     if a.resume and os.path.exists(os.path.join(a.out, "run.json")):
         RUN.update(json.load(open(os.path.join(a.out, "run.json"))))
+    if a.tail_only:
+        if e1.state_get("fsid") != RUN["cluster"]["state"]["fsid"]:
+            raise SystemExit("the running cluster is not this leg's")
+        RUN["dir"] = a.out
+        RUN["first_fsck"] = RUN.pop("final_fsck", None)
+        RUN["tail_repo_commit"] = sh(["git", "-C", e1.REPO, "rev-parse", "HEAD"], check=False, user=True).stdout.strip()
+        return finish(a)
     RUN.update({"dir": a.out, "experiment": "E2", "system": a.system, "smoke": a.smoke, "started": time.time(),
                 "repo_commit": sh(["git", "-C", e1.REPO, "rev-parse", "HEAD"], check=False, user=True).stdout.strip()})
     if not a.resume:
@@ -223,6 +263,11 @@ def cmd_leg(a):
             run_one(a, w, k)
         RUN.setdefault("df", {})[str(k)] = {"df": cj("df"), "osd_df": cj("osd", "df")}
         ev("round_done", k=k, health=sh([CEPH, "health"], quiet=True).stdout.strip())
+    finish(a)
+
+
+def finish(a):
+    tail(a)
     RUN["layout_at_end"] = pg_layout()       # with the pools RGW creates on first use
     RUN["crashes"] = sh([CEPH, "crash", "ls", "-f", "json"], check=False).stdout[-2000:]
     RUN["final_fsck"] = fsck_all()
@@ -240,9 +285,11 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--rounds", type=int, default=5)
     p.add_argument("--resume", action="store_true")
+    p.add_argument("--tail-only", action="store_true")
     p.add_argument("--smoke", action="store_true")
     p.set_defaults(f=cmd_leg)
     a = ap.parse_args()
+    a.resume = a.resume or a.tail_only
     a.f(a)
 
 

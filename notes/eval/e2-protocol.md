@@ -40,3 +40,13 @@ rbd randwrite 4 KiB, rbd mix, rados write and rados delete, each over two full i
 ## Changes before the first counted run (2026-12-21)
 
 The smoke test (`vanilla`, 17 of 17 workloads, fsck clean, kept outside `results/`) showed that the first draft would have confounded systems with PG placement. A redeploy gives the pools new ids, and OSD ids depended on which host finished first, so each leg would have had its own placement. In the smoke test's, one OSD was primary for 1.63 times its share of `bench-rbd`. All five rounds of a leg share one placement, so the confidence intervals would not have shown it. Hence the new cluster per leg and the fixed layout. **Limit:** the absolute numbers are those of one placement. It was settled in the second smoke test (`rv-full`, 17 of 17, fsck clean): on `bench-rbd` the busiest OSD is primary for 22 of 128 PGs, against 16 if even.
+
+## Change after leg 1 (`vanilla`), before any other system was measured (2026-12-21)
+
+**Problem.** `cephfs-create` puts all 8 threads in one shared directory. The MDS splits that directory as it grows (`fragmentdir`), and its log shows every create waiting behind the split, for up to about 220 s. In `vanilla`, 3 of 8 runs completed nothing in their 120 s, and the other five gave 580 to 1,868 ops/s. The failure rule discarded the three and repeated them, which overstates throughput.
+
+**Change, the same on every leg.** Nothing in Ceph's configuration changes.
+1. **Added after the five rounds:** `cephfs-dirs-create`, `-stat`, `-unlink`, five times. Each thread fills directories of its own, 1,000 files each, far below the split size (10,000). Before it, the OSDs restart, RGW stops, and node2's MDS is made active. The deep fsck comes after it. These are the CephFS rows of the paper's figure.
+2. **Kept in the rounds:** the shared-directory workloads, so that every leg's rounds are the same as leg 1's. Two failures there no longer stop the leg. **Every attempt is reported, the zeros included**; a median of the kept runs alone must not be.
+
+Leg 1 was completed on its own cluster (`e2.py leg --tail-only`), after its first fsck, so it has two fscks. The change was decided from vanilla's results only.
