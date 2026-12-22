@@ -15,7 +15,7 @@ wait_clean 300 || die "not clean"
 ceph osd pool create "$P" 8 8 replicated --autoscale-mode=off >/dev/null
 ceph osd pool application enable "$P" rados >/dev/null
 PID=$(ceph osd pool ls detail -f json | python3 -c 'import json,sys; print([p["pool_id"] for p in json.load(sys.stdin) if p["pool_name"]==sys.argv[1]][0])' "$P")
-{ cat "$RV_ROOT/scripts/dyn/policy-base.conf"; printf '[pool %s]\nwindows = %ss %ss 0\n' "$PID" $W $W; } > "$WORK/policy"
+{ cat "${DYN_POLICY_BASE:-$RV_ROOT/scripts/dyn/policy-base.conf}"; printf '[pool %s]\nwindows = %ss %ss 0\n' "$PID" $W $W; } > "$WORK/policy"
 sudo -n install -o root -g root -m 0644 "$WORK/policy" "$POLICY.new"; sudo -n mv "$POLICY.new" "$POLICY"
 wait_clean 300 || die "not clean"
 for o in del ow keep; do head -c 4194304 /dev/urandom > "$WORK/$o"; rados -p "$P" put $o "$WORK/$o"; done

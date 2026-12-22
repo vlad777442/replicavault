@@ -193,6 +193,24 @@ def scan_dyn(base, osd):
         print(json.dumps(out))
 
 
+def scan_ctl(base, osd):
+    """{"kind": "rv_ctl", "objects", "policy"}: the names of every rvctl_* control object in
+    the vault namespace, and rvctl_policy's omap (the stored policy text) as stored."""
+    out = {"kind": "rv_ctl", "osd": osd, "objects": [], "policy": None}
+    for d in sorted(os.listdir(base)):
+        if ":replicavault::" not in d:
+            continue
+        name = d.split("::", 1)[1].rsplit(":", 1)[0]
+        if not name.startswith("rvctl_"):
+            continue
+        out["objects"].append(name)
+        if name == "rvctl_policy":
+            od = os.path.join(base, d, "omap")
+            out["policy"] = {k: read_file(os.path.join(od, k)).decode(errors="replace")
+                             for k in sorted(os.listdir(od))} if os.path.isdir(od) else {}
+    print(json.dumps(out))
+
+
 def read_object(e):
     """data, user xattrs and omap of FuseStore object dir e."""
     data = read_file(os.path.join(e, "data"))
@@ -319,6 +337,8 @@ def main():
                     help="also print the rc vault clock's persisted values (rvctl_clock)")
     ap.add_argument("--rv-dyn", action="store_true",
                     help="also print the dyn build's control objects (counters, triggers)")
+    ap.add_argument("--rv-ctl", action="store_true",
+                    help="also list every rvctl_* control object and the stored policy text")
     a = ap.parse_args()
     global LIST_ONLY
     LIST_ONLY = a.list_only
@@ -347,6 +367,8 @@ def main():
             scan_clock(os.path.join(a.mnt, "meta", "all"), a.osd)
         if a.rv_dyn:
             scan_dyn(os.path.join(a.mnt, "meta", "all"), a.osd)
+        if a.rv_ctl:
+            scan_ctl(os.path.join(a.mnt, "meta", "all"), a.osd)
         if not a.retired_only:
             scan_vault(os.path.join(a.mnt, "meta", "all"), a.osd, a.vault_digests, a.export_vault)
         if a.retired or a.retired_only:
