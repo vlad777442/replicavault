@@ -130,7 +130,7 @@ ow_check_epoch() {
   ow_clocks "$RUN_DIR/clock-check.json"
   python3 -c 'import json,sys
 c = json.load(open(sys.argv[1])); e = json.load(open(sys.argv[2]))
-sys.exit(0 if all(c.get(n, {}).get("epoch") == v for n, v in e.items() if n != "_es") else 1)' \
+sys.exit(0 if all(c.get(n, {}).get("epoch") == v for n, v in e.items() if not n.startswith("_")) else 1)' \
     "$RUN_DIR/clock-check.json" "$RUN_DIR/epochs-$1.json"
 }
 
