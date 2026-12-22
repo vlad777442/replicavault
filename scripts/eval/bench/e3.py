@@ -60,7 +60,7 @@ def point(a, name):
         frag[h] = on(h, "for d in /var/lib/ceph/osd/ceph-*; do i=${d##*-}; echo $i $(ceph daemon osd.$i "
                         "bluestore allocator score block 2>&1 | tr -d '\\n '); done", check=False).stdout
     RUN.setdefault("points", {})[name] = {"mb_s": res, "allocator_score": frag, "df": cj("df"), "t": time.time()}
-    ev("point", name=name, **{k: round(v, 1) for k, v in res.items()})
+    ev("point", at=name, **{k: round(v, 1) for k, v in res.items()})
 
 
 def vault_left(osds, pid):
