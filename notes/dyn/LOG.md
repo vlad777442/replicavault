@@ -264,3 +264,13 @@ Every batch deep fsck is clean. The earlier failed attempts were harness faults,
 Next, automatically:
 - the fixed-mode control-state check (`scripts/dyn/fixedstate.sh`): no `rvctl_groups` or `rvctl_triggers` on any OSD, and the stored `rvctl_policy` text byte-identical after 8fa1b44 rewrites it from the same file;
 - the pass with a dynamic pool present (`scripts/dyn/regress-dynpool.sh`).
+
+## 2026-12-22: `ceph-patch/dyn/` exported; a clean rebuild reproduces `3992907`
+
+- `ceph-patch/dyn/0001`–`0005` are `git format-patch 8fa1b44..replicavault-dyn`. The README documents them.
+- Clean rebuild (`results/dyn/verify-rebuild/`): a fresh shallow clone of v19.2.3 from GitHub (`c92aebb`), then `git am --committer-date-is-author-date` of `rc/*`, `eval/*` and `dyn/*` with the patch author's identity.
+  - After rc and eval, HEAD is `8fa1b44` exactly. After dyn, it is `3992907bc0e7` exactly, with tree `08b78bc868cc`, the same as the branch.
+  - Fresh `build/` (Debug, `-DWITH_TESTS=ON`, `-DENABLE_GIT_VERSION=OFF`): cmake 18 s; `ninja ceph-osd ceph_test_objectstore ceph-objectstore-tool` 640 s with ccache, rc 0.
+  - Unit tests 66 of 66, the same test names as the working build.
+
+**Correction to the d10/d11 entry above (2026-12-20), "rotated":** the entry says that rotation put about 5 % of the image per w "into snapshot trims". Trims never count toward the rule: its signal is del + ow (`src/os/RVGroups.h:66`, **verified**). What triggered was the overwrites, 0.8 % of the image a minute, about 4.8 % per w against the 3 % threshold. On an image with snapshots, those are recorded by reference and counted as `ow`. The conclusion stands: at real scale, hourly snapshots with 0.8 % change per hour stay under 3 % per w, whatever the rotation.
