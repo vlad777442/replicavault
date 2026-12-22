@@ -1,6 +1,6 @@
 # ReplicaVault trace simulator: report (S7)
 
-**Status: draft, 2026-12-11.** Everything except §3 (S6, the validation against the cluster) is final for review. S6 is prepared (`sim/s6/`), and the evaluation session runs it on its cluster (2026-12-21). Until §3 is filled in, **no number in this report has been checked against the real system.** The model's rules come from the reports and code it cites, but how closely they match the running system is not yet measured.
+**Status: complete draft for review, 2026-12-22.** The model's count of retained bytes and records was checked against the real system (S6, §3): identical, record for record, on one 3 h slice of one volume. **Release, the `warm` and `lower` modes, deletes on RBD and the costs of the baselines were not checked**, and rest on the reports and code the model cites.
 
 Sources: `sim/TRACES.md` (traces), `sim/MODEL.md` (model; §-numbers below are MODEL's unless stated), `sim/LOG.md` (run log), `sim/results/` (derived results), `sim/figures/` (figures). RC = `results/rc/RC_REPORT.md`, OW = `results/ow/OW_REPORT.md`, P5 = proposal revision 5, PLAN = `notes/eval/plan.md` (all on `main`).
 
@@ -82,7 +82,7 @@ All are listed in `MODEL.md` §7. The ones that move numbers:
 1. **Pre-trace contents:** bracketed by the three modes.
 2. **No failures, role changes, chain rule, compression, strays or fragmentation.**
 3. **Release exactly at expiry:** the release rate is flagged, not modeled.
-4. **Record metadata m_rec = 0.** S6 is to calibrate it from the disk scan; RocksDB amplification is not modeled. **Every ReplicaVault cost in this report is data only.**
+4. **Record metadata m_rec = 0.** S6 gives a rough 9 KB per record at most (§3); RocksDB amplification is not modeled. **Every ReplicaVault cost in this report is data only.**
 5. **B3:** fleet-wide FIFO sync queue; transfer at extent granularity; the initial full copy is not modeled.
 6. **Placement is hashed, not CRUSH:** it affects per-OSD peaks only.
 7. **Object traces:** live bytes are a lower bound (keys are known only once a request carries their size). 37 % of deletes are of unsized keys, so known bytes are a lower bound and an imputed number is given beside them.
@@ -92,9 +92,11 @@ All are listed in `MODEL.md` §7. The ones that move numbers:
 
 ---
 
-## 3. Validation against the cluster (S6): **prepared, not run**
+## 3. Validation against the cluster (S6): **simulator and disk identical**
 
-**Not run yet.** The evaluation session runs S6 on its cluster, in the slot after campaign 3 and before the redeploy for E2 (Vlad, 2026-12-13 and 12-21), and returns the results. Tools, slice and instructions: `sim/s6/` (`README.md`).
+**Result (2026-12-22):** on both the primary and the retainer, the disk held exactly what the simulator computes: **2,154 records and 6,704,910,336 bytes per copy**, the same as the prediction committed before the run (`c612507d`). The target was 10 %; the difference is 0.
+
+The evaluation session ran S6 on its cluster. Results: `results/eval/s6/20261222T145230Z/` on `main` (`e0b4a409`). Tools, slice and instructions: `sim/s6/`.
 
 **What it validates, and what it does not.** S6 compares the **bytes and records retained** by the overwrite rule (MODEL §1.1) with the disk. The windows are 48 h, so nothing expires before the scan. **Release is not validated:** expiry times, release throughput and the vault's steady-state size at a window T remain model results. So do delete entries on RBD, since the trace has no deletes.
 
@@ -113,17 +115,30 @@ The target is agreement of 2 with 3 within 10 %, for bytes and for records. If t
 
 **Checks made before the run, without the cluster:** on the slice, the S6 model equals `slicescan`, and on synthetic writes it equals `blksim`, record for record and block for block. The replayer was run against librbd 19.2.3 on a local vanilla cluster.
 
-**To fill in after S6** (per copy):
+**Measured** (per copy):
 
 | Quantity | Predicted from the trace | Simulated from the log | Primary | Retainer | Simulated vs measured |
 |---|---|---|---|---|---|
-| retained bytes (4 KiB units) | 6,704,910,336 (6.24 GiB) | — | — | — | — |
-| records | 2,154 | — | — | — | — |
-| (object, epoch) pairs identical | | | — | — | |
-| RGW: head records with data / tail entries | 1 / 45 | (same) | — | — | — |
+| retained bytes (4 KiB units) | 6,704,910,336 | 6,704,910,336 | 6,704,910,336 | 6,704,910,336 | 0 % |
+| records | 2,154 | 2,154 | 2,154 | 2,154 | 0 % |
+| (object, epoch) pairs identical | | | 2,154 of 2,154 | 2,154 of 2,154 | |
+| RGW: head records with data / tail entries | 1 / 45 | (same) | 1 / 45 | 1 / 45 | 0 |
 
-- **m_rec** (metadata bytes per record): S6 records the OSDs' metadata size before and after the replay. That gives a rough figure at best, because RocksDB compacts in between.
-- **RGW** (`sim/s6/rgw_check.py`): a 64 MiB key is PUT once, then three more times in the next epoch, then GC runs. This checks MODEL §11 and the cause of direction 9's failure.
+- **The run was valid.** All 54,596 writes succeeded, each issued at most 18 ms late. None was in flight at an epoch boundary (the closest was 9 ms away). No PG moved, every record was readable, and the deep fsck was clean on all 8 OSDs. The image read back as written.
+- **Checked a second time here,** from the raw files with separate code: the replay log against the slice, a recount of the blocks, and both disk scans (one OSD at a time, and with all OSDs stopped). Same records, same bytes, and none on the third replica.
+- **Physical space agrees.** The OSDs' used data grew by 13,412,179,968 bytes over the replay, against 13,409,820,672 retained on the two copies: 0.02 % more.
+- **RGW:** as MODEL §11 says. The head's epoch-start content was retained once, with three empty records from the three PUTs, and all 45 replaced tails were in the vault on both copies.
+
+**Why exact agreement is plausible.** With a full pre-fill and no write at a boundary, the retained set follows from the epoch rule alone; nothing in it is a fitted parameter. S6 shows that the rule in the model is the rule in the code, including repeated writes within an epoch (24 % of the written blocks).
+
+**What it does not show:**
+- **Release** (above).
+- **Blocks not written before the window** (`warm`, `lower`): the pre-fill made every block exist.
+- **Writes under 4 KiB, or in flight at a boundary:** the slice had none.
+- **Other volumes:** this is one volume, at a light load of 5 writes/s.
+- **That the retained bytes are the right ones:** the scan read them back but did not compare them with the old contents.
+
+**Metadata per record, m_rec: about 9 KB at most, a rough figure.** After a full compaction, the OSDs' RocksDB had grown by 38.8 MB over the replay, for 4,308 new records with 21 extents each on average. That is 0.3 % of the retained bytes. It also includes PG logs and object metadata, so a record itself costs less, but BlueFS allocates in large units, so the figure is imprecise. Results still use m_rec = 0.
 
 ---
 
@@ -334,8 +349,8 @@ Tencent's "failures" of directions 2 and 8 at T ≥ 7 d are outside the trace's 
 
 ## 8. Limits of every number
 
-- **Nothing is validated against the cluster yet** (§3). The 10 % agreement target is untested.
-- **Metadata is excluded.** m_rec = 0, so ReplicaVault's costs are data bytes only. At E = 1 min and T = 14 d, Alibaba holds about 900 M live records: if a record cost even 100 B of metadata, that would be 90 GB, small against a vault of hundreds of TB. RocksDB amplification is unknown.
+- **Validation covers retained bytes and records only** (§3): one volume, 3 h, every block pre-filled. Release and steady-state vault size are not validated.
+- **Metadata is excluded.** m_rec = 0, so ReplicaVault's costs are data bytes only. At E = 1 min and T = 14 d, Alibaba holds about 900 M live records: at S6's rough upper figure of 9 KB per record (§3), that would be about 8 TB, against a vault of hundreds of TB. Small records may cost less: S6's had 21 extents on average. RocksDB amplification is unknown.
 - **The pre-trace state is unknown:** every block-trace cost is bracketed by `lower` and `upper`. The two can differ by 2 × (Alibaba RV: 8.6 against 4.1). `warm` is a convention, not a measurement.
 - **Two block traces from two providers,** 2018 and 2020, with no discards. Image deletes and discards appear only as injected attacks. Their rates in production are unknown, and they decide rule (b′)'s false extensions.
 - **Trace lengths.**

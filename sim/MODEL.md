@@ -98,7 +98,7 @@ Per configuration, the model reports:
 - records per epoch, in total, and live at t (both copies);
 - retained runs.
 
-**Metadata bytes per record, m_rec,** are not known yet. The parameter defaults to 0 and is reported separately: bytes are reported as data + R × m_rec. S6 calibrates m_rec from the disk scan's meta collection size. **[S]** RocksDB amplification is not modeled.
+**Metadata bytes per record, m_rec,** are known only roughly: S6 gives about 9 KB at most (SIM_REPORT §3). The parameter defaults to 0 and is reported separately: bytes are reported as data + R × m_rec. **[S]** RocksDB amplification is not modeled.
 
 ### 1.7 Not modeled, by instruction or because out of scope
 
@@ -267,7 +267,7 @@ Implementation (for S3, stated so the model is checkable):
 2. **Vault time = trace time:** no OSD downtime; the 0.999 rate is ignored (§1.4).
 3. **Release exactly at expiry:** the throughput is flagged, not modeled (§1.4).
 4. **Aligned epochs** (the adopted design), with an optional phase spread (§1.5).
-5. **Record metadata m_rec** unknown until S6. RocksDB amplification not modeled (§1.6).
+5. **Record metadata m_rec** known only roughly, about 9 KB at most (SIM_REPORT §3). RocksDB amplification not modeled (§1.6).
 6. **Not modeled:** failures, role changes, the chain rule, compression, strays, fragmentation (§1.7).
 7. **RGW head and tail rules and GC timing** inferred, to check in the code (§2.2).
 8. **Object traces' live bytes** are a lower bound (§2.3).

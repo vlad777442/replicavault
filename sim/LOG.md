@@ -308,3 +308,11 @@ All of these are rule (b) with k = 30 and w = 1 h; L = 3 d and L = 7 d perform t
   - `rgw_check.py write` ran against a real RGW 19.2.3 there: 15 tails per version, 45 in GC, 16 objects left.
 - **Not tested before the run:** the real build's records, the scan over ssh, and the policy change on real hosts.
 - **Prediction, committed before the run:** per copy 2,154 records and 6,704,910,336 bytes, over 19 epochs (`s6/prediction.tsv`). The cut slice equals the split file's writes, 54,596 of 54,596.
+
+## 2026-12-22: S6 done; simulator and disk identical
+
+- **Run by the evaluation session** on config A with the `c612507d` tools; results on `main` (`e0b4a409`, `results/eval/s6/20261222T145230Z/`).
+- **Per copy:** 2,154 records and 6,704,910,336 bytes, predicted, simulated and measured, with all 2,154 (object, epoch) pairs identical on the primary and the retainer. The run was valid, and the RGW check passed.
+- **Rechecked here:** `compare.py` reproduces `compare.json` byte for byte; separate code on the raw log and both scans gives the same records; the OSDs' used data grew by the retained bytes + 0.02 %.
+- **m_rec:** 9 KB per record at most, rough (RocksDB +38.8 MB for 4,308 records, PG logs included). Results still use 0.
+- **No model change was needed.** Not validated: release, `warm` and `lower`, sub-4 KiB writes, writes at a boundary, contents of the retained bytes (SIM_REPORT §3).
