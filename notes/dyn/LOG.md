@@ -239,3 +239,28 @@ I am not re-running the old images with a warm history. It would take another 10
 | young (created during the run) | **8 of 8** | **1 of 8** |
 
 At eligibility 0 every young image triggered, 7 of them within 0.9 to 20 min of their creation, on 2 to 4 OSDs each, all with `median=0`. Each was the first trace hour that overwrote more than 3 % of an OSD's share, just after the install write. young652 triggered at 166 and 345 min: its first early hours destroyed less than the floor, and the later trigger is the burst seen in the run at L. This is what design §15 (`notes/dyn/design.md:417`) predicted from the code: without a full L of history, the median is 0 and the rule falls back to its floor, which a new image's first ordinary overwrites cross. Eligibility at L brings young images from 8 of 8 to 1 of 8, and that one is a real burst in the trace. As in the run at L, the old images' 8 of 8 is the idle-history effect, not a measure of the rule.
+
+## 2026-12-22: the regression, every pool in fixed mode, passes on the dyn build (`3992907`)
+
+Fresh vstart cluster `d0bead6a` (`notes/dyn/environment.md`), with the evaluation's profile: `rv_epoch_seconds = 600`, `rv_epoch_clock = wall`. Results are in `results/dyn/regression-fixed/`, and the 8fa1b44 baseline runs in `results/dyn/regression-fixed-base-rc-eval/`. `steps.txt` in each lists every attempt.
+
+| step | dyn build | 8fa1b44 | result file (dyn) |
+|---|---|---|---|
+| unit tests (`*RV*`) | 66 of 66 | 66 of 66 (`results/dyn/unit-tests-8fa1b44.txt`) | `unit-tests.txt` |
+| smoke | pass | — | `smoke-20261221T205014Z` |
+| r01 | pass | pass | `r01-expiry-20261222T032037.json` |
+| r04 | pass | — | `r04-policy-20261221T175906.json` |
+| r05 | pass | — | `r05-freeze-20261221T184035.json` |
+| r06 ×3 | 3 of 3 | — | `r06-crash-release-20261221T192115.json` |
+| o04 ×3 | 3 of 3 | 3 of 3 | `o04-20261222T073036.json` |
+| g01 ×3 | 3 of 3 | — | `g01-pool-delete-20261221T212846.json` |
+
+Every batch deep fsck is clean. The earlier failed attempts were harness faults, and each one also failed on 8fa1b44 or was a missing tool:
+1. The units read the cluster's `ceph.conf` through `CEPH_CONF` (7 of 66 failed). They now run with `env -u CEPH_CONF`.
+2. r01 lacked the `.ow` tool symlinks, so its `set -e` killed it with osd.0 stopped. Every later step then refused.
+3. r01's restore and o04's q3 assumed that an epoch starts at E × es on the vault clock. Under `rv_epoch_clock = wall`, epochs start on the wall clock, and records carry vault time, which lags the wall clock by a different amount on each OSD (156 to 1333 s here). 8fa1b44 failed the same way: r01 restored 0 of 21, and o04 q3 passed 0 of 3. `rc_clocks` and `ow_clocks` now compute each OSD's epoch start in vault time (`start_vs`), and the waits use the wall clock (`61b743a`). These scenarios had never run before under wall epochs: the evaluation's P0 ran on the evaluation cluster, with its own tools.
+4. My `_start` key then broke o04's `ow_check_epoch` (epoch_fit false while q2 and q3 passed, on both builds). Fixed in `68dca9d`.
+
+Next, automatically:
+- the fixed-mode control-state check (`scripts/dyn/fixedstate.sh`): no `rvctl_groups` or `rvctl_triggers` on any OSD, and the stored `rvctl_policy` text byte-identical after 8fa1b44 rewrites it from the same file;
+- the pass with a dynamic pool present (`scripts/dyn/regress-dynpool.sh`).
