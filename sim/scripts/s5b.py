@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """S5b: rule (b) as the dynamic build runs it (MODEL.md §13), on sharesim's output.
 Usage: s5b.py images SHAREDIR SIMDIR OUT.json [--jobs J] [--trials N] [--drips N]
-       s5b.py pool   SHAREDIR SIMDIR OUT.json [--jobs J] [--taus N]"""
+       s5b.py pool   SHAREDIR SIMDIR OUT.json [--jobs J] [--taus N]
+Minimum trigger size (MODEL.md §13.9): --min MIB [--half]; --views, --caps and --backs choose the runs"""
 import argparse, json, os, sys, time
 from multiprocessing import Pool
 import numpy as np
@@ -105,9 +106,17 @@ def floors(S, live):
     return low, np.minimum(fc, fs).astype(np.int64) + LH
 
 
+def need(med, low):
+    """destroyed blocks per hour that trigger: rule (b), and the minimum size if one is set (§13.9)"""
+    t = K * np.maximum(med, FLOOR * low)                       # no census: inf, never triggers
+    if G.get("min"):
+        t = np.maximum(t, np.minimum(G["min"], low / 2) if G.get("half") else G["min"])
+    return t
+
+
 def thresholds(S, live):
     low, el = floors(S, live)
-    t = K * np.maximum(medians(S), FLOOR * low)                # no census: inf, never triggers
+    t = need(medians(S), low)
     t[np.arange(S.shape[1])[None, :] < el[:, None]] = np.inf
     return t, low, el
 
@@ -154,7 +163,7 @@ def drip_run(S, live, low, el, t0, pr, by, tau, rate, d, E, ph, n):
         X += np.bincount(p[:, r] * X.shape[1] + at // 60 - h0 + LH, weights=b, minlength=X.size).reshape(X.shape)
     med = np.median(np.lib.stride_tricks.sliding_window_view(X, LH, axis=1)[:, :-1], axis=2)
     s, hh = X[:, LH:], np.arange(h0, h1 + 1)
-    c = (s > 0) & (s >= K * np.maximum(med, FLOOR * low[:, h0:h1 + 1])) & (hh >= el[:, None])
+    c = (s > 0) & (s >= need(med, low[:, h0:h1 + 1])) & (hh >= el[:, None])
     t = np.where(c.any(1), (h0 + c.argmax(1) + 1) * 60, INF)
     t = np.where(t0 <= h0 * 60, t0, t)
     e = epoch_end(at, E, ph)
@@ -229,7 +238,7 @@ def images(a, vols):
         for _ in range(a.trials if k in ATT else a.drips):
             tr[vols[int(rng.integers(len(vols)))]][k].append(int(rng.integers(START, G["M"] - 14 * DAY)))
     G["trials"] = tr
-    G["configs"] = [(60, "whole"), (10, "whole"), (10, "8"), (10, "100")]
+    G["configs"] = [c for c in ((60, "whole"), (10, "whole"), (10, "8"), (10, "100")) if c[1] in a.views]
     with Pool(a.jobs) as p:
         res = dict(p.imap_unordered(one_volume, vols, chunksize=2))
     out = {}
@@ -353,7 +362,7 @@ def pool_job(j):
                 now = T0 + mi + 1; h = (T0 + mi) // 60; c = h - h0 + LH
                 if mi % 60 == 0:
                     natural = S[:, :, h] / 60.0; X[:, :, c] = 0
-                    th = thr[:, :, h] if h == h0 else np.where(h >= el, K * np.maximum(np.median(X[:, :, c - LH:c], axis=2), FLOOR * low[:, :, h]), np.inf)
+                    th = thr[:, :, h] if h == h0 else np.where(h >= el, need(np.median(X[:, :, c - LH:c], axis=2), low[:, :, h]), np.inf)
                 inc = natural + a[mi]
                 X[:, :, c] += inc
                 cur = X[:, :, c]
@@ -378,7 +387,7 @@ def pool_job(j):
 def pool(a, vols):
     taus = [int(START + (i + 0.5) * (G["M"] - 14 * DAY - START) / a.taus) for i in range(a.taus)]
     G["vols"] = vols; G["pool"] = {}
-    views = ("8", "100")
+    views = [w for w in ("8", "100") if w in a.views]
     for mode in ("warm", "upper"):
         with Pool(a.jobs) as p:
             r = dict(p.imap_unordered(pool_prep, [(v, mode, views, taus) for v in vols], chunksize=2))
@@ -386,8 +395,10 @@ def pool(a, vols):
         print("prepared", mode, file=sys.stderr)
     out = []
     for view, jobs in (("100", a.big), ("8", a.jobs)):
+        if view not in views:
+            continue
         js = [(m, view, i, t, c, b) for m in G["pool"] for i, t in enumerate(taus) for c, b in
-              [("none", LH)] + [(c, b) for c in ("200G", "10%", "50%", "100%") for b in (LH, 2)]]
+              [("none", LH)] + [(c, b) for c in a.caps for b in a.backs]]
         with Pool(jobs, maxtasksperchild=4) as p:
             out += list(p.imap_unordered(pool_job, js, chunksize=1))
         print("done", view, file=sys.stderr)
@@ -409,7 +420,11 @@ def main():
     ap.add_argument("--jobs", type=int, default=30); ap.add_argument("--big", type=int, default=10)
     ap.add_argument("--trials", type=int, default=5000); ap.add_argument("--drips", type=int, default=1000)
     ap.add_argument("--taus", type=int, default=10); ap.add_argument("--vols", type=int, default=0)
+    ap.add_argument("--min", type=float, default=0, help="MiB per hour and share"); ap.add_argument("--half", action="store_true")
+    ap.add_argument("--views", nargs="+", default=["whole", "8", "100"]); ap.add_argument("--caps", nargs="*", default=["200G", "10%", "50%", "100%"])
+    ap.add_argument("--backs", nargs="+", type=int, default=[LH, 2])
     a = ap.parse_args(); t = time.time()
+    G.update(min=a.min * 2**20 / BLK, half=a.half)
     vols = setup(a.dir, a.simdir)
     if a.vols:
         vols = vols[:a.vols]

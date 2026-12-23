@@ -492,3 +492,11 @@ This replaces the *inferred* markers of §2.2. Source: the Ceph v19.2.3 tag (`c9
   - a closed grant reopens below 90 %, which cannot happen within 14 d.
 - **Caps:** 200 GB (the design's example), and 10, 50 and 100 % of the live bytes in the OSD's primary and retainer PGs at τ **[S5b]**.
 - **Also:** single-image full encryption under each cap, with the false triggers before it in place.
+
+**13.9 A minimum trigger size (S5c, 2026-12-23).** S5b's false triggers on 100 OSDs are mostly bursts of a few MiB on small shares. S5c adds one condition to 13.3 and changes nothing else. S(h) must also reach:
+- **plain:** F bytes. A share smaller than F can then never trigger;
+- **half:** the smaller of F and half of the share's live bytes, by the same census figure as the floor. A small share triggers only if half of it goes within the hour.
+
+F is 16, 64 or 256 MiB per hour and share. The single-image runs use seed 1 and S5b's draws. The attack on all images at once uses the half variant at 64 MiB.
+
+**13.10 The cap as changed (`dyn/0006`).** A trigger now counts only what the last reclaimer scan still found, in whole buckets. With a 1 h window and 10-min epochs, judged at the end of an hour, the oldest entry left is about 70 min old, so **3 buckets** count. S5b's "2 h" variant counted 2. S5c uses 3.

@@ -188,5 +188,20 @@ def caps():
     print("cap and grants: PASS")
 
 
-for f in (rule, vaults, drips, tool, caps):
+def minimum():
+    """§13.9: the minimum size, plain and with half of a small share, against the definition"""
+    try:
+        for half in (False, True):
+            for F in (40, 700, 5000):
+                S, live = groups(40, 288, .6); s.G.update(min=0, half=False); t0, low, el = s.thresholds(S, live); s.G.update(min=F, half=half); t1, _, _ = s.thresholds(S, live)
+                for i in range(40):
+                    for h in range(288):
+                        a, l = S[i, h], low[i, h]
+                        want = a > 0 and a >= t0[i, h] and (a >= F or (half and 2 * a >= l)); assert (a > 0 and a >= t1[i, h]) == want, (a, l, F, half)
+    finally:
+        s.G.update(min=0, half=False)
+    print("minimum size: PASS")
+
+
+for f in (rule, minimum, vaults, drips, tool, caps):
     f()
