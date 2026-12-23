@@ -1,0 +1,518 @@
+From 1c85a275f1e02c19bde0b2d1085e1e783e0fc003 Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Tue, 22 Dec 2026 20:18:57 -0600
+Subject: [PATCH 6/6] replicavault: dyn: the cap counts only what the vault
+ still holds
+
+granted_bytes summed every counter bucket back to trigger - L, so it also
+counted what had been released at its fixed windows before the trigger.
+With T1 much shorter than L and a steady background, a pool reached its cap
+on bytes that were not in the vault, and granting stopped too early.
+
+Every complete reclaim pass now reports, per dynamic pool, the oldest vault
+time from which something stays that no trigger covers yet. It is taken from
+the scanned items, so records, chains, freezes and policy changes need no
+rule of their own. A trigger stores the latest such time when it fires
+("held=<vt>" in its record), and older buckets do not count toward the cap
+through it.
+
+Accounting only: which entries are extended does not change. Before the
+first pass after a restart a new trigger counts its whole history, as
+before. A record without held= does too. A build without this patch treats a
+record with held= as unreadable and holds the pool.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZFfg7MXJTGuKzaQLCo
+---
+ src/os/RVReclaim.cc                |  41 +++++++-
+ src/os/RVReclaim.h                 |   2 +
+ src/os/RVTriggers.cc               |  40 ++++++--
+ src/os/RVTriggers.h                |  23 ++++-
+ src/test/objectstore/store_test.cc | 151 ++++++++++++++++++++++++++++-
+ 5 files changed, 244 insertions(+), 13 deletions(-)
+
+diff --git a/src/os/RVReclaim.cc b/src/os/RVReclaim.cc
+index b7235b6..dfc21bd 100644
+--- a/src/os/RVReclaim.cc
++++ b/src/os/RVReclaim.cc
+@@ -31,6 +31,8 @@ const string RECLAIM_RETIRED_KEY = "_rv_retired";
+ namespace {
+ 
+ constexpr uint64_t NS = 1000000000ull;
++/// a transaction's vault time may be this much older than its commit
++constexpr uint64_t SCAN_MARGIN_NS = 60 * NS;
+ const string NSPACE = "replicavault";
+ 
+ uint64_t sat_add(uint64_t a, uint64_t b)
+@@ -153,6 +155,7 @@ int Reclaimer::scan_meta(ObjectStore::CollectionHandle &mch,
+       if (r < 0) {
+ 	lderr(cct) << "reclaim: getattrs " << g << ": " << cpp_strerror(r)
+ 		   << dendl;
++	incomplete = true;
+ 	continue;
+       }
+       ReclaimItem it;
+@@ -271,6 +274,7 @@ int Reclaimer::scan_retired(uint64_t legacy_vt, vector<ReclaimItem> *items)
+ 				 &next);
+       if (r < 0) {
+ 	lderr(cct) << "reclaim: list " << c << ": " << cpp_strerror(r) << dendl;
++	incomplete = true;
+ 	break;
+       }
+       for (auto &g : ls) {
+@@ -307,11 +311,12 @@ void Reclaimer::compute_expiry(const Policy &policy, vector<ReclaimItem> *items)
+       // maximum: a trigger can only lengthen.
+       const uint64_t from = it.kind == ItemKind::RECORD
+ 	? std::min(it.order, it.vt) : it.vt;
+-      it.window = std::max(
+-	it.window,
++      const uint64_t inc =
+ 	cfg.triggers->window(it.pool, it.chain.substr(it.chain.size() -
+ 						      it.name_len),
+-			     from, it.vt, policy.dynamic_for(it.pool)));
++			     from, it.vt, policy.dynamic_for(it.pool));
++      it.covered = inc > 0;
++      it.window = std::max(it.window, inc);
+     }
+     it.own_expiry = it.vt == VT_NEVER ? VT_NEVER
+ 				      : sat_add(it.vt, it.window * NS);
+@@ -540,6 +545,7 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+     return 0;
+   }
+   ended = false;
++  incomplete = false;
+   vector<ReclaimItem> items;
+   int r = scan(*policy, now, ci.legacy_vt, &items);
+   if (r < 0) {
+@@ -582,6 +588,17 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+   vector<const ReclaimItem*> go;
+   map<coll_t, bool> coll_due;	// retired collection -> its marker is due
+   string held_chain;
++  // for the cap: the oldest vault time from which something stays, but for
++  // what a trigger covers already. A record has destruction from its epoch's
++  // start on
++  map<int64_t, uint64_t> oldest;
++  auto stays = [&oldest](const ReclaimItem *it) {
++    if (!it->covered) {
++      const uint64_t from = it->vt == VT_NEVER ? 0 : std::min(it->order, it->vt);
++      auto o = oldest.emplace(it->pool, from).first;
++      o->second = std::min(o->second, from);
++    }
++  };
+   for (auto *it : v) {
+     const bool is_coll_item = it->kind == ItemKind::RETIRED &&
+       it->oid.is_pgmeta();
+@@ -593,17 +610,20 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+ 	++st->held_chain;
+       }
+       held_chain = it->chain;
++      stays(it);
+       continue;
+     }
+     ++st->due;
+     if (policy->frozen(it->pool)) {
+       ++st->held_frozen;
+       held_chain = it->chain;
++      stays(it);
+       continue;
+     }
+     if (cfg.triggers && !cfg.triggers->readable(it->pool)) {
+       ++st->held_triggers;	// a window it should have may be unknown
+       held_chain = it->chain;
++      stays(it);
+       continue;
+     }
+     if (it->kind == ItemKind::RECORD && it->order >= epoch_floor) {
+@@ -611,13 +631,16 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+       uint64_t when = sat_add(it->order, 2 * it->epoch_seconds * NS);
+       st->next_due = std::min(st->next_due, when);
+       held_chain = it->chain;
++      stays(it);
+       continue;
+     }
+     if (it->chain == held_chain) {
++      stays(it);
+       continue;	// an older item of this chain is held
+     }
+     if (is_coll_item) {
+       coll_due[it->coll] = true;
++      stays(it);	// not certain to go in this pass
+       continue;
+     }
+     go.push_back(it);
+@@ -678,6 +701,18 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+       }
+     }
+   }
++  if (cfg.triggers && !st->truncated && !incomplete) {
++    // all of `go` is gone. The margin: what was being vaulted during the scan
++    for (auto &[pool, pp] : policy->pools) {
++      if (pp.dynamic) {
++	uint64_t vt = now > SCAN_MARGIN_NS ? now - SCAN_MARGIN_NS : 0;
++	if (auto o = oldest.find(pool); o != oldest.end()) {
++	  vt = std::min(vt, o->second);
++	}
++	cfg.triggers->note_released(pool, vt);
++      }
++    }
++  }
+   ldout(cct, 5) << "reclaim pass: items=" << st->items << " due=" << st->due
+ 		<< " released=" << st->released << " bytes="
+ 		<< st->released_bytes << " collections_removed="
+diff --git a/src/os/RVReclaim.h b/src/os/RVReclaim.h
+index 5e79db2..4b43dd7 100644
+--- a/src/os/RVReclaim.h
++++ b/src/os/RVReclaim.h
+@@ -81,6 +81,7 @@ struct ReclaimItem {
+   bool legacy = false;		///< no rv.vt: vt = legacy_vt
+   uint64_t size = 0;		///< logical size, for the log
+   uint64_t window = 0;		///< seconds, set by the pass
++  bool covered = false;		///< by a trigger, set by the pass
+   uint64_t own_expiry = 0;	///< ns, set by the pass
+   uint64_t expiry = 0;		///< effective expiry, ns, set by the pass
+ };
+@@ -134,6 +135,7 @@ private:
+   ObjectStore *store;
+   ReclaimConfig cfg;
+   bool ended = false;		///< cfg.tick ended this pass
++  bool incomplete = false;	///< the scan could not read something
+   uint64_t generation = 0;	///< of cfg.triggers, at compute_expiry
+ 
+   void tick() {
+diff --git a/src/os/RVTriggers.cc b/src/os/RVTriggers.cc
+index 18146c3..d3ec035 100644
+--- a/src/os/RVTriggers.cc
++++ b/src/os/RVTriggers.cc
+@@ -96,6 +96,9 @@ string encode_trigger(const Trigger &t)
+       o << t.granted[i].second;
+     }
+   }
++  if (t.held) {
++    o << " held=" << t.held;
++  }
+   o << (t.capped ? " capped=1" : "") << " cause=" << t.cause;
+   return o.str();
+ }
+@@ -126,11 +129,19 @@ bool decode_trigger(const string &key, const string &val, Trigger *out)
+   t.cause = val.substr(c + C.size());
+   string ivs = val.substr(g + G.size(), c - g - G.size());
+   if (auto k = ivs.find(' '); k != string::npos) {
+-    if (ivs.substr(k) != " capped=1") {
++    string rest = ivs.substr(k);
++    ivs.resize(k);
++    const string H = " held=", X = " capped=1";
++    if (rest.size() >= X.size() &&
++	rest.compare(rest.size() - X.size(), X.size(), X) == 0) {
++      t.capped = true;
++      rest.resize(rest.size() - X.size());
++    }
++    if (!rest.empty() &&
++	(rest.compare(0, H.size(), H) != 0 ||
++	 !rv_parse_u64(rest.substr(H.size()), 10, &t.held) || !t.held)) {
+       return false;
+     }
+-    t.capped = true;
+-    ivs.resize(k);
+   }
+   std::istringstream iv(ivs);
+   uint64_t last = 0;
+@@ -295,7 +306,11 @@ int Triggers::fire(ObjectStore *store, const std::vector<Firing> &f,
+     if (over_cap.count(x.pool)) {
+       t.capped = true;
+     } else {
+-      t.granted.emplace_back(x.vt > x.history_ns ? x.vt - x.history_ns : 0, 0);
++      const uint64_t from = x.vt > x.history_ns ? x.vt - x.history_ns : 0;
++      t.granted.emplace_back(from, 0);
++      if (auto h = released.find(x.pool); h != released.end() && h->second > from) {
++	t.held = h->second;
++      }
+     }
+     if (keys.insert(trigger_key(t)).second) {
+       add.push_back(std::move(t));
+@@ -368,6 +383,19 @@ int Triggers::fire_deletion(ObjectStore *store, int64_t pool, uint64_t oldest,
+ uint64_t Triggers::group_window(int64_t pool, const string &group,
+ 				uint64_t from, uint64_t to,
+ 				const DynamicPolicy *d) const
++{
++  return group_window(pool, group, from, to, d, false);
++}
++
++void Triggers::note_released(int64_t pool, uint64_t vt)
++{
++  auto &r = released[pool];
++  r = std::max(r, vt);
++}
++
++uint64_t Triggers::group_window(int64_t pool, const string &group,
++				uint64_t from, uint64_t to,
++				const DynamicPolicy *d, bool counted) const
+ {
+   auto p = triggers.find(pool);
+   if (p == triggers.end()) {
+@@ -376,7 +404,7 @@ uint64_t Triggers::group_window(int64_t pool, const string &group,
+   uint64_t w = 0;
+   auto look = [&](const std::vector<Trigger> &v) {
+     for (auto &t : v) {
+-      if (t.covers(from, to)) {
++      if (t.covers(from, to) && (!counted || to >= t.held)) {
+ 	w = std::max(w, d ? d->incident : t.incident_s);
+       }
+     }
+@@ -444,7 +472,7 @@ uint64_t Triggers::granted_bytes(GroupCounters &groups, int64_t pool,
+   }
+   return groups.granted_bytes(
+     pool, [&](const string &group, uint64_t from, uint64_t to) {
+-      const uint64_t w = group_window(pool, group, from, to, d);
++      const uint64_t w = group_window(pool, group, from, to, d, true);
+       return w && to + w * NS > now_vt;
+     });
+ }
+diff --git a/src/os/RVTriggers.h b/src/os/RVTriggers.h
+index a8a2b30..92ff7fb 100644
+--- a/src/os/RVTriggers.h
++++ b/src/os/RVTriggers.h
+@@ -5,11 +5,14 @@
+  * section 5). One omap key per trigger on the meta object rvctl_triggers
+  * (vault namespace):
+  *   "t.<pool>.<group, hex>.<trigger vt, 16 hex>"  ->
+- *   "incident=<s> granted=<from>-<to>,<from>- [capped=1] cause=<text>"
++ *   "incident=<s> granted=<from>-<to>,<from>- [held=<vt>] [capped=1] cause=<text>"
+  * The entries of the group with a vault time in a granted interval get the
+  * incident window. An interval without an end is open: entries still to come
+  * get it too. A capped trigger is active, but grants nothing new until the
+  * pool's granted bytes fall (design section 6); it may have no interval yet.
++ * held: when it fired, the vault held nothing from before this vault time
++ * that this trigger granted, so the cap does not count that. It never says
++ * what is extended: the intervals alone do.
+  *
+  *   "r.<pool>"  ->  "<trigger_reset last applied>"
+  *
+@@ -44,6 +47,7 @@ struct Trigger {
+   uint64_t incident_s = 0;	///< W_inc when it fired
+   /// [from, to] in vault time, ns, in order; to 0: open
+   std::vector<std::pair<uint64_t, uint64_t>> granted;
++  uint64_t held = 0;		///< for the cap only; 0: count all of `granted`
+   bool capped = false;		///< closed, or never opened, by the cap
+   std::string cause;
+ 
+@@ -61,7 +65,7 @@ struct Trigger {
+   }
+   bool operator==(const Trigger &o) const {
+     return pool == o.pool && group == o.group && vt == o.vt &&
+-      incident_s == o.incident_s && granted == o.granted &&
++      incident_s == o.incident_s && granted == o.granted && held == o.held &&
+       capped == o.capped && cause == o.cause;
+   }
+ };
+@@ -146,7 +150,15 @@ public:
+   uint64_t group_window(int64_t pool, const std::string &group, uint64_t from,
+ 			uint64_t to, const DynamicPolicy *d) const;
+ 
+-  /// vault bytes of `pool` that granted intervals hold now, by the counters
++  /// A complete reclaim pass left nothing of `pool` in the vault from before
++  /// vault time `vt`, except what triggers in force already cover. True ever
++  /// after, so the latest such time counts. Not stored: until the first pass
++  /// after a restart, a new trigger's whole history counts.
++  void note_released(int64_t pool, uint64_t vt);
++
++  /// Vault bytes of `pool` that granted intervals hold now, by the counters:
++  /// what a trigger found already released is left out. Whole buckets, and
++  /// what was released since the last pass, still count: never too little.
+   uint64_t granted_bytes(GroupCounters &groups, int64_t pool, uint64_t now_vt,
+ 			 const DynamicPolicy *d) const;
+ 
+@@ -175,6 +187,7 @@ private:
+   /// pool, group -> its triggers
+   std::map<int64_t, std::map<std::string, std::vector<Trigger>>> triggers;
+ 
++  std::map<int64_t, uint64_t> released;	///< pool -> note_released()
+   std::map<int64_t, uint64_t> resets;	///< trigger_reset last applied
+   std::map<int64_t, uint64_t> lower;	///< a lower one, already reported
+   std::vector<Event> events;
+@@ -188,6 +201,10 @@ private:
+   int enforce_cap(ObjectStore *store, int64_t pool, uint64_t granted,
+ 		  uint64_t cap, uint64_t now_vt);
+   bool any_capped(int64_t pool) const;
++  /// group_window(); with `counted`, only by triggers whose `held` lets
++  /// [from, to] count toward the cap
++  uint64_t group_window(int64_t pool, const std::string &group, uint64_t from,
++			uint64_t to, const DynamicPolicy *d, bool counted) const;
+ };
+ 
+ /// the control object holding the triggers
+diff --git a/src/test/objectstore/store_test.cc b/src/test/objectstore/store_test.cc
+index 445f73d..dc5e836 100644
+--- a/src/test/objectstore/store_test.cc
++++ b/src/test/objectstore/store_test.cc
+@@ -10205,11 +10205,20 @@ TEST_P(RVDynTest, TriggersDurable) {
+   a.granted = {{1, 5}, {5, 9}, {20, 0}};
+   ASSERT_TRUE(decode_trigger(trigger_key(a), encode_trigger(a), &b));
+   ASSERT_TRUE(a == b);
++  a.held = 7;
++  ASSERT_TRUE(decode_trigger(trigger_key(a), encode_trigger(a), &b));
++  ASSERT_TRUE(a == b);
++  a.granted.back().second = 21;
++  a.capped = true;
++  ASSERT_TRUE(decode_trigger(trigger_key(a), encode_trigger(a), &b));
++  ASSERT_TRUE(a == b);
+   const string k = trigger_key(a);
+   for (const char* v : {"", "incident=1", "incident=1 granted= cause=x", "incident=x granted=1- cause=x",
+                         "incident=1 granted=5-1 cause=x", "incident=1 granted=1-,5-9 cause=x",
+                         "incident=1 granted=5-9,7-10 cause=x", "incident=1 granted=1-0 cause=x",
+-                        "incident=1 granted=1 cause=x", "granted=1- cause=x"}) {
++                        "incident=1 granted=1 cause=x", "granted=1- cause=x",
++                        "incident=1 granted=1- held=0 cause=x", "incident=1 granted=1- held=x cause=x",
++                        "incident=1 granted=1-5 capped=1 held=2 cause=x", "incident=1 granted=1- x=1 cause=x"}) {
+     ASSERT_FALSE(decode_trigger(k, v, &b)) << v;
+   }
+   auto put = [&](const string& key, const string& val) {
+@@ -10673,6 +10682,146 @@ TEST_P(RVDynWindowTest, Cap) {
+   deep_fsck_remount();
+ }
+ 
++// Design section 6: the cap counts what the vault can still hold when a
++// trigger fires. T1 is much shorter than L here, so most of a steady
++// background has been released by then. Which entries are extended does not
++// depend on it.
++TEST_P(RVDynWindowTest, CapCountsWhatIsHeld) {
++  OW_BLUESTORE_ONLY();
++  using namespace replicavault;
++  ow_setup();
++  const uint64_t W = 60 * NS, M = 1 << 20;
++  ghobject_t live = ow_obj(obj("aa", 999), 0x2801);
++  ow_put(live, 0, rv_bytes(M, 1));
++  const int64_t pool = live.hobj.pool;
++  ow_begin(600);
++  while (store->rv_vault_time() < 2 * NS) {
++    usleep(100000);
++  }
++  auto p = policy("2m 2m 0", "[pool " + stringify(pool) + "]\nmode = dynamic\ngroup = rbd\n"
++                  "w = 60s\nhistory = 24m\nincident = 1h\ncap = 10M\n");
++  const uint64_t start = store->rv_vault_time();
++  ASSERT_GT(start, 60 * W);
++  ASSERT_EQ(0, groups().configure(store.get(), p.group_configs(), start - 30 * W));
++  ASSERT_EQ(0, groups().census(store.get(), {pool}, start - 30 * W, {}));
++  ASSERT_EQ(0, groups().census(store.get(), {pool}, start - 5 * W, {}));
++  ASSERT_EQ(0, trg.load(store.get()));
++  // 128 KiB a minute for 24 minutes, each an entry in the vault
++  map<ghobject_t, uint64_t> bg;
++  for (int i = 0; i < 24; ++i) {
++    const uint64_t vt = start - i * W - NS;
++    bg[entry(obj("aa", i), vt, pool, i)] = vt;
++    groups().add(pool, obj("aa", i), GC_DEL, vt, M / 8);
++  }
++  // the reclaimer releases what is past T1
++  auto st = pass(p);
++  ASSERT_FALSE(st.truncated);
++  uint64_t held = 0;
++  for (auto& [o, vt] : bg) {
++    held += store->exists(mch, o) ? M / 8 : 0;
++  }
++  ASSERT_GT(held, 0u);
++  ASSERT_LE(held, 3 * M / 8);
++  // a burst of 8 M: with what is still held, below the cap of 10 M; with the
++  // 3 M of the whole history, above it
++  const uint64_t now = store->rv_vault_time();
++  groups().add(pool, obj("aa", 100), GC_DEL, now, 8 * M);
++  vector<Trigger> f;
++  ASSERT_EQ(0, trg.evaluate(store.get(), groups(), &p, now, &f));
++  ASSERT_EQ(1u, f.size());
++  // the first interval still starts at trigger - L
++  ASSERT_EQ(now - 24 * W, trg.list()[0].granted[0].first);
++  const uint64_t granted = trg.granted_bytes(groups(), pool, now, p.dynamic_for(pool));
++  EXPECT_GE(granted, 8 * M + held) << "less than the vault can hold";
++  // whole buckets, up to one pass and one epoch late
++  EXPECT_LE(granted, 8 * M + held + 2 * M / 8) << "counts what was released";
++  EXPECT_FALSE(trg.list()[0].capped) << "closed by bytes that are not in the vault";
++  // accounting only: every entry back to trigger - L is extended as before,
++  // also one the count leaves out
++  auto win = [&](uint64_t vt) {
++    return trg.window(pool, obj("aa"), vt, vt, p.dynamic_for(pool));
++  };
++  ASSERT_EQ(3600u, win(now - 24 * W));
++  ASSERT_EQ(3600u, win(now - 10 * W));
++  ASSERT_EQ(3600u, win(now));
++  // the point is stored: a restart counts the same
++  Triggers u(g_ceph_context);
++  ASSERT_EQ(0, u.load(store.get()));
++  ASSERT_EQ(trg.list(), u.list());
++  ASSERT_EQ(granted, u.granted_bytes(groups(), pool, now, p.dynamic_for(pool)));
++  // a trigger that knows of no pass counts its whole history, as after a
++  // restart: too much, never too little
++  Triggers fresh(g_ceph_context);
++  {
++    ObjectStore::Transaction t;
++    t.remove(meta, triggers_oid());
++    ASSERT_EQ(0, queue_transaction(store, mch, std::move(t)));
++  }
++  ASSERT_EQ(0, fresh.load(store.get()));
++  ASSERT_EQ(0, fresh.evaluate(store.get(), groups(), &p, now, nullptr));
++  ASSERT_EQ(11 * M, fresh.granted_bytes(groups(), pool, now, p.dynamic_for(pool)));
++  ASSERT_TRUE(fresh.list()[0].capped);
++  deep_fsck_remount();
++}
++
++// What a pass reports as gone: nothing while the pool is frozen, not what a
++// chain or an epoch still holds, and what an earlier trigger covers counts
++// through that trigger.
++TEST_P(RVDynWindowTest, HeldAtTrigger) {
++  OW_BLUESTORE_ONLY();
++  using namespace replicavault;
++  ow_setup();
++  ow_begin(600);
++  while (store->rv_vault_time() < 2 * NS) {
++    usleep(100000);
++  }
++  const uint64_t W = 60 * NS, now = store->rv_vault_time();
++  auto held = [&](const string& id) -> uint64_t {
++    vector<Trigger> f;
++    EXPECT_EQ(0, trg.fire(store.get(), {firing(id, now)}, &f));
++    return f.size() == 1 ? f[0].held : 1;
++  };
++  auto p = policy("2m 2m 0", DYN), ice = policy("2m 2m 0", string(DYN) + "freeze = true\n");
++  ASSERT_EQ(0, trg.load(store.get()));
++  ASSERT_EQ(0u, held("n0")) << "no pass yet";
++  // frozen: the entry of 20 minutes ago stays, so it counts
++  auto old = entry(obj("aa"), now - 20 * W);
++  ASSERT_EQ(0u, pass(ice).released);
++  ASSERT_EQ(now - 20 * W, held("n1"));
++  // thawed and released: only what is inside T1 is left
++  auto e1 = entry(obj("aa", 1), now - W - 30 * NS);
++  ASSERT_EQ(1u, pass(p).released);
++  ASSERT_FALSE(store->exists(mch, old));
++  ASSERT_EQ(now - W - 30 * NS, held("n2"));
++  // a pass that ended early says nothing new, and nothing is taken back
++  pass(p, [] { return false; });
++  ASSERT_EQ(now - W - 30 * NS, held("n3"));
++  // a record holds destruction from its epoch's start on, not from its vt
++  {
++    ObjectStore::Transaction t;
++    t.remove(meta, e1);
++    ASSERT_EQ(0, queue_transaction(store, mch, std::move(t)));
++  }
++  record(obj("aa", 2), now - W - 20 * NS, now + 40 * NS);
++  pass(p);
++  ASSERT_EQ(now - W - 20 * NS, held("n4"));
++  // what an earlier trigger keeps counts through that one, so it does not
++  // make a later trigger of another image count more
++  Triggers u(g_ceph_context);
++  ASSERT_EQ(0, u.load(store.get()));
++  ASSERT_EQ(0, u.fire(store.get(), {firing("bb", now)}, nullptr));
++  auto kept = entry(obj("bb"), now - 10 * W);
++  auto c = fast_cfg();
++  c.triggers = &u;
++  run(&p, c);
++  ASSERT_TRUE(store->exists(mch, kept));
++  vector<Trigger> f;
++  ASSERT_EQ(0, u.fire(store.get(), {firing("cc", now)}, &f));
++  ASSERT_EQ(1u, f.size());
++  ASSERT_EQ(now - W - 20 * NS, f[0].held);
++  deep_fsck_remount();
++}
++
+ // Design section 5.3: retired collections of a dynamic pool trigger for the
+ // whole pool before anything is released, whatever the rule or the cap says.
+ TEST_P(RVDynWindowTest, PoolDeletion) {
+-- 
+2.43.0
+
