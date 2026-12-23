@@ -444,3 +444,51 @@ This replaces the *inferred* markers of §2.2. Source: the Ceph v19.2.3 tag (`c9
   - **Recovery point of a young delete:** the time since its epoch's start, at 1-minute resolution.
 - **Block traces:** no deletes, so there is no change. The image-deletion attack's lost share is bounded by the bytes first written since the epoch start.
 - **Results:** `SIM_REPORT.md` Appendix A.
+
+## 13. S5b: rule (b) as the dynamic build runs it (Vlad, 2026-12-22)
+
+§10.8's rule (b) was simulated once per whole volume, with 60-min epochs. The build (`3992907`, `origin/dyn`) judges **on each OSD, on that OSD's share, with 10-min epochs**. This section says how S5b models it. Code references are to `ceph-patch/dyn/0003`–`0004`. Choices the instructions leave open are marked **[S5b]**.
+
+**13.1 Parameters.** E = 10 min, k = 30, w = 1 h, L = 3 d (72 buckets), floor 0.1 %, base window 1 h, incident window 14 d (both copies), eligibility after one full L.
+
+**13.2 Placement.** §7a's hashing. All volumes are images of one pool.
+- **8 OSDs:** 4 hosts, 128 PGs, the same draw as the main results.
+- **100 OSDs:** 50 hosts, 4,096 PGs.
+- **whole:** one holder that sees the entire volume. It is the 60-min rule's view, and separates the effect of the epoch from that of the shares.
+- Seed 1. Seed 2 is a check on the draw.
+
+**13.3 The rule on one OSD,** for volume v and holder o:
+- **Signal S(h):** bytes retained in hour h from v's objects whose primary or retainer is o. In `warm` the blocks existed at the epoch start (`ret`); in `upper` every block did (`uniq`).
+- **Live bytes:** v's live bytes in the same objects, taken at a census every L/7 from the trace start. The rule uses the lowest census of the last L that found data. In `upper`, live = capacity.
+- **Eligible:** from L after the OSD first knew v, i.e. its first counted destruction or the first census that found data, whichever came first.
+- **Trigger:** S(h) > 0 and S(h) ≥ 30 × max(median of the 72 buckets before h, 0.1 % × live).
+- Judged at the end of the hour. The build judges as the hour fills, which gives the same triggers sooner.
+- As in S5, only triggers from day 8 on count, in both modes. History runs from the trace start.
+- **10-min epochs start at Unix multiples of 600 s,** as the build numbers them. 60-min epochs keep blksim's phase, so that they can be compared with S5.
+
+**13.4 Extension.** From the trigger on, every entry of v on o that is still held gets 14 d. An entry is still held if its epoch end + 1 h ≥ the trigger. A trigger is never reset.
+
+**13.5 Single-image attacks.** S5's six: full, intermittent 10 %, image deletion, drip 0.5, 2 and 10 %/day.
+- Volume uniform among those with live data at τ; τ uniform in [day 8, M − 14 d). The same draws are used in every configuration. 5,000 per sudden attack, 1,000 per drip.
+- Sudden attacks happen within one minute.
+- **Drips destroy whole objects, one after another,** in object order **[S5b]**. S5 spread the bytes evenly, which hides that one 4 MiB object can be a large part of a small share.
+- **An object is saved** if its destroyed bytes are extended on at least one holder and still there at detection.
+- **Caught:** every attacked object is saved. **Partial:** some are; reported with the share of objects saved. **Missed:** none.
+- Catches that need no detection, because the image was already extended before the attack, are counted and also reported apart.
+
+**13.6 False extensions,** without any attack, from day 8 to the end:
+- **per image:** the share of images extended on any holder, and on enough holders to cover every object;
+- **per OSD:** the share of its images it extends, and triggers per OSD per 30 days.
+
+**13.7 Vault cost.** Both copies, all OSDs, averaged over days 22–31 (as S5), against a fixed 14-day window with the same epoch.
+
+**13.8 Attack on all images at once.** Every image with live data is attacked in parallel from τ, for D = one evaluation (all at once), 6 h or 24 h. Objects of an image go one after another at an even rate.
+- Kinds: full encryption (deletion gives the same signal) and intermittent 10 %.
+- Ten values of τ, evenly spaced over [day 8, M − 14 d). The false triggers since day 8 are already in place.
+- Judged every minute. Medians are recomputed every hour, with the attack's own bytes in them.
+- **Without a cap,** and **with a cap per OSD,** as built:
+  - before firing, a pool at its cap grants a new trigger nothing. Below it, everything that fires in the same evaluation is granted its whole backlog. Then the cap is checked again, and at the cap all open grants close;
+  - granted bytes are counted from the hourly buckets that overlap a grant, **from L before the trigger**, whether or not their entries were already released (`Triggers::granted_bytes`; the design calls this "always at least" what is held);
+  - a closed grant reopens below 90 %, which cannot happen within 14 d.
+- **Caps:** 200 GB (the design's example), and 10, 50 and 100 % of the live bytes in the OSD's primary and retainer PGs at τ **[S5b]**.
+- **Also:** single-image full encryption under each cap, with the false triggers before it in place.
