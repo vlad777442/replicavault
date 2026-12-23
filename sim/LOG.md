@@ -325,3 +325,11 @@ All of these are rule (b) with k = 30 and w = 1 h; L = 3 d and L = 7 d perform t
 - **The first run stopped at its own check:** I had hard-coded 998 volumes, counting `summary.tsv`. There are 997, as in S5. The check now compares with blksim's list. No result existed at that point.
 - **Results:** SIM_REPORT §6.4, `results/s5b/`. With 100 OSDs, full encryption caught 0.45 / 0.98 (`warm` / `upper`), images falsely extended 72 % / 21 %. Several expectations missed, mostly in `warm`.
 - **For the dynamic build:** its cap counts an image's last 3 days even when they are already released, and the example cap of 200 GB fills from false triggers alone. The 60-min numbers in `DYN_REPORT.md` §7 should be replaced.
+
+## 2026-12-23: S5c, a minimum trigger size and the changed cap
+
+Vlad: "proceed with recommendations" (replace `DYN_REPORT.md` §7's figures, change the cap's accounting and example, both on `dyn`; the minimum size was offered as optional and is run here).
+- **Minimum trigger size: not recommended.** By the criterion committed first (`f37318d8`), the half variant loses 0.024 of full encryptions in `warm` on 100 OSDs, against 0.02 allowed. SIM_REPORT §6.5.
+- **The changed cap works as intended:** at 100 % of live data it catches as much as no cap, except in `warm` on 100 OSDs.
+- **Checks:** no minimum equals S5b exactly; the no-cap pool runs too; all brute-force tests pass, with a new one for the minimum.
+- Results: `results/s5c/`. Runs: `scripts/s5b.py --min F [--half]`, `--backs 3` for the changed cap.

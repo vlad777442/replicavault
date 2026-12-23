@@ -411,9 +411,54 @@ At N = 10 in `warm`, the catch rate is about the false-extension share: those ca
 - **The 60-min figures (82–98 % caught, 8–9 % extended) must not be quoted for the build.** False extensions exceed 25 % in `warm`. That includes the text in `DYN_REPORT.md` §7 (branch `dyn`).
 - **The design's example cap of 200 GB defeats the mode.** A cap has to be about the OSD's primary and retainer live data to leave most of the protection intact, and the accounting should count only what is still held. Even then, `warm` on 100 OSDs drops from 0.16 to 0.12 for an attack over 6 h.
 
-**Not modeled:** snapshots, discards, moved PGs, trigger resets, and attacks timed around bucket boundaries. All 997 volumes share one pool. An absolute minimum for the floor would suppress the 3 MiB triggers, at the price of missing attacks on small shares; it was not tried.
+**Not modeled:** snapshots, discards, moved PGs, trigger resets, and attacks timed around bucket boundaries. All 997 volumes share one pool. An absolute minimum for the floor would suppress the 3 MiB triggers, at the price of missing attacks on small shares; it was tried in §6.5.
 
 **Paragraph for the paper.** *In simulation over the Alibaba traces, with each OSD judging only its own share of an image, the rule saves every object of a fully encrypted image in 66–99 % of attacks on 8 OSDs and 45–98 % on 100. The range reflects how full the images are assumed to be. The vault stays at 10–14 % of a fixed 14-day window's. Between 9 % and 72 % of images that are never attacked are extended on at least one OSD: the smaller an OSD's share of an image, the more often ordinary bursts trigger it. Slow destruction is not caught. A capacity cap smaller than the protected data gives up protection against an attack on the whole pool.*
+
+### 6.5 A minimum trigger size, and the cap as changed (S5c, 2026-12-23)
+
+Model: `MODEL.md` §13.9–13.10. Expectations were committed first (`results/s5c/EXPECTATIONS.md`, `f37318d8`). With no minimum, the changed script gives S5b's numbers exactly.
+
+**The rule stays as it is.** A minimum of F bytes per hour and share removes many false triggers, but the criterion set beforehand allowed a loss of at most 0.02 on full encryption, and the better variant loses 0.024 in `warm`. It also gives up much of the intermittent and slower attacks.
+- **plain:** a share triggers only from F bytes on;
+- **half:** from the smaller of F and half of the share's live bytes.
+
+One image attacked, no cap (`warm` / `upper`):
+
+| 100 OSDs | none | plain, 64 MiB | half, 16 MiB | half, 64 MiB | half, 256 MiB |
+|---|---|---|---|---|---|
+| full encryption: caught | 0.446 / 0.983 | 0.182 / 0.983 | 0.422 / 0.983 | 0.421 / 0.983 | 0.421 / 0.983 |
+| intermittent 10 %: caught | 0.16 / 0.75 | 0.03 / 0.40 | 0.05 / 0.75 | 0.03 / 0.40 | 0.02 / 0.14 |
+| images extended on any OSD | 72 % / 21 % | 5 % / 12 % | 65 % / 21 % | 56 % / 12 % | 54 % / 2 % |
+| shares extended | 50 % / 8 % | 3 % / 4 % | 24 % / 8 % | 20 % / 4 % | 19 % / 1 % |
+| vault, share of a fixed 14 d | 14 % / 10 % | 11 % / 10 % | 13 % / 10 % | 12 % / 10 % | 11 % / 9 % |
+
+| 8 OSDs | none | plain, 64 MiB | half, 16 MiB | half, 64 MiB | half, 256 MiB |
+|---|---|---|---|---|---|
+| full encryption: caught | 0.658 / 0.988 | 0.470 / 0.988 | 0.658 / 0.988 | 0.658 / 0.988 | 0.658 / 0.988 |
+| intermittent 10 %: caught | 0.18 / 0.90 | 0.08 / 0.90 | 0.14 / 0.90 | 0.09 / 0.90 | 0.07 / 0.90 |
+| images extended on any OSD | 28 % / 9 % | 7 % / 9 % | 13 % / 9 % | 9 % / 9 % | 7 % / 9 % |
+
+- **On 8 OSDs the half variant would be a good trade for full encryption:** at 16 MiB it loses nothing there and halves the images falsely extended in `warm`. The criterion was set on 100 OSDs, where shares are small.
+- **Attacks on all images over hours suffer more.** Full encryption over 6 h, 100 OSDs, no cap: 0.163 → 0.057 / 0.874 → 0.836 with half, 64 MiB. A small share rarely loses half within one hour.
+
+**The cap as changed** (`dyn/0006`, branch `dyn`: it counts what the vault still held, here 3 hourly buckets instead of 72). No minimum, all images at once, full encryption, caught (`warm` / `upper`):
+
+| Cap per OSD | | at once | over 6 h | over 24 h | one image alone |
+|---|---|---|---|---|---|
+| 100 % of live, 100 OSDs | before | 0.44 / 0.98 | 0.06 / 0.41 | 0.05 / 0.15 | 0.45 / 0.98 |
+| | **changed** | 0.44 / 0.98 | **0.12 / 0.87** | 0.07 / 0.15 | 0.45 / 0.98 |
+| 100 % of live, 8 OSDs | before | 0.65 / 0.99 | 0.22 / 0.47 | 0.12 / 0.76 | 0.66 / 0.99 |
+| | **changed** | 0.65 / 0.99 | 0.22 / **0.95** | 0.12 / 0.76 | 0.66 / 0.99 |
+| 200 GB, 100 OSDs | before | 0.12 / 0.30 | 0.00 / 0 | 0.00 / 0 | 0.26 / 0.79 |
+| | **changed** | 0.21 / 0.60 | 0.00 / 0 | 0.02 / 0 | 0.34 / 0.98 |
+| 200 GB, 8 OSDs | before | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| | **changed** | 0.00 / 0.00 | 0 / 0 | 0 / 0 | 0.06 / 0.10 |
+
+- **With a cap at the OSD's live data, the changed accounting catches as much as no cap,** except in `warm` on 100 OSDs (0.12 against 0.16 over 6 h).
+- **200 GB stays too small** on 8 OSDs, whatever is counted.
+
+**Expected and found:** the direction was right for F1 to F3 and F6 (3 buckets instead of 2 changes no catch by more than 0.002). Misses: the plain variant keeps more full encryption than expected on 100 OSDs in `warm` (0.18, not 0.10); the half variant leaves more images extended there (56 %, not 45 %) and loses 0.024, not under 0.02; F4 held only nearly (images extended 20.9 % → 20.7 %); and in `upper`, the loss over 6 h on 100 OSDs is 0.04, not "nearly the same".
 
 ---
 
