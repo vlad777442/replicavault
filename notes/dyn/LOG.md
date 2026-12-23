@@ -296,3 +296,20 @@ Next: the pass with a dynamic pool present (`dynbg`, pool 54) started at 09:30 l
   - the 90 replicavault lines are the scenarios' own logged window changes.
 
 The regression clause of the gate is now met in both parts. Next: `scripts/dyn/cost.sh`, then the report.
+
+## 2026-12-23: Phase 4, report written: **STOP, waiting for Vlad**
+
+`results/dyn/DYN_REPORT.md`.
+- **Every gate condition of `DYN_CRITERIA.md` is met.**
+  - Failing closed on a malformed dynamic section or an unreadable trigger record is unit-tested only.
+  - So is the alert rate limit.
+- **Cost** (`results/dyn/cost-20261223T010259Z/`): client p50/p99 and IOPS equal in the three configurations (dyn and dynamic, dyn and fixed, 8fa1b44), within noise, on HDDs at about 60 ms per write. The reclaimer loop takes 0.54 / 0.53 / 0.48 s per pass over about 10,000 items per OSD, with a maximum of 3.8 s in a census loop.
+- **Found while writing:** the cap is overshot by the trigger that reaches it. In d07, 213 to 342 MB were granted against 200 MB, because a trigger grants its group's backlog over L at once. Granting stops after that, as the criteria require. Report §4.8.
+- **"As built" deviations:** report §3, with eligibility after one full L (L = 3 d) first.
+- **Recommendation:** keep dynamic mode opt-in and off by default; present it as a never-weaker addition for RBD pools, not as detection of slow or diluted destruction.
+
+Open, for Vlad:
+- the simulator rerun at 10-min epochs (decision 7);
+- Phase 5, when scheduled;
+- optional: d03's old images rerun with a warm history (about 10 h; not recommended);
+- nothing is pushed.
