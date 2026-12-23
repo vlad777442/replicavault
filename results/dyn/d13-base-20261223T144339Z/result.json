@@ -1,0 +1,95 @@
+{
+ "scenario": "d13",
+ "baseline": true,
+ "build": "rc-eval",
+ "ceph_git": "8fa1b4498c1d37530408bbc7c6e2891db2189c9b",
+ "fsid": "d0bead6a-990b-4f7c-ba84-b337b032a0d4",
+ "malformed": [
+  {
+   "kind": "windows_two_values",
+   "policy_state": {
+    "0": 1,
+    "1": 1,
+    "2": 1,
+    "3": 1,
+    "4": 1,
+    "5": 1
+   },
+   "osds_logged_error": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "sample": [
+    "/etc/ceph/replicavault-policy.conf: line 22: windows needs three durations (T1 T2 T3)"
+   ],
+   "rejected_after_s": 40
+  }
+ ],
+ "present": {
+  "bad": {
+   "f/x0": {
+    "0": "31/31",
+    "1": "23/23",
+    "2": "29/29",
+    "3": "10/10",
+    "4": "16/16",
+    "5": "19/19"
+   },
+   "g/x0": {
+    "0": "1/1",
+    "1": "0/0",
+    "2": "0/0",
+    "3": "0/0",
+    "4": "0/0",
+    "5": "1/1"
+   },
+   "h/x0": {
+    "0": "27/27",
+    "1": "8/8",
+    "2": "15/15",
+    "3": "31/31",
+    "4": "36/36",
+    "5": "11/11"
+   }
+  },
+  "good": {
+   "f/x0": {
+    "0": "0/31",
+    "1": "0/23",
+    "2": "0/29",
+    "3": "0/10",
+    "4": "0/16",
+    "5": "0/19"
+   },
+   "g/x0": {
+    "0": "0/1",
+    "1": "0/0",
+    "2": "0/0",
+    "3": "0/0",
+    "4": "0/0",
+    "5": "0/1"
+   },
+   "h/x0": {
+    "0": "0/27",
+    "1": "0/8",
+    "2": "0/15",
+    "3": "0/31",
+    "4": "0/36",
+    "5": "0/11"
+   }
+  }
+ },
+ "checks": {
+  "malformed_rejected_on_every_osd": true,
+  "malformed_error_in_cluster_log": true,
+  "malformed_releases_nothing": true,
+  "valid_file_releases_all": true,
+  "no_fixed_mode_early": true,
+  "fsck_clean": true
+ },
+ "pass": true
+}
