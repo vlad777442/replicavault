@@ -313,3 +313,21 @@ Open, for Vlad:
 - Phase 5, when scheduled;
 - optional: d03's old images rerun with a warm history (about 10 h; not recommended);
 - nothing is pushed.
+
+## 2026-12-23: Vlad accepted the recommendation, with six corrections before the report is final
+
+The list: cap accounting, overshoot wording, d12 (every image at once), failing closed on the cluster (d13), limits and paper text, eligibility as a deviation from the frozen criteria. No d03 rerun.
+
+**Cap accounting: confirmed and fixed** (Ceph `1c85a27`, `ceph-patch/dyn/0006`).
+- **The bug:** `granted_bytes` summed every counter bucket back to trigger − L, including entries already released at their fixed windows. The new unit test failed on the old code: it counted 11,534,336 bytes where at most about 8.9 MB could still be held, and closed the trigger under a 10 MB cap (`results/dyn/cap-accounting/unit-test-before-fix.txt`).
+- **The fix:** each complete reclaim pass notes the oldest vault time from which something is still held; a new trigger records it as `held=<vt>` and counts nothing older. What gets extended is unchanged.
+- **After a restart,** a trigger that fires before the first complete pass counts its whole history: too much, never too little.
+- **Going back:** the earlier dyn build `3992907` cannot read a trigger record with `held=`, and would hold that whole pool.
+
+**Fixed-mode regression on `1c85a27`: pass** (`results/dyn/regression-fixed-0006/`). Units 68 of 68, smoke, r01, r04, r05, r06 3 of 3, o04 3 of 3, g01 3 of 3; every batch deep fsck clean. About 10.5 h. The full unit output is gzipped; `unit-tests.txt` holds the test lines.
+
+**d12's expectation** was committed before any run (`notes/dyn/d12-expectation.md`).
+
+Running now: the baselines of d13 and d12 on 8fa1b44, at 60 s epochs. Then d13, d12 and d07 on `1c85a27`.
+
+**Phase 5** has Vlad's go once the report is final, if there are no questions. There are: when the evaluation cluster is free, both experiments' expiry, and access. The protocol draft is `notes/dyn/phase5-protocol.md`. No evaluation node has been contacted.
