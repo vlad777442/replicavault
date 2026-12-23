@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """d05..d09 on images of 256 MiB (DYN_CRITERIA.md), one after the other.
 
-  py small.py setup DIR [--baseline]     the pools; they age while d01/d02 run
+  py small.py setup DIR [--baseline]     the pools; they age while d01/d02 run (--only e7: that pool alone)
   py small.py run DIR [d05 d06 ...]      results in DIR/<scenario>/
   py small.py judge DIR/<scenario>       judge again from its saved files (no cluster needed)
 --baseline: 8fa1b44 with fixed windows; the same steps, without triggers."""
@@ -141,6 +141,10 @@ def writes(pool, image, ops, rate=None):
 def setup(d, baseline):
     meta = require("rc-eval" if baseline else "dyn")
     os.makedirs(d)
+    if "--only" in sys.argv:
+        only = sys.argv[sys.argv.index("--only") + 1].split(",")
+        for x in [x for x in POOLS if x not in only]:
+            POOLS.pop(x)
     st = {"meta": meta, "baseline": baseline, "pools": {}}
     sec = {}
     raw = "/data/dyn/raw-256m.img"
