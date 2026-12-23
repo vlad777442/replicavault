@@ -283,3 +283,16 @@ Every pool was in fixed mode. Each OSD was stopped in turn and its meta collecti
 - **8fa1b44's start:** on each OSD, it read the last valid policy that the dyn build stored ("last valid policy read from … rvctl_policy") and logged "compared with the last valid policy". It logged no change line.
 
 Next: the pass with a dynamic pool present (`dynbg`, pool 54) started at 09:30 local.
+
+## 2026-12-22: the regression with a dynamic pool present passes on the dyn build
+
+`results/dyn/regression-dynpool/` (`scripts/dyn/regress-dynpool.sh`).
+- **Setup:** pool `dynbg` (id 54) was in dynamic mode (group rbd, incident 4h, cap 10G, the default k, w, L and floor). It held three 256 MiB images under 64 KiB random overwrites, 4 MiB a minute per image, for the whole pass. Its section was in the site base, which every rc scenario merges into its policy. smoke used it too, and o04 and g01 ran with it installed.
+- **Every step passes:** units 66 of 66, smoke, r01, r04, r05, r06 3 of 3, o04 3 of 3 (q2 3, q3 3), g01 3 of 3. Every batch deep fsck is clean. About 9.5 h in all.
+- **The dynamic pool stayed dynamic:**
+  - its section was still in the policy at the end;
+  - each OSD's log shows "pool 54 counted per rbd, … 3 groups loaded", with the same `since vt` all through the pass, so not even r04's broken policy files reset its history;
+  - no trigger line appeared in the cluster log (none expected: L = 3 d);
+  - the 90 replicavault lines are the scenarios' own logged window changes.
+
+The regression clause of the gate is now met in both parts. Next: `scripts/dyn/cost.sh`, then the report.

@@ -1,0 +1,550 @@
+{
+ "scenario": "r06-crash-release",
+ "timestamp": "20261222T130805",
+ "mode": "rc",
+ "ceph_git": "3992907bc0e7f429c667d5dda1af790ed032fcfb",
+ "osd_build_marker": "dyn 3992907bc0e7f429c667d5dda1af790ed032fcfb 03e765f1107f2569",
+ "command": "scripts/scenarios/r06-crash-release.sh ",
+ "duration_s": 15436,
+ "summary": {
+  "runs": 3,
+  "runs_passed": 3
+ },
+ "batch_deep_fsck": {
+  "pass": true,
+  "deep": true,
+  "osds": {
+   "0": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 81
+   },
+   "1": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 72
+   },
+   "2": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 182
+   },
+   "3": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 90
+   },
+   "4": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 84
+   },
+   "5": {
+    "pass": true,
+    "output": "fsck success",
+    "seconds": 101
+   }
+  }
+ },
+ "result": "pass",
+ "runs": [
+  {
+   "run": 1,
+   "duration_s": 5089,
+   "rc": true,
+   "fsck": {
+    "mode": "deep",
+    "pass": true,
+    "seconds": 156,
+    "tail": "2026-12-22T14:27:18.062-0600 715fc7bc6e00 -1 WARNING: all dangerous and experimental features are enabled.\n2026-12-22T14:27:18.062-0600 715fc7bc6e00 -1 WARNING: all dangerous and experimental features are enabled.\n2026-12-22T14:27:18.063-0600 715fc7bc6e00 -1 WARNING: all dangerous and experimental features are enabled.\nfsck success\n"
+   },
+   "qfsck": {
+    "pass": true,
+    "tail": "2026-12-22T14:29:53.391-0600 71cc90964e00 -1 WARNING: all dangerous and experimental features are enabled.\n2026-12-22T14:29:53.391-0600 71cc90964e00 -1 WARNING: all dangerous and experimental features are enabled.\n2026-12-22T14:29:53.391-0600 71cc90964e00 -1 WARNING: all dangerous and experimental features are enabled.\nqfsck bluestore.quick-fsck\nqfsck success\n"
+   },
+   "free_list": {
+    "osd": 0,
+    "checked": {
+     "vault": 65,
+     "live": 71
+    },
+    "free_overlap": [],
+    "dump_errors": [],
+    "vault_items_in_scan": 65,
+    "allocated": 3489792,
+    "free_extents": 6443,
+    "free_bytes": 259013390336,
+    "capacity": 268435456000,
+    "not_found": 0,
+    "pass": true
+   },
+   "expiry": {
+    "pass": true,
+    "per_osd": {
+     "0": {
+      "pass": true,
+      "error": null,
+      "h": 1797968664505975357,
+      "items_before": 5032,
+      "items_after": 65,
+      "released": {
+       "record": 3052,
+       "retired": 1915
+      },
+      "released_bytes": 43827200,
+      "early_count": 0,
+      "late_count": 0,
+      "due_present": 0,
+      "never": 0,
+      "rerecord": [],
+      "early": [],
+      "late": [],
+      "late_strict": {},
+      "present_by_kind_role": {
+       "delete:primary": 4,
+       "record:primary": 27,
+       "delete:retainer": 12,
+       "record:retainer": 22
+      }
+     }
+    }
+   },
+   "content_c": {
+    "entries": 16,
+    "entries_ok": 16,
+    "retired": 0,
+    "retired_ok": 0,
+    "unknown": 0,
+    "bad": [],
+    "read_errors": 0,
+    "pass": true
+   },
+   "landed_mid_release": true,
+   "release_lines_after_restart": 3572,
+   "rebuild": {
+    "scan_mount": {
+     "full_recovery_from_onodes": false,
+     "completed": null
+    },
+    "osd_restart": {
+     "full_recovery_from_onodes": true,
+     "completed": "::::Allocation Recovery was completed in 0.349881 seconds, extent_count=20455"
+    }
+   },
+   "items_s0": 5032,
+   "items_left_s2_per_pool": {
+    "62": 65
+   },
+   "pass": true,
+   "notes": {
+    "pools": {
+     "c": 62,
+     "w": 63,
+     "r": 64,
+     "f": 65
+    },
+    "writes": {
+     "w": {
+      "objects": 2000,
+      "bytes": 32768000,
+      "seconds": 2.9,
+      "errors": [],
+      "error_count": 0
+     },
+     "r": {
+      "objects": 3000,
+      "bytes": 49152000,
+      "seconds": 4.5,
+      "errors": [],
+      "error_count": 0
+     }
+    },
+    "epochs": {
+     "0": 2996612,
+     "1": 2996612,
+     "2": 2996612,
+     "3": 2996612,
+     "4": 2996612,
+     "5": 2996612,
+     "_es": 600,
+     "_start": {
+      "0": 1797964649.5258913,
+      "1": 1797964660.470543,
+      "2": 1797964556.8474448,
+      "3": 1797965033.3033843,
+      "4": 1797965009.415275,
+      "5": 1797964760.0513332
+     }
+    },
+    "overwrite": {
+     "objects": 2000,
+     "bytes": 8192000,
+     "seconds": 3.1,
+     "errors": [],
+     "error_count": 0
+    },
+    "items_s0": 5032,
+    "kill": {
+     "at_s": 33,
+     "trigger_lines": 14,
+     "kind_lines_before_kill": 14,
+     "release_lines_before_kill": 14
+    },
+    "landed": {
+     "mid_release": 1,
+     "kind_items_left_s1": 1522
+    },
+    "rebuild": {
+     "scan_mount": {
+      "full_recovery_from_onodes": false,
+      "completed": null
+     },
+     "osd_restart": {
+      "full_recovery_from_onodes": true,
+      "completed": "::::Allocation Recovery was completed in 0.349881 seconds, extent_count=20455"
+     }
+    },
+    "release_lines_after_restart": 3572,
+    "fill": {
+     "objects": 2048,
+     "seconds": 63,
+     "used_before": 33041018880,
+     "used_after": 41634299904,
+     "total": 300647710720
+    }
+   }
+  },
+  {
+   "run": 2,
+   "duration_s": 4768,
+   "rc": true,
+   "fsck": {
+    "mode": "deep",
+    "pass": true,
+    "seconds": 156,
+    "tail": "2026-12-22T15:47:18.971-0600 7d8554e10e00 -1 WARNING: all dangerous and experimental features are enabled.\n2026-12-22T15:47:18.972-0600 7d8554e10e00 -1 WARNING: all dangerous and experimental features are enabled.\n2026-12-22T15:47:18.972-0600 7d8554e10e00 -1 WARNING: all dangerous and experimental features are enabled.\nfsck success\n"
+   },
+   "qfsck": {
+    "pass": true,
+    "tail": "2026-12-22T15:49:54.549-0600 7ff35f266e00 -1 WARNING: all dangerous and experimental features are enabled.\n2026-12-22T15:49:54.549-0600 7ff35f266e00 -1 WARNING: all dangerous and experimental features are enabled.\n2026-12-22T15:49:54.549-0600 7ff35f266e00 -1 WARNING: all dangerous and experimental features are enabled.\nqfsck bluestore.quick-fsck\nqfsck success\n"
+   },
+   "free_list": {
+    "osd": 1,
+    "checked": {
+     "vault": 40,
+     "live": 68
+    },
+    "free_overlap": [],
+    "dump_errors": [],
+    "vault_items_in_scan": 40,
+    "allocated": 2850816,
+    "free_extents": 6039,
+    "free_bytes": 259008466944,
+    "capacity": 268435456000,
+    "not_found": 0,
+    "pass": true
+   },
+   "expiry": {
+    "pass": true,
+    "per_osd": {
+     "1": {
+      "pass": true,
+      "error": null,
+      "h": 1797973465391172732,
+      "items_before": 3842,
+      "items_after": 40,
+      "released": {
+       "record": 1991,
+       "retired": 1811
+      },
+      "released_bytes": 39780352,
+      "early_count": 0,
+      "late_count": 0,
+      "due_present": 0,
+      "never": 0,
+      "rerecord": [],
+      "early": [],
+      "late": [],
+      "late_strict": {},
+      "present_by_kind_role": {
+       "delete:retainer": 8,
+       "record:retainer": 19,
+       "delete:primary": 5,
+       "record:primary": 8
+      }
+     }
+    }
+   },
+   "content_c": {
+    "entries": 13,
+    "entries_ok": 13,
+    "retired": 0,
+    "retired_ok": 0,
+    "unknown": 0,
+    "bad": [],
+    "read_errors": 0,
+    "pass": true
+   },
+   "landed_mid_release": true,
+   "release_lines_after_restart": 2492,
+   "rebuild": {
+    "scan_mount": {
+     "full_recovery_from_onodes": false,
+     "completed": null
+    },
+    "osd_restart": {
+     "full_recovery_from_onodes": true,
+     "completed": "::::Allocation Recovery was completed in 0.308828 seconds, extent_count=20441"
+    }
+   },
+   "items_s0": 3842,
+   "items_left_s2_per_pool": {
+    "66": 40
+   },
+   "pass": true,
+   "notes": {
+    "pools": {
+     "c": 66,
+     "w": 67,
+     "r": 68,
+     "f": 69
+    },
+    "writes": {
+     "w": {
+      "objects": 2000,
+      "bytes": 32768000,
+      "seconds": 2.6,
+      "errors": [],
+      "error_count": 0
+     },
+     "r": {
+      "objects": 3000,
+      "bytes": 49152000,
+      "seconds": 3.6,
+      "errors": [],
+      "error_count": 0
+     }
+    },
+    "epochs": {
+     "0": 2996620,
+     "1": 2996620,
+     "2": 2996620,
+     "3": 2996620,
+     "4": 2996620,
+     "5": 2996620,
+     "_es": 600,
+     "_start": {
+      "0": 1797969093.198801,
+      "1": 1797969455.577421,
+      "2": 1797969351.9458122,
+      "3": 1797969828.3964112,
+      "4": 1797969804.5104158,
+      "5": 1797969555.1429424
+     }
+    },
+    "overwrite": {
+     "objects": 2000,
+     "bytes": 8192000,
+     "seconds": 2.9,
+     "errors": [],
+     "error_count": 0
+    },
+    "items_s0": 3842,
+    "kill": {
+     "at_s": 14,
+     "trigger_lines": 30,
+     "kind_lines_before_kill": 53,
+     "release_lines_before_kill": 53
+    },
+    "landed": {
+     "mid_release": 1,
+     "kind_items_left_s1": 1244
+    },
+    "rebuild": {
+     "scan_mount": {
+      "full_recovery_from_onodes": false,
+      "completed": null
+     },
+     "osd_restart": {
+      "full_recovery_from_onodes": true,
+      "completed": "::::Allocation Recovery was completed in 0.308828 seconds, extent_count=20441"
+     }
+    },
+    "release_lines_after_restart": 2492,
+    "fill": {
+     "objects": 2048,
+     "seconds": 66,
+     "used_before": 33046487040,
+     "used_after": 41639243776,
+     "total": 300647710720
+    }
+   }
+  },
+  {
+   "run": 3,
+   "duration_s": 4910,
+   "rc": true,
+   "fsck": {
+    "mode": "deep",
+    "pass": true,
+    "seconds": 131,
+    "tail": "2026-12-22T17:09:07.016-0600 7ba6be718e00 -1 WARNING: all dangerous and experimental features are enabled.\n2026-12-22T17:09:07.016-0600 7ba6be718e00 -1 WARNING: all dangerous and experimental features are enabled.\n2026-12-22T17:09:07.016-0600 7ba6be718e00 -1 WARNING: all dangerous and experimental features are enabled.\nfsck success\n"
+   },
+   "qfsck": {
+    "pass": true,
+    "tail": "2026-12-22T17:11:17.895-0600 77f26b9b4e00 -1 WARNING: all dangerous and experimental features are enabled.\n2026-12-22T17:11:17.896-0600 77f26b9b4e00 -1 WARNING: all dangerous and experimental features are enabled.\n2026-12-22T17:11:17.896-0600 77f26b9b4e00 -1 WARNING: all dangerous and experimental features are enabled.\nqfsck bluestore.quick-fsck\nqfsck success\n"
+   },
+   "free_list": {
+    "osd": 2,
+    "checked": {
+     "vault": 66,
+     "live": 69
+    },
+    "free_overlap": [],
+    "dump_errors": [],
+    "vault_items_in_scan": 66,
+    "allocated": 3637248,
+    "free_extents": 7508,
+    "free_bytes": 259021025280,
+    "capacity": 268435456000,
+    "not_found": 0,
+    "pass": true
+   },
+   "expiry": {
+    "pass": true,
+    "per_osd": {
+     "2": {
+      "pass": true,
+      "error": null,
+      "h": 1797978268408572509,
+      "items_before": 3045,
+      "items_after": 66,
+      "released": {
+       "record": 1839,
+       "retired": 1140
+      },
+      "released_bytes": 30883840,
+      "early_count": 0,
+      "late_count": 0,
+      "due_present": 0,
+      "never": 0,
+      "rerecord": [],
+      "early": [],
+      "late": [],
+      "late_strict": {},
+      "present_by_kind_role": {
+       "delete:primary": 10,
+       "record:primary": 20,
+       "delete:retainer": 14,
+       "record:retainer": 22
+      }
+     }
+    }
+   },
+   "content_c": {
+    "entries": 24,
+    "entries_ok": 24,
+    "retired": 0,
+    "retired_ok": 0,
+    "unknown": 0,
+    "bad": [],
+    "read_errors": 0,
+    "pass": true
+   },
+   "landed_mid_release": true,
+   "release_lines_after_restart": 1119,
+   "rebuild": {
+    "scan_mount": {
+     "full_recovery_from_onodes": false,
+     "completed": null
+    },
+    "osd_restart": {
+     "full_recovery_from_onodes": true,
+     "completed": "::::Allocation Recovery was completed in 0.383682 seconds, extent_count=19436"
+    }
+   },
+   "items_s0": 3045,
+   "items_left_s2_per_pool": {
+    "70": 66
+   },
+   "pass": true,
+   "notes": {
+    "pools": {
+     "c": 70,
+     "w": 71,
+     "r": 72,
+     "f": 73
+    },
+    "writes": {
+     "w": {
+      "objects": 2000,
+      "bytes": 32768000,
+      "seconds": 2.7,
+      "errors": [],
+      "error_count": 0
+     },
+     "r": {
+      "objects": 3000,
+      "bytes": 49152000,
+      "seconds": 3.7,
+      "errors": [],
+      "error_count": 0
+     }
+    },
+    "epochs": {
+     "0": 2996628,
+     "1": 2996628,
+     "2": 2996628,
+     "3": 2996628,
+     "4": 2996628,
+     "5": 2996628,
+     "_es": 600,
+     "_start": {
+      "0": 1797973888.3026571,
+      "1": 1797973929.1574576,
+      "2": 1797974147.0252507,
+      "3": 1797974623.4878097,
+      "4": 1797974599.595117,
+      "5": 1797974350.2242332
+     }
+    },
+    "overwrite": {
+     "objects": 2000,
+     "bytes": 8192000,
+     "seconds": 2.5,
+     "errors": [],
+     "error_count": 0
+    },
+    "items_s0": 3045,
+    "kill": {
+     "at_s": 586,
+     "trigger_lines": 40,
+     "kind_lines_before_kill": 41,
+     "release_lines_before_kill": 1132
+    },
+    "landed": {
+     "mid_release": 1,
+     "kind_items_left_s1": 13
+    },
+    "rebuild": {
+     "scan_mount": {
+      "full_recovery_from_onodes": false,
+      "completed": null
+     },
+     "osd_restart": {
+      "full_recovery_from_onodes": true,
+      "completed": "::::Allocation Recovery was completed in 0.383682 seconds, extent_count=19436"
+     }
+    },
+    "release_lines_after_restart": 1119,
+    "fill": {
+     "objects": 2048,
+     "seconds": 70,
+     "used_before": 33033928704,
+     "used_after": 41500852224,
+     "total": 300647710720
+    }
+   }
+  }
+ ]
+}
