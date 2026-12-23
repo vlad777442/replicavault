@@ -102,17 +102,28 @@ def part1(st, d):
     for x in "fgh":
         destroy(st, s0, x, "x0", FULL if x != "g" else FULL[:1])     # g: 1 MiB, too little to trigger
     v = vts()
-    st["t"]["bad"], st["bad"] = time.time(), []
+    st["t"]["bad"], st["bad"], seen = time.time(), [], set()
     kinds = [("windows_two_values", {"windows": "10m"})] if st["baseline"] else BAD
     need = {o: t + T1 + 60 + BOUND + 120 for o, t in v.items()}
     for n, (tag, ch) in enumerate(kinds):
         t = time.time()
         malformed(st, d, ch, tag)
-        time.sleep(75)
-        s = states()
-        errs = [l for l in cluster_log(t) if "releasing nothing" in l]
-        st["bad"].append({"kind": tag, "policy_state": s, "osds_logged_error": sorted({re.search(r"osd\.(\d+)", l)[1] for l in errs}), "sample": errs[:1]})
-        log("malformed %s: states %s" % (tag, s))
+        # the policy is checked every 30 s, but not while a reclaim pass runs, so wait for each
+        # OSD to log this file's own error (not a repeat of the previous kind's)
+        while True:
+            errs = {}
+            for l in cluster_log(t):
+                m = re.search(r"osd\.(\d+).*replicavault: policy (.*); releasing nothing", l)
+                if m and m[2] not in seen:
+                    errs.setdefault(int(m[1]), m[2])
+            s = states()
+            if len(errs) == len(s) and set(s.values()) == {1} or time.time() - t > 900:
+                break
+            time.sleep(10)
+        seen |= set(errs.values())
+        st["bad"].append({"kind": tag, "policy_state": s, "osds_logged_error": sorted(errs), "sample": sorted(set(errs.values())),
+                          "rejected_after_s": round(time.time() - t)})
+        log("malformed %s: states %s, logged by %s after %.0f s: %s" % (tag, s, sorted(errs), time.time() - t, sorted(set(errs.values()))))
         time.sleep(max(0, 300 - (time.time() - t)))
     wait_vt(need, "the fixed windows and the bound, under the malformed file")
     probe("bad", d)

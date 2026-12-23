@@ -331,3 +331,11 @@ The list: cap accounting, overshoot wording, d12 (every image at once), failing 
 Running now: the baselines of d13 and d12 on 8fa1b44, at 60 s epochs. Then d13, d12 and d07 on `1c85a27`.
 
 **Phase 5** has Vlad's go once the report is final, if there are no questions. There are: when the evaluation cluster is free, both experiments' expiry, and access. The protocol draft is `notes/dyn/phase5-protocol.md`. No evaluation node has been contacted.
+
+## 2026-12-23: baselines on 8fa1b44, d12 as expected, d13's first attempt failed on a script fault
+
+- **d12** (`results/dyn/d12-base-20261223T125705Z/`): all 12 images encrypted at once in 600 s. After the fixed windows, **no object of any image is restorable** (fully 0, partly 0, not 12), as the expectation says. Every check passes.
+- **d13** (`results/dyn/d13-base-20261223T125705Z/`), FAIL on two checks: every OSD rejects the malformed file, and logs it to the cluster log. The checks on the disk passed: nothing was released under the malformed file, and everything went under the valid one.
+  - **Cause: the script looked once, 75 s after the install.** Every OSD did reject the file ("line 10: windows needs three durations …; releasing nothing (fail closed)" in the cluster log), but 170 to 244 s after it. The loop checks the policy every 30 s, though not while a reclaim pass runs (8fa1b44 `src/osd/OSD.cc:5553-5633`, **verified**). The OSDs were probably still releasing the regression's backlog (**inferred**).
+  - **Fix:** d13 now waits, up to 900 s, until each OSD has logged that file's own error. The baseline is rerun; the failed attempt is kept.
+- **What this means in both modes:** a policy change by root, a malformed file included, takes effect only after the running pass ends. A pass uses the policy read before it.
