@@ -12,7 +12,7 @@ Sources: `sim/TRACES.md` (traces), `sim/MODEL.md` (model; §-numbers below are M
 2. **But retention on these block workloads is expensive in absolute terms.** 94 % of Alibaba's block writes overwrite data, and the fleet writes 21 TB/day onto about 24 TB of live data. A 7-day window holds about 140 TB of vault, 5.8 × live; a 1-day window holds 0.85 × live (§4.2).
 3. **A few volumes set the fleet's cost.** The top 10 % of Alibaba volumes hold 92 % of the vault, and seven volumes hold 48 %. Tencent is less skewed (top 10 %: 77 %) (§4.1, §5).
 4. **The system's answer is per-pool fixed windows** (Vlad's decision, option (a)). On Alibaba, a 14-day window for every volume costs 13.2 × live (`warm`) to 5.3 × (`upper`). Giving a 1-day window to the volumes whose own 14-day cost exceeds 7 × cuts the fleet to 4.6 × (`warm`) to 3.6 × (`upper`). Those volumes lose protection beyond one day. They are 50 % of live data in `warm`, and 9 % of capacity in `upper` (§5).
-5. **Dynamic windows do not pay off for the system as built.** The threshold rule of P5 §4.6 is dominated by fixed windows. A rule relative to each pool's own history (rule (b)) catches 82–98 % of full encryptions and 80–99 % of image deletions at 10–12 % of a fixed 14-day window's capacity. It extends about 8–9 % of unattacked pools, but only when each pool is a single RBD image. With 10 or more images per pool, the attack is diluted below the pool's own variation, and catch rate ≈ false-extension rate. Slow drips are never caught. Rule (b) per image is reported as a simulation result, and per-image counters as future work. No Ceph change is made in this phase (§6).
+5. **Dynamic windows do not pay off for the system as built.** The threshold rule of P5 §4.6 is dominated by fixed windows. A rule relative to each pool's own history (rule (b)) catches 82–98 % of full encryptions and 80–99 % of image deletions at 10–12 % of a fixed 14-day window's capacity. It extends about 8–9 % of unattacked pools, but only when each pool is a single RBD image. With 10 or more images per pool, the attack is diluted below the pool's own variation, and catch rate ≈ false-extension rate. Slow drips are never caught. Rule (b) per image is reported as a simulation result, and per-image counters as future work. No Ceph change is made in this phase (§6). **Judged as the dynamic build judges it, on each OSD's own share with 10-min epochs, the rule does worse, and how much worse depends on the size of the shares** (§6.4): with 100 OSDs, every object of a fully encrypted image is saved in 45 % (`warm`) to 98 % (`upper`) of attacks, and 72 % to 21 % of never-attacked images are extended on at least one OSD.
 6. **On object storage, deleted objects are mostly never wanted again, and churn pools are where ReplicaVault loses on cost.** In IBM trace 045, nearly every object is deleted within an hour of its PUT; ReplicaVault keeps them all (20.7 × live at T = 1 d), while snapshots never capture them. RGW's per-PUT tail retention makes large, frequently rewritten objects cost like versioning (direction 9 failed, confirmed in the source, §2.3) (§4.4, §7).
 
 ---
@@ -286,6 +286,8 @@ Vlad's decision 2, option (a). Script: `sim/scripts/s7_perpool.py`; results: `si
 
 ### 6.2 The recommended parameter set, as a simulation result
 
+**These are whole-volume figures with 60-min epochs. They do not describe the dynamic build; §6.4 does.**
+
 Rule (b), per image: base window 1 h, k = 30, w = 1 h, L = 7 d (L = 3 d gives the same results).
 
 | Pools of 1 volume (per-image counters) | `warm` | `upper` |
@@ -315,7 +317,7 @@ At N = 10 in `warm`, the catch rate is about the false-extension share: those ca
 - Image deletion is caught every time at N = 1, and 58 / 32 / 20 % at N = 10 for θ = 1 / 5 / 20 % (`warm`).
 - **Its zero false extensions on Alibaba hold only because the trace has no deletes.** By known sizes, four of the seven IBM study buckets delete more than 20 % of their live data within 7 days (058 72 %, 002 6.4 ×, 052 9.0 ×, 045 67 ×); with imputed sizes, all seven do. So on object pools, a delete signal would extend most pools.
 
-**Paragraph for the paper.** A window that grows when a pool's destruction rate jumps relative to its own recent history catches sudden destruction cheaply, but only when the pool is a single image. On Alibaba, per image, it catches 82–98 % of full encryptions and 80–99 % of image deletions 14 days later, at 10–12 % of the capacity of a fixed 14-day window, while extending the window of 8–9 % of volumes that are never attacked. Slow destruction does not spike, so it is never caught; it needs a fixed window as long as the detection delay. In pools of ten or more images, one image's attack falls within the pool's normal variation.
+**Paragraph for the paper:** replaced by the one in §6.4.
 
 ### 6.3 Future work: per-image counters (sketch, not built)
 
@@ -324,6 +326,94 @@ At N = 10 in `warm`, the catch rate is about the false-extension share: those ca
 - They would be stored as additional omap keys in the meta collection, with no change to the on-disk format of existing records.
 - Rule (b) then reads a per-image series in place of the pool's. The extension can still be applied per pool (all images of the attacked image's pool), or per image if the window policy is extended to prefixes.
 - **Cost:** one omap key per (image, hour, kind) with destruction on each retaining OSD. **Not modeled:** the counter's own metadata cost.
+
+### 6.4 Rule (b) as the dynamic build runs it (S5b, 2026-12-22)
+
+**Setup** (`MODEL.md` §13). 10-min epochs, k = 30, w = 1 h, L = 3 d, floor 0.1 %, base window 1 h, incident window 14 d, eligibility after one full L. Each OSD judges only its own share of an image: the objects whose primary or retainer it is. 997 images, hashed onto 8 or 100 OSDs. **Caught** means that every attacked object is extended on at least one holder. The expectations were committed before any code existed (`results/s5b/EXPECTATIONS.md`, `05d6af33`).
+
+**One image attacked, no cap** (`warm` / `upper`):
+
+| | whole volume, 60 min | whole volume, 10 min | 8 OSDs, 10 min | 100 OSDs, 10 min |
+|---|---|---|---|---|
+| **full encryption: caught** | 0.78 / 0.99 | 0.73 / 0.99 | **0.66 / 0.99** | **0.45 / 0.98** |
+| partial | 0 / 0 | 0 / 0 | 0.23 / 0.00 | 0.53 / 0.01 |
+| mean share of objects saved, all attacks | 0.78 / 0.99 | 0.73 / 0.99 | 0.81 / 0.99 | 0.92 / 0.99 |
+| image deletion: caught | 0.78 / 0.99 | 0.73 / 0.99 | 0.65 / 0.99 | 0.44 / 0.98 |
+| intermittent 10 %: caught | 0.21 / 0.91 | 0.19 / 0.90 | 0.18 / 0.90 | 0.16 / 0.75 |
+| intermittent 10 %: partial | 0 / 0 | 0 / 0 | 0.22 / 0.01 | 0.78 / 0.22 |
+| drip 10 %/day, found at 14 d: caught | 0.06 / 0.02 | 0.05 / 0.02 | 0.05 / 0.02 | 0.05 / 0.01 |
+| drip 10 %/day: partial | 0.05 / 0.01 | 0.04 / 0.01 | 0.28 / 0.01 | 0.87 / 0.41 |
+
+**False extensions and cost, no attack:**
+
+| | whole volume, 60 min | whole volume, 10 min | 8 OSDs, 10 min | 100 OSDs, 10 min |
+|---|---|---|---|---|
+| **images extended on any OSD** | 8.8 % / 7.5 % | 8.4 % / 7.6 % | **28 % / 8.6 %** | **72 % / 21 %** |
+| images with every object extended | 8.8 % / 7.5 % | 8.4 % / 7.6 % | 8.2 % / 7.5 % | 5.2 % / 2.6 % |
+| **share of its images an OSD extends** | — | — | 13.5 % / 7.9 % | 50 % / 8.2 % |
+| triggers per OSD per 30 days | — | — | 167 / 98 | 599 / 103 |
+| **vault, both copies** | 34.8 / 30.6 TB | 36.6 / 32.4 TB | 36.7 / 32.5 TB | 45.4 / 33.6 TB |
+| share of a fixed 14-day window | 12.4 % / 10.4 % | 11.6 % / 9.8 % | 11.6 % / 9.8 % | 14.4 % / 10.1 % |
+
+- **The size of an OSD's share decides the result, not the epoch.** 10-min epochs cost at most 5 points of catch rate. Splitting the image costs up to 29 more.
+  - With 100 OSDs, the median share is 25 MiB in `warm` and 1 GiB in `upper`.
+  - The floor lets a quiet share trigger at 3 % of itself. For 25 MiB that is less than 1 MiB in an hour. The median false trigger in `warm` was a burst of 3 MiB.
+  - Shares under 16 MiB are extended 67 % of the time, those of 1 GiB or more 16–18 % (`results/s5b/why.json`).
+- **`warm` and `upper` bracket the truth, and here the bracket is wide.** `warm` knows only the blocks written since the trace began, so it makes images too small. `upper` takes every image as full.
+- **Partial catches save most of the image.** With 100 OSDs in `warm`, a partly caught full encryption keeps 91 % of its objects on average. But an image with 9 % of its objects missing is not restored.
+- **The vault barely grows,** because each false trigger extends only one small share.
+- A second placement seed gives every catch rate within 0.02, partial rates within 0.03 and false extensions per image within 1 point.
+
+**All images attacked at once, full encryption: share of images caught** (`warm` / `upper`, mean of ten attack times in days 8–17, with the false triggers since day 8 in place):
+
+| Cap per OSD | 8 OSDs: at once | over 6 h | over 24 h | 100 OSDs: at once | over 6 h | over 24 h |
+|---|---|---|---|---|---|---|
+| **none** | 0.66 / 0.99 | 0.22 / 0.95 | 0.12 / 0.76 | 0.45 / 0.98 | 0.16 / 0.87 | 0.07 / 0.15 |
+| 100 % of the OSD's live share | 0.65 / 0.99 | 0.22 / 0.47 | 0.12 / 0.76 | 0.44 / 0.98 | 0.06 / 0.41 | 0.05 / 0.15 |
+| 50 % | 0.33 / 0.99 | 0.00 / 0 | 0.00 / 0 | 0.09 / 0.98 | 0 / 0 | 0.00 / 0 |
+| 10 % | 0 / 0.79 | 0 / 0 | 0 / 0 | 0 / 0.60 | 0 / 0 | 0 / 0 |
+| 200 GB (the design's example) | 0 / 0 | 0 / 0 | 0 / 0 | 0.12 / 0.30 | 0.00 / 0 | 0.00 / 0 |
+
+"Live share" is the live data in the PGs where the OSD is primary or retainer. 0.00 is a rounded non-zero value; 0 is exactly zero.
+
+- **Without a cap, an attack on every image is caught as often as an attack on one,** since each image is judged alone. Spreading it out helps the attacker: over 24 h an image loses 4.2 % an hour, just above the 3 % floor.
+- **A cap below the size of the data gives up on this attack.** Once the cap is reached every open grant closes, so an attack lasting hours loses the end of every image. With a 50 % cap, no image is caught whole in `upper` over 6 h, though 42 % of the bytes are saved.
+- **An attack within one evaluation overshoots the cap,** because everything that fires together is granted its backlog: up to 19 × the cap (`upper`, 100 OSDs, 200 GB).
+- **False triggers alone use up a small cap, and then the mode protects nothing new.**
+  - 200 GB on 8 OSDs: every OSD reaches it within 10 hours of the first triggers being allowed. After that an attack on a **single** image is never caught (0 in both modes).
+  - 200 GB on 100 OSDs: about a week. Averaged over the ten attack times, single-image catches fall from 0.45 to 0.26 (`warm`) and from 0.98 to 0.79 (`upper`).
+  - Triggers are never reset here. An operator who clears false ones would get some of this back.
+- **The build's cap counts data that is already gone.** A trigger counts its image's whole last 3 days (L) toward the cap (`Triggers::granted_bytes`), but with a 1 h base window nearly all of it has been released. Counting only the last 2 hours instead:
+  - cap at 100 %, attack over 6 h: 0.47 → 0.95 (8 OSDs, `upper`) and 0.41 → 0.87 (100 OSDs, `upper`), the same as without a cap;
+  - 200 GB, 100 OSDs, one image: 0.26 → 0.34 (`warm`), 0.79 → 0.98 (`upper`);
+  - 200 GB on 8 OSDs still fills within 1.5 days. That cap is simply too small.
+
+**Expected and found.** Numbers as committed, `warm` / `upper`:
+
+| | Expected | Found | |
+|---|---|---|---|
+| E1: 10-min epochs lower the catch rate | 0.82 → 0.72 / 0.98 → 0.96 | 0.78 → 0.73 / 0.99 → 0.99 | direction right in `warm`; no effect in `upper` |
+| E2: deletion = full encryption, within 0.01 | equal | within 0.012 | about right; the draws differ |
+| E3: shares lower "caught", 100 OSDs | 0.60 / 0.92 | 0.45 / 0.98 | direction right; worse in `warm`, better in `upper` |
+| partial, 100 OSDs | 0.25 / 0.06 | 0.53 / 0.01 | **missed** |
+| E4: images extended on any OSD, 100 OSDs | 60 % / 30 % | 72 % / 21 % | direction right |
+| shares extended, 100 OSDs | 15 % / 8 % | 50 % / 8 % | **missed in `warm`** |
+| E5: vault, 100 OSDs | 17 % / 13 % | 14 % / 10 % | right; lower than expected |
+| E6: drip 10 % caught, 100 OSDs | 0.25 / 0.05 | 0.05 / 0.01 | **missed**: small images are saved in part, not whole |
+| E7: all at once over 6 h, 100 OSDs, no cap | 0.45 / 0.85 | 0.16 / 0.87 | **missed in `warm`** |
+| E7: over 24 h, 100 OSDs, no cap | 0.30 / 0.70 | 0.07 / 0.15 | **missed**, much worse |
+| E8: 10 % cap, over 6 h and 24 h | < 0.05 | 0 | right |
+| E9: 200 GB fills from false triggers | 2 days (8 OSDs), a week (100) | 10 hours, a week | right; faster on 8 OSDs |
+
+**Checks:** 1 to 3 hold: all 997 volumes equal `blksim`, and the 60-min whole-volume results are within 0.03 of S5's. Check 4 asked for exact equality and is off by one image of about 825 in 3 of 40 cases, from rounding on shares that sit exactly on the threshold.
+
+**What follows, by the criteria committed beforehand:**
+- **The 60-min figures (82–98 % caught, 8–9 % extended) must not be quoted for the build.** False extensions exceed 25 % in `warm`. That includes the text in `DYN_REPORT.md` §7 (branch `dyn`).
+- **The design's example cap of 200 GB defeats the mode.** A cap has to be about the OSD's primary and retainer live data to leave most of the protection intact, and the accounting should count only what is still held. Even then, `warm` on 100 OSDs drops from 0.16 to 0.12 for an attack over 6 h.
+
+**Not modeled:** snapshots, discards, moved PGs, trigger resets, and attacks timed around bucket boundaries. All 997 volumes share one pool. An absolute minimum for the floor would suppress the 3 MiB triggers, at the price of missing attacks on small shares; it was not tried.
+
+**Paragraph for the paper.** *In simulation over the Alibaba traces, with each OSD judging only its own share of an image, the rule saves every object of a fully encrypted image in 66–99 % of attacks on 8 OSDs and 45–98 % on 100. The range reflects how full the images are assumed to be. The vault stays at 10–14 % of a fixed 14-day window's. Between 9 % and 72 % of images that are never attacked are extended on at least one OSD: the smaller an OSD's share of an image, the more often ordinary bursts trigger it. Slow destruction is not caught. A capacity cap smaller than the protected data gives up protection against an attack on the whole pool.*
 
 ---
 

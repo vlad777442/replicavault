@@ -295,7 +295,7 @@ All of these are rule (b) with k = 30 and w = 1 h; L = 3 d and L = 7 d perform t
 
 - **Vlad's settings:** `rc-eval` `8fa1b44`, `rv-full-wallep`, config A, epoch 600 s, windows 48 h; a 3 h slice at real speed; a librbd replayer from `scripts/dyn/d03.py` (branch `dyn`); full pre-fill; the prediction committed before the run; 10 % target. The evaluation session runs S6 and returns the results, so this session never logs in to the cluster.
 - **S6 validates retained bytes and records, not release** (SIM_REPORT §3).
-- **Slice, by a rule fixed before any candidate was seen** (`pick_slice.py`; the rule is in `s6/README.md`). `slicescan` covered 136,623 windows of 983 volumes; 17 volumes with split files over 1.5 GB (more than 125 M writes) were left out as too busy. 192 windows in 5 volumes pass. The seeded draw gave volume 132, day 27, 21:00–24:00.
+- **Slice, by a rule fixed before any candidate was seen** (`pick_slice.py`; the rule is in `s6/README.md`). `slicescan` covered 136,623 windows of 909 volumes (corrected 2026-12-22; it said 983); 17 volumes with split files over 1.5 GB (more than 125 M writes) were left out as too busy. 192 windows in 5 volumes pass. The seeded draw gave volume 132, day 27, 21:00–24:00.
 - **Original timestamps:** the split files keep whole seconds and whole blocks, so the slice was cut from the raw archive again (`rawslice.cc`).
 - **Two settings d03 leaves at their defaults matter here.** librbd's write-around cache acknowledges a write before the OSDs have it, and its `simple` scheduler merges writes in flight. The S6 replayer turns both off, so that the logged times bound when the OSDs applied each write.
 - **Two corrections to earlier work of mine:**
@@ -316,3 +316,12 @@ All of these are rule (b) with k = 30 and w = 1 h; L = 3 d and L = 7 d perform t
 - **Rechecked here:** `compare.py` reproduces `compare.json` byte for byte; separate code on the raw log and both scans gives the same records; the OSDs' used data grew by the retained bytes + 0.02 %.
 - **m_rec:** 9 KB per record at most, rough (RocksDB +38.8 MB for 4,308 records, PG logs included). Results still use 0.
 - **No model change was needed.** Not validated: release, `warm` and `lower`, sub-4 KiB writes, writes at a boundary, contents of the retained bytes (SIM_REPORT §3).
+
+## 2026-12-22: S5b, rule (b) as the dynamic build runs it
+
+- **Vlad's settings:** 10-min epochs, k = 30, w = 1 h, L = 3 d, floor 0.1 %, base 1 h, incident 14 d, eligibility after L; per OSD on 8 and 100 OSDs; an image is caught only if every attacked object is extended on a holder; an attack on all images at once, with and without a cap.
+- **Order of commits:** model and expectations `05d6af33`, code and tests `9b6ccc90`, then the runs.
+- **Code:** `tools/sharesim.cc`, `scripts/s5b.py`, `s5b_check.py`, `s5b_why.py` (written after the first results, to explain them), `tests/test_s5b.py`. The tests compare with brute force and with a transcription of the build's trigger and cap code. All seven planted bugs are caught, one only after the drip test was strengthened.
+- **The first run stopped at its own check:** I had hard-coded 998 volumes, counting `summary.tsv`. There are 997, as in S5. The check now compares with blksim's list. No result existed at that point.
+- **Results:** SIM_REPORT §6.4, `results/s5b/`. With 100 OSDs, full encryption caught 0.45 / 0.98 (`warm` / `upper`), images falsely extended 72 % / 21 %. Several expectations missed, mostly in `warm`.
+- **For the dynamic build:** its cap counts an image's last 3 days even when they are already released, and the example cap of 200 GB fills from false triggers alone. The 60-min numbers in `DYN_REPORT.md` §7 should be replaced.
