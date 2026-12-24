@@ -343,3 +343,13 @@ Running now: the baselines of d13 and d12 on 8fa1b44, at 60 s epochs. Then d13, 
 **d13's baseline, rerun: PASS** (`results/dyn/d13-base-20261223T144339Z/`). Every OSD rejected the malformed file, set `rv_policy_state` to 1 and logged it to the cluster log within 40 s, now that no backlog was being released. Nothing went under it, everything went under the valid file, fsck clean.
 
 Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet said whether an unreadable trigger record should also raise a cluster-log warning, so the build is unchanged; d13 records where the error appears.
+
+## 2026-12-23, evening: d13, d12 and d07 on `1c85a27`
+
+- **d12, as expected** (`results/dyn/d12-20261223T152918Z/`). (a) Cap above the total: 12 of 12 images fully restorable in all 3 runs, from both holders. (b) Cap at a third: 12 of 12 partly in all 3 runs, 42 to 48 % of the objects, none whole, none lost. Off the expectation: the trigger times, 43 to 254 s instead of 90 to 200 s. Each OSD kept up to 35 % more than its cap, because the running epoch stays covered. The sizing rule is in report §4.9.
+- **d13 passes, after a correction to its judge** (`results/dyn/d13-20261223T152918Z/`).
+  - Malformed sections: rejected by all OSDs within 15 s, nothing released. A garbage trigger value holds its pool, a garbage key every pool, on that OSD only. Everything goes once repaired.
+  - The first verdict was FAIL on `bad_key_holds_every_pool`: image g/x2 has no object on osd.1, and the check needed at least one. osd.1 held 9 of 9, 27 of 27 and 18 of 18. The check now needs entries per pool, not per image. The first verdict is `result-first-judge.json`.
+  - **Gap:** an unreadable record is reported only in the OSD's own log, not in the cluster log. Whether to add it is Vlad's decision; asked, not answered.
+- **d07: the scenario's precondition failed on osd.5, no behavior check did** (`results/dyn/d07-0006-20261223T152918Z/`). The random PG placement gave osd.5 205.5 MB of the first four images, against the cap of 209.7 MB. Being repeated on a pool where every OSD holds at least 1.1 times the cap (`small.py setup --fit-cap`, checked right after the fill). Both runs stay.
+- Running tonight: the d07 rerun, and the clean rebuild from all 30 patches while its pool ages.

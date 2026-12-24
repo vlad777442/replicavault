@@ -161,6 +161,23 @@ def setup(d, baseline):
     for x, (n, _) in POOLS.items():
         for i in range(n):
             fill(st, x, "x%d" % i)
+        # d07 needs every OSD to reach the 200 MiB cap before x4; the PG mapping is random
+        # (d07-0006-20261223T152918Z: osd.5 held 98 % of it), so fill a new pool until it does
+        while x == "e7" and "--fit-cap" in sys.argv:
+            name = st["pools"][x]["name"]
+            m = Map(stamp(d + "/fit.json"), name)
+            sh = {o: sum(OBJ for i in range(4) for k in range(NOBJ)
+                         if o in m.holders("%s.%016x" % (st["pools"][x]["images"]["x%d" % i], k))) for o in osds()}
+            log("%s: x0 to x3 per OSD, MiB: %s" % (name, {o: v >> 20 for o, v in sh.items()}))
+            if min(sh.values()) >= 1.1 * (200 << 20):
+                break
+            st.setdefault("unfit", []).append(name)          # left in place, with its section
+            name = "%s-%s" % (x, time.strftime("%m%d%H%M%S"))
+            st["pools"][x] = {"name": name, "id": create_pool(name, 16), "images": {}}
+            put_policy({st["pools"][x]["id"]: section(baseline, ch)}, d, "setup")
+            wait_clean()
+            for i in range(n):
+                fill(st, x, "x%d" % i)
     st["filled"] = time.time()
     early.save(st, d + "/state.json")
 

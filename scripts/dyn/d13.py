@@ -231,7 +231,9 @@ def judge(d):
         ks = ["g/x1", "g/x2", "f/x1", "h/x1"]
         c.update(bad_value_holds_its_pool=all(full(t, k, [0]) for t in ("held", "late") for k in ("g/x1", "g/x2")),
                  bad_value_holds_only_its_pool=all(none("held", k, [0]) for k in ("f/x1", "h/x1")),
-                 bad_key_holds_every_pool=all(full(t, k, [1]) for t in ("held", "late") for k in ks),
+                 # an image may have no object on osd.1 (0/0), but each of the three pools must have some
+                 bad_key_holds_every_pool=all(left[t, 1, k][0] == left[t, 1, k][1] for t in ("held", "late") for k in ks)
+                 and all(any(left["held", 1, k][1] for k in ks if k[0] == x) for x in "fgh"),
                  control_extended_the_triggered=full("held", "g/x1", rest) and none("late", "g/x1", rest),
                  control_released_the_others=all(none("held", k, rest) for k in ks[1:]),
                  repaired_releases_all=all(none("repaired", k, O) for k in ks))

@@ -45,14 +45,15 @@ There is no on-disk format change. Build it from branch `replicavault-rc` and sa
 
 Applied to a clean v19.2.3 with the patch author's identity and `--committer-date-is-author-date`, the series reproduces `e94457e` and its tree `8b8107afb7165005fac3ef8de197dcdeb3c6b27e` exactly. Rebuilt from that tree on node5 on 2026-11-24 (`/data/verify-ceph`, branch `verify-rc`, fresh `build-rc` with the options of the working build plus `-DENABLE_GIT_VERSION=OFF -DWITH_TESTS=ON`): cmake 34 s, `ninja ceph-osd ceph_test_objectstore` 516 s, rc 0. `RVReclaimTest`, `RVOverwriteTest` and `RVMoveTest` pass 42/42 with `--plugin_dir <build>/lib` (`results/rc/unit/RVReclaimTest-RVOverwriteTest-RVMoveTest-verify-rc-e94457e-20261124.gtest.txt`). Without `--plugin_dir`, the two compression cases fail because no compressor plugin loads (`…-noplugindir-20261124.gtest.txt`, kept for the record).
 
-`dyn/0001`–`dyn/0005` go on top of `rc/` and `eval/` (`8fa1b44`), in this order: `rc/*`, `eval/*`, `dyn/*`. They add dynamic windows as an opt-in mode per pool (`notes/dyn/design.md`, `DYN_CRITERIA.md`):
+`dyn/0001`–`dyn/0006` go on top of `rc/` and `eval/` (`8fa1b44`), in this order: `rc/*`, `eval/*`, `dyn/*`. They add dynamic windows as an opt-in mode per pool (`notes/dyn/design.md`, `DYN_CRITERIA.md`):
 - `dyn/0001` (`1c1cd5c`, step 1): groups (`rbd`, `rgw`, `pool`) and per-group destruction counters, `os/RVGroups.{h,cc}`;
 - `dyn/0002` (`e6e30f5`, step 2): the dynamic policy keys, validated, failing closed;
 - `dyn/0003` (`f46c268`, step 3): rule (b), the live census and durable triggers, `os/RVTriggers.{h,cc}`;
 - `dyn/0004` (`85e7116`, step 4): eligibility after one full L, the extension and the cap;
-- `dyn/0005` (`3992907`, step 5): root clears triggers (`trigger_reset`); cluster-log warnings.
+- `dyn/0005` (`3992907`, step 5): root clears triggers (`trigger_reset`); cluster-log warnings;
+- `dyn/0006` (`1c85a27`): the cap counts only what the vault still holds (`held=` in the trigger record). `3992907` cannot read a record with `held=` and would hold that pool.
 
-No on-disk format change: new control objects `rvctl_groups` and `rvctl_triggers` in the vault namespace. No new Ceph command and no new option. With every pool in fixed mode the build passes the 45 unit tests of `8fa1b44` unmodified, and the rc regression (`results/dyn/DYN_REPORT.md`). Built on the dyn node as for `rc`, with `-DWITH_TESTS=ON`; the 21 `RVDynTest` cases run with `ceph_test_objectstore --gtest_filter='*RV*' --plugin_dir <build>/lib`, without `CEPH_CONF` set.
+No on-disk format change: new control objects `rvctl_groups` and `rvctl_triggers` in the vault namespace. No new Ceph command and no new option. With every pool in fixed mode the build passes the 45 unit tests of `8fa1b44` unmodified, and the rc regression (`results/dyn/DYN_REPORT.md`). Built on the dyn node as for `rc`, with `-DWITH_TESTS=ON`; the 23 `RVDyn*` cases run with `ceph_test_objectstore --gtest_filter='*RV*' --plugin_dir <build>/lib`, without `CEPH_CONF` set.
 
 `pilot/0001` (`ca2a5b2`) adds `src/osd/ReplicaVault.{h,cc}` and the two hooks, in `ReplicatedBackend::do_repop` and `PrimaryLogPG::remove_missing_object`. `pilot/0002` (`17451c9`) queues the vault copy as its own transaction on the PG's sequencer.
 
