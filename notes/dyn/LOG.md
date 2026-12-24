@@ -353,3 +353,5 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
   - **Gap:** an unreadable record is reported only in the OSD's own log, not in the cluster log. Whether to add it is Vlad's decision; asked, not answered.
 - **d07: the scenario's precondition failed on osd.5, no behavior check did** (`results/dyn/d07-0006-20261223T152918Z/`). The random PG placement gave osd.5 205.5 MB of the first four images, against the cap of 209.7 MB. Being repeated on a pool where every OSD holds at least 1.1 times the cap (`small.py setup --fit-cap`, checked right after the fill). Both runs stay.
 - Running tonight: the d07 rerun, and the clean rebuild from all 30 patches while its pool ages.
+
+- **Clean rebuild: exact.** v19.2.3 from GitHub plus all 30 patches gives `1c85a27`, tree `da3236687412`; 68 of 68 unit tests (`results/dyn/verify-rebuild/verify-1c85a27.log`).

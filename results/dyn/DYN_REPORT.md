@@ -16,7 +16,7 @@
   - The 45 unit tests of 8fa1b44 pass unmodified.
   - The rc regression passes, first with every pool fixed and then with a dynamic pool present.
   - With every pool fixed, the stores hold exactly what 8fa1b44's do.
-  - A clean rebuild from the patches reproduces `3992907` exactly.
+  - A clean rebuild from the patches reproduces `1c85a27` exactly.
 - **Lengthen-only holds in every scenario,** by the disk scans and the client-side checker: 0 entries released before their fixed-mode expiry.
 - **Triggers:**
   - encrypting one image among 12, and deleting one, triggered that image on every OSD holding it, within 17 s, and no other image;
@@ -87,8 +87,8 @@ Each OSD was stopped and its meta collection listed offline. Then 8fa1b44 starte
 ### 2.3 Rebuild from the patches
 
 A fresh clone of v19.2.3 from GitHub, with `rc/*`, `eval/*` and `dyn/*` applied by `git am --committer-date-is-author-date`:
-- it gives `8fa1b44`, then `3992907`, exactly (tree `08b78bc868cc`);
-- it builds (cmake 18 s, ninja 640 s with ccache) and passes 66 of 66 (`verify-rebuild/`).
+- it gives `8fa1b44`, then `1c85a27`, exactly (30 patches, tree `da3236687412`);
+- it builds (cmake 17 s, ninja 638 s with ccache) and passes 68 of 68 (`verify-rebuild/verify-1c85a27.log`). The same was done for `3992907` before patch 0006.
 
 ## 3. The design as built, and how it differs from `notes/dyn/design.md`
 
