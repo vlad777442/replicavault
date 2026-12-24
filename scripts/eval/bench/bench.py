@@ -335,6 +335,9 @@ def run_fio(a):
             "--iodepth=%d" % depth, "--numjobs=1", "--direct=1", "--time_based",
             "--ramp_time=%d" % a.warmup, "--runtime=%d" % a.runtime, "--randrepeat=0",
             "--percentile_list=50:99:99.9", "--output-format=json"] + ["--%s=%s" % kv for kv in extra.items()]
+    if a.fio_log:                     # 1 s averages, to show snapshots inside a long run
+        log = os.path.join(a.out, "%s-%s-run%d" % (a.system, a.workload, a.run))
+        args += ["--write_iops_log=" + log, "--write_lat_log=" + log, "--log_avg_msec=1000"]
     out = sh(args, timeout=a.warmup + a.runtime + 300).stdout
     j = json.loads(out[out.index("{"):])
     job = j["jobs"][0]
@@ -628,6 +631,7 @@ def main():
     p.add_argument("--count", type=int, default=100000, help="rados-delete: objects deleted")
     p.add_argument("--settle-rate", type=float, default=5.0, help="MB/s: devices quiet below this")
     p.add_argument("--settle-max", type=int, default=300, help="s: give up waiting (recorded)")
+    p.add_argument("--fio-log", action="store_true", help="rbd-*: also write fio's per-second IOPS and latency logs")
     p.set_defaults(f=cmd_run)
     p = sp.add_parser("list")
     p.set_defaults(f=lambda a: print("\n".join(WORKLOADS)))

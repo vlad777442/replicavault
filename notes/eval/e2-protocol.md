@@ -50,3 +50,13 @@ The smoke test (`vanilla`, 17 of 17 workloads, fsck clean, kept outside `results
 2. **Kept in the rounds:** the shared-directory workloads, so that every leg's rounds are the same as leg 1's. Two failures there no longer stop the leg. **Every attempt is reported, the zeros included**; a median of the kept runs alone must not be.
 
 Leg 1 was completed on its own cluster (`e2.py leg --tail-only`), after its first fsck, so it has two fscks. The change was decided from vanilla's results only.
+
+## B1 rows on RBD (2026-12-24, before any of these runs)
+
+Driver: `scripts/eval/bench/e2b.py`; results in `results/eval/e2/A/b1-15m/`. The two RBD workloads (random write 4 KiB, 70/30 mix), vanilla build, a new cluster with E2's PG layout and a filled 100 GiB image.
+
+- **Snapshots kept:** 2 h of history, RV's window, as in E1 ("matched horizon"): 8 at 15 min, 2 at 1 h.
+- **Conditioning, not measured:** random writes until the first snapshot is due for trimming (2 h). Without it the early runs would contain no trimming.
+- **A run** is two full intervals (30 min at 15 min), workloads alternating, 5 runs each. It counts only if it holds at least one snapshot and one trim, and none failed. fio's one-second averages are kept.
+- **Comparison:** E2's `vanilla` runs lasted 120 s on an image without this conditioning, so they are not a matched control. A vanilla leg with the same conditioning and length is proposed to Vlad.
+- **Not covered here:** the rados write and delete rows, and every B3 row. They do not fit the clusters as planned; the change is with Vlad.
