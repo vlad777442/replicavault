@@ -1,6 +1,6 @@
 # ReplicaVault dynamic windows (opt-in): report
 
-- Date: 2026-12-23. Build: Ceph `1c85a27` on branch `replicavault-dyn` (v19.2.3 + `ceph-patch/rc/` + `ceph-patch/eval/` + `ceph-patch/dyn/`), compared with `8fa1b44`.
+- Date: 2026-12-24 (first version 2026-12-23). Build: Ceph `1c85a27` on branch `replicavault-dyn` (v19.2.3 + `ceph-patch/rc/` + `ceph-patch/eval/` + `ceph-patch/dyn/`), compared with `8fa1b44`.
 - Pre-registered criteria: `DYN_CRITERIA.md` (frozen 2026-12-19). Design: `notes/dyn/design.md`. Log: `notes/dyn/LOG.md`.
 - Node: one CloudLab c220g2 in its own experiment, vstart, 6 OSDs on HDD partitions with their DBs on SSD (`notes/dyn/environment.md`). The evaluation cluster was not touched.
 - Two dyn builds were tested. `1c85a27` is `3992907` plus `ceph-patch/dyn/0006`, which changes only how the cap counts (§4.8). On `1c85a27`: the unit tests, the fixed-mode regression, d07, d12 and d13. On `3992907`: d01–d11, the dynamic-pool regression, the control-state check and the cost runs. Those were not repeated.
@@ -21,7 +21,8 @@
 - **Triggers:**
   - encrypting one image among 12, and deleting one, triggered that image on every OSD holding it, within 17 s, and no other image;
   - deleting a dynamic pool triggered pool-wide;
-  - each attacked image restored exactly from the vault after its fixed windows had passed, which fixed mode cannot do.
+  - each attacked image restored exactly from the vault after its fixed windows had passed, which fixed mode cannot do;
+  - with all 12 images encrypted at once, every image restored fully under a cap above the total, and none restored whole under a cap of a third of it (§4.9).
 - **Report only:**
   - false triggers on replayed Alibaba volumes: 1 of 8 young images with eligibility at L, 8 of 8 at 0; 8 of 8 images that had been idle for L and then became active;
   - slow drip and a long enough baseline ramp go unseen, as the simulator predicts;
@@ -47,7 +48,7 @@ Result directories are under `results/dyn/`.
 | **Durability [d05]** | pass | `small-…/d05`: 5 kills with a trigger active, 5 during bursts. Stored triggers unchanged; the counters kept every byte acknowledged more than 15 s before a kill (in 4 of 5 exactly those); triggers came 2.4 to 7.6 s after the crossing, after the restart. |
 | **Only root clears [d06]** | pass | `small-…/d06`: every listed check true (`checks` in `result.json`). |
 | **Attacker controls [d08]** | pass | `small-…/d08`: 103 attempts with Ceph credentials only; triggers, counters and parameters in force unchanged; the OSD's command list equals 8fa1b44's. |
-| **Cap [d07]** | pass | `small-…/d07`: every OSD reached the 200 MiB cap; granting stopped 0.1 to 9.0 s later; the later attack triggered `capped=1` and its entries left with the fixed windows; one cap warning per OSD. Overshoot in §4.8. |
+| **Cap [d07]** | pass | `d07-0006-20261224T035243Z/d07` on `1c85a27`, and `small-…/d07` on `3992907`: every OSD reached the 200 MiB cap; granting stopped at most 9.8 s later; the later attack triggered `capped=1` and its entries left with the fixed windows; one cap warning per OSD. Overshoot in §4.8. |
 | **Fail closed** | **nothing released: pass; warning: not in the cluster log for an unreadable record** (§4.10) | `RVDynTest.PolicyDynamic` (malformed and out-of-range keys reject the file, `src/test/objectstore/store_test.cc:9822`), `RVDynTest.TriggersDurable` (garbage records, `:10222-10227`), `RVDynWindowTest.ReleaseHonorsTriggers` (an unreadable trigger record holds its pool, and only it, `:10571-10578`) (**verified**). On the cluster: `d13-20261223T152918Z/`, all checks true. |
 | **Alert** | pass | `reports-…/reports/result.json` `cluster_log`: 43 (OSD, group) pairs triggered, exactly one warning each. After a restart, one summary line lists the active triggers (`RVDynWindowTest.Alerts`, `store_test.cc:10876-10880`, **verified**). The rate limit is unit-tested only. |
 | **Unit tests `RVDynTest.*`, each with a deep fsck** | pass | 23 of 23 on `1c85a27` (21 of 21 on `3992907`). |
@@ -147,7 +148,7 @@ No option and no Ceph command was added. Differences:
    - `DYN_CRITERIA.md` asks only that granting stop and that no entry be shortened. Both hold, and the behavior was left as it is.
    - **An accounting bug, found by Vlad and fixed in `dyn/0006`.** `granted_bytes` summed the counters back to trigger − L, including entries already released at their fixed windows, so the cap closed too early. A unit test showed it: the old code counted 11.5 MB where at most about 8.9 MB could still be held (`cap-accounting/unit-test-before-fix.txt`). Each trigger now records the oldest time from which the vault still held something, and counts from there. Which entries are extended did not change. After a restart, a trigger that fires before the first complete pass still counts its whole history, which is too much, never too little.
    - **d07 on `1c85a27`, first run** (`d07-0006-20261223T152918Z`): the cap warning came at 210 to 319 MB granted, and granting stopped 0.3 to 9.4 s after the cap was crossed. The later attack got only its fixed windows on five OSDs. On osd.5 the placement of the pool's PGs gave the first four images only 206 MB, under the cap, so the later attack itself reached it there and 8 of its entries were kept. The scenario needs every OSD to reach the cap first, so its check `every_osd_reached_the_cap` failed. No behavior check failed.
-   - @@PENDING d07 rerun on a pool where every OSD holds at least 1.1 times the cap@@
+   - **d07 on `1c85a27`, second run: pass on every check** (`d07-0006-20261224T035243Z`), on a pool chosen before the run so that every OSD holds at least 1.1 times the cap. The warning came at 218 to 285 MB granted, granting stopped 3.7 to 9.8 s after the cap was crossed, and the later attack got only its fixed windows on all six OSDs.
 9. **d12, every image encrypted at once** (`d12-20261223T152918Z`, 3 runs of each; expectation committed first, `notes/dyn/d12-expectation.md`). All 12 images of a pool are overwritten in parallel over 10 min: 12 GiB in all, 4 GiB per OSD on average. After the fixed windows, every object was restored from each holder alone and compared with the client's checksums.
 
    | | images fully / partly / not restorable | objects restorable per image |

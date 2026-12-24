@@ -64,3 +64,5 @@ sdc     447.1G    0 INTEL SSDSC2BB48
 - The kernel modules `rbd` and `loop` are in use, and scripts write a block trace under `/sys/kernel/tracing/instances/rvdyn` while an attack runs.
 - `/data/traces` (d03's trace files), `/data/dyn/owtools/owsparse`, `/data/dyn/master-4g.img` and `/data/dyn/raw-256m.img` (image contents).
 - `scripts/dyn/set-epoch.sh 60` sets the scenarios' epoch length in `/data/dyn/ceph.conf`. It was 600 s until the first baseline.
+
+- **State on 2026-12-24:** the cluster runs `1c85a27` (sha256 starts with 72287b4a8c235eaf) with `rv_epoch_seconds = 60`. Go back to 600 with `scripts/dyn/set-epoch.sh 600` and an OSD restart before any regression.

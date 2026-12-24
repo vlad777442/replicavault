@@ -355,3 +355,9 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 - Running tonight: the d07 rerun, and the clean rebuild from all 30 patches while its pool ages.
 
 - **Clean rebuild: exact.** v19.2.3 from GitHub plus all 30 patches gives `1c85a27`, tree `da3236687412`; 68 of 68 unit tests (`results/dyn/verify-rebuild/verify-1c85a27.log`).
+
+## 2026-12-24: d07 passes on `1c85a27`; report final, **STOP, waiting for Vlad**
+
+- **d07, second run: every check passes** (`results/dyn/d07-0006-20261224T035243Z/`). Warning at 218 to 285 MB granted against 210 MB; granting stopped 3.7 to 9.8 s after the cap was crossed; the later attack got only its fixed windows on all six OSDs.
+- **`results/dyn/DYN_REPORT.md` has all six corrections.** One gate detail is open: an unreadable trigger record is reported only in the OSD's own log.
+- **Open, for Vlad:** the cluster-log warning for that case; both experiments' expiry (2026-12-25); the evaluation cluster's slot and access for Phase 5. Nothing is pushed since `6935f7a`. No evaluation node has been contacted.
