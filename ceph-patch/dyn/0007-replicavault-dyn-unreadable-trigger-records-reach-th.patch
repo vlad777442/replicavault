@@ -1,0 +1,148 @@
+From 3b5dd4b7aeeae778c7323dedda5c73beefa5e946 Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Thu, 24 Dec 2026 21:27:48 -0600
+Subject: [PATCH] replicavault: dyn: unreadable trigger records reach the
+ cluster log
+
+An unreadable trigger record releases nothing it may apply to, but only the
+OSD's own log said so. DYN_CRITERIA.md asks for a warning, and whoever
+watches the cluster would have seen the vault grow without a reason.
+
+Triggers::load() now adds one event for all bad records it met, with the
+pools they hold back, and one per run of errors if the records cannot be
+read at all. The reclaimer thread sends events to the cluster log right after
+it loads the records, so every OSD start says it again until root repairs
+them. What is released does not change.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZFfg7MXJTGuKzaQLCo
+---
+ src/os/RVTriggers.cc               | 24 ++++++++++++++++++++++++
+ src/os/RVTriggers.h                |  4 +++-
+ src/test/objectstore/store_test.cc | 22 ++++++++++++++++++++++
+ 3 files changed, 49 insertions(+), 1 deletion(-)
+
+diff --git a/src/os/RVTriggers.cc b/src/os/RVTriggers.cc
+index d3ec035..13a1c58 100644
+--- a/src/os/RVTriggers.cc
++++ b/src/os/RVTriggers.cc
+@@ -178,9 +178,16 @@ int Triggers::load(ObjectStore *store)
+     if (r < 0) {
+       lderr(cct) << "read " << triggers_oid() << ": " << cpp_strerror(r)
+ 		 << dendl;
++      if (!read_failed) {	// the caller tries again: said once
++	read_failed = true;
++	events.push_back({false, "the trigger records cannot be read (" +
++	  cpp_strerror(r) + "): nothing of any pool is released until they can"});
++      }
+       return r;
+     }
+   }
++  read_failed = false;
++  size_t bad = 0;
+   triggers.clear();
+   resets.clear();
+   bad_pools.clear();
+@@ -198,12 +205,14 @@ int Triggers::load(ObjectStore *store)
+ 	continue;
+       }
+       // reset or not: unknown, so as bad as a bad trigger
++      ++bad;
+       bad_pools.insert(int64_t(pool));
+       lderr(cct) << "unreadable record '" << k << "' = '" << v.to_str()
+ 		 << "': nothing of the pool will be released" << dendl;
+       continue;
+     }
+     // whose entries it extends: its pool's, if the key still says so
++    ++bad;
+     auto dot = k.find('.', 2);
+     if (k.compare(0, 2, "t.") == 0 && dot != string::npos &&
+ 	rv_parse_u64(k.substr(2, dot - 2), 10, &pool)) {
+@@ -214,6 +223,21 @@ int Triggers::load(ObjectStore *store)
+     lderr(cct) << "unreadable record '" << k << "' = '" << v.to_str()
+ 	       << "': nothing it may apply to will be released" << dendl;
+   }
++  if (bad) {
++    // one line whatever their number; the OSD's log has each record
++    string of = bad_all ? " any pool" : bad_pools.size() == 1 ? " pool" : " pools";
++    size_t n = 0;
++    for (auto p = bad_pools.begin(); !bad_all && p != bad_pools.end(); ++p) {
++      if (++n > 20) {
++	of += " and " + std::to_string(bad_pools.size() - 20) + " more";
++	break;
++      }
++      of += " " + std::to_string(*p);
++    }
++    events.push_back({false, std::to_string(bad) + " unreadable trigger record" +
++      (bad == 1 ? "" : "s") + ": nothing of" + of + " is released until root "
++      "repairs or removes " + (bad == 1 ? "it" : "them") + "; see the OSD's log"});
++  }
+   loaded_ = true;
+   ++generation_;
+   return 0;
+diff --git a/src/os/RVTriggers.h b/src/os/RVTriggers.h
+index 92ff7fb..ca5ed55 100644
+--- a/src/os/RVTriggers.h
++++ b/src/os/RVTriggers.h
+@@ -96,7 +96,8 @@ public:
+   explicit Triggers(CephContext *cct) : cct(cct) {}
+ 
+   /// Read every record. An error leaves everything unreadable; a bad record
+-  /// makes its pool unreadable, or every pool if its key is bad too.
++  /// makes its pool unreadable, or every pool if its key is bad too. Either
++  /// is an event too: one for all bad records per load, one per run of errors.
+   int load(ObjectStore *store);
+   bool loaded() const { return loaded_; }
+ 
+@@ -182,6 +183,7 @@ private:
+   CephContext *cct;
+   bool loaded_ = false;
+   bool bad_all = false;
++  bool read_failed = false;	///< the last load; already an event
+   std::set<int64_t> bad_pools;
+   uint64_t generation_ = 0;
+   /// pool, group -> its triggers
+diff --git a/src/test/objectstore/store_test.cc b/src/test/objectstore/store_test.cc
+index dc5e836..955e607 100644
+--- a/src/test/objectstore/store_test.cc
++++ b/src/test/objectstore/store_test.cc
+@@ -10228,14 +10228,36 @@ TEST_P(RVDynTest, TriggersDurable) {
+     x.omap_setkeys(meta, triggers_oid(), m);
+     ASSERT_EQ(0, queue_transaction(store, mch, std::move(x)));
+   };
++  u.take_events();
++  ASSERT_EQ(0, u.load(store.get()));
++  ASSERT_TRUE(u.take_events().empty()) << "readable records are no news";
++  // the operator hears of unreadable ones: one line per load, never limited
++  auto said = [&](const string& what) {
++    auto ev = u.take_events();
++    ASSERT_EQ(1u, ev.size());
++    ASSERT_FALSE(ev[0].trigger);
++    ASSERT_NE(string::npos, ev[0].text.find(what)) << ev[0].text;
++  };
+   put("t.8.zz.0000000000000001", "garbage");
+   ASSERT_EQ(0, u.load(store.get()));
++  said("1 unreadable trigger record: nothing of pool 8 is released");
++  put("r.9", "x");
++  ASSERT_EQ(0, u.load(store.get()));
++  said("2 unreadable trigger records: nothing of pools 8 9 is released");
+   ASSERT_FALSE(u.readable(8));
+   ASSERT_TRUE(u.readable(7));
+   ASSERT_TRUE(u.active(7, "rbd_data.xx"));
+   put("garbage", "garbage");
+   ASSERT_EQ(0, u.load(store.get()));
+   ASSERT_FALSE(u.readable(7)) << "it could belong to any pool";
++  said("3 unreadable trigger records: nothing of any pool is released");
++  {
++    // after a restart it is said again, once
++    Triggers v(g_ceph_context);
++    ASSERT_EQ(0, v.load(store.get()));
++    ASSERT_EQ(1u, v.take_events().size());
++    ASSERT_TRUE(v.take_events().empty());
++  }
+   deep_fsck_remount();
+ }
+ 
+-- 
+2.43.0
+

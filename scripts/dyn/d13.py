@@ -193,6 +193,7 @@ def part2(st, d):
     probe("late", d)
     st["said"] = {"cluster_log": cluster_log(st["t"]["corrupted"] - 120),
                   "osd_log": {o: run("grep -a \"unreadable record\" %s/out/osd.%d.log | tail -2" % (B, o), shell=True, check=False).stdout for o in (0, 1)}}
+    st["warning_expected"] = True             # builds with dyn/0007
     (k, val), = keep.items()
     offline(0, lambda obj: setkey(0, obj, k, val.rstrip("\n")))
     offline(1, lambda obj: cot(1, "--pgid", "meta", obj, "rm-omap", "garbage"))
@@ -240,6 +241,16 @@ def judge(d):
         res["said"], res["corrupt"] = st["said"], st["corrupt"]
         res["unreadable_record_in_cluster_log"] = any("unreadable" in l for l in st["said"]["cluster_log"])
         res["unreadable_record_in_osd_log"] = {o: bool(x) for o, x in st["said"]["osd_log"].items()}
+        if st.get("warning_expected"):       # not for the runs on 1c85a27, which has no such line
+            w = {}
+            for l in st["said"]["cluster_log"]:
+                m = re.search(r"\(osd\.(\d+)\).*replicavault: (\d+ unreadable trigger record.*)", l)
+                if m:
+                    w.setdefault(int(m[1]), []).append(m[2])
+            res["unreadable_record_warnings"] = w
+            c["unreadable_record_warned_in_cluster_log"] = set(w) == {0, 1} and \
+                all("nothing of pool %d is" % st["pools"]["g"]["id"] in x for x in w[0]) and all("nothing of any pool is" in x for x in w[1])
+            c["warned_once_per_start"] = all(len(w.get(o, ())) == 3 for o in (0, 1))      # corrupted, "held", "late"
     fs = [json.load(open("%s/probe-%s-%d.json" % (d, tags[-1], o))).get("fsck_rc") for o in O]
     c["fsck_clean"] = fs == [0] * len(O)
     res["checks"], res["pass"] = c, all(c.values())
