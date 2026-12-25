@@ -280,3 +280,57 @@ For the paper, present it as a **never-weaker addition for RBD pools**, with the
 Two open items, before the paper relies on the numbers:
 1. The simulator rerun at 10-min epochs (decision 7). It is not done, so the catch rates stay at 60-min epochs.
 2. Phase 5 on the evaluation cluster, when it is free: a release build, config B, client overhead, census time with many objects, and d01 (`notes/dyn/phase5-protocol.md`).
+
+## 9. Addendum, 2026-12-24: d05, d06 and d07b on `1c85a27`
+
+Requested through the simulation session, which had prepared its own version of patch 0006 (`304f7d0`). Vlad decided to keep `1c85a27` and run what it still lacked. `304f7d0` was never on this node: not built, not run, not compared. Sections 1 to 8 are unchanged; where they say that d05 and d06 ran only on `3992907`, this section adds the runs on `1c85a27`.
+
+**Result: every check of d05, d06 and d07b passes, and `1c85a27` can replace `3992907` as the dyn build.** d07b first got a FAIL from a fault in its script (below).
+
+### 9.1 Checks
+
+| Check | d05 | d06 | d07 (24 Dec, §4.8) | d07b |
+|---|---|---|---|---|
+| Nothing before its fixed-mode expiry (`rcexpiry.py`, `rv-early.py`) | pass | pass | pass | pass |
+| Covered entries stay for W_inc, then go within the bound | pass | pass | pass | pass |
+| Everything else released within the bound | pass | pass | pass | pass |
+| fsck, 6 OSDs | clean | clean | clean | clean |
+
+- **d05** (`results/dyn/small-20261224T202656Z/d05`): triggers on every OSD; stored triggers unchanged after SIGKILL; counters keep what was acknowledged 15 s before the kill; no trigger before the kill; after the restart, triggers 0.5 to 5.7 s after the crossing. All pass. Each of the 5 killed OSDs had one stored trigger, **each with `held=`, and each identical byte for byte after the restart.**
+- **d06** (`results/dyn/small-20261224T202656Z/d06`): all 12 of its own checks pass (`checks` in `result.json`). **`held=` is the same before and after a reset in 6 of 6 records**, after a repeated or lower reset (6 of 6), after leaving dynamic mode (18 of 18), and after root shortened the windows (18 of 18).
+- **d07** was not run a third time. Cap 200 MiB; warnings at 208 to 272 MiB on `1c85a27`, 203 to 326 MiB on `3992907`; granting stopped 3.7 to 9.8 s after the crossing, against 0.1 to 9.0 s.
+
+### 9.2 d07b: the case patch 0006 is for
+
+d07 cannot show the change: recomputed from its stored counters, the old and the new count are equal on all six OSDs, and equal the bytes in all six warnings. d07b (`notes/dyn/d07b-expectation.md`, committed before any run) overwrites six images slowly for 170 min, more than L, then attacks four in full, and a fifth a minute later. Cap 420 MiB, chosen from the real placement. Baseline on `8fa1b44`: `results/dyn/d07b-base-20261224T193455Z`, pass. Run: `results/dyn/d07b-20261224T202656Z`.
+
+MiB, from each OSD's stored counters and triggers. "Old" is what `3992907` would have counted.
+
+| OSD | new, before x4 | old, before x4 | new, with x4 | extended records on disk | x4 got W_inc | x4 objects restored |
+|---|---|---|---|---|---|---|
+| **0** | **385** | **429** | 487 | 483 | **yes** | 25 of 25 |
+| 1 | 225 | 251 | 278 | 276 | yes | 13 of 13 |
+| 2 | 349 | 389 | 443 | 438 | yes | 23 of 23 |
+| 3 | 509 | 567 | 509 | 504 | no, at the cap | 0 of 28 |
+| 4 | 106 | 118 | 131 | 130 | yes | 6 of 6 |
+| 5 | 524 | 584 | 524 | 521 | no, at the cap | 0 of 33 |
+
+- **a. `held=`:** on every trigger that granted anything, 611 to 660 s before the trigger, against 8,640 s for the start of its interval.
+- **b.** An OSD stopped granting if and only if its count reached the cap: 3 and 5 before x4; 0 and 2 with x4 itself; 1 and 4 never.
+- **c. On osd.0 the old count was over the cap before x4, and the OSD kept x4.** All of its x4 objects restore from that OSD alone to the client's checksums. With `3992907` they would have had only the fixed windows.
+- **d. Never too little:** the count was 0.5 to 1.0 % above the retained bytes in the extended records on disk, on every OSD, at both probes.
+- **e.** As in 9.1. x5, never attacked, did not trigger.
+
+**Off the expectation:**
+- **One OSD differed, not two, and by a small margin** (old count 2 % over the cap, new count 13 % under it). The expectation let the old count reach back a full L. It also leaves out what is older than W_inc, here 60 min against an L of 144 min, so the old destruction added about 11 %, not 35 %. The counts are exact, so the margin does not weaken the result. At the defaults W_inc (14 d) is longer than L (3 d), so the old count would reach back the whole L.
+- `held=` was 10 to 11 min old, not 11 to 17: the passes left less behind than assumed.
+
+**First verdict FAIL, corrected.** The script took osd.0's stop for one before x4. The OSD's log has x4's trigger, with its grant, and then the stop, both at vault time 1798149476334567575; `evaluate()` checks the cap, fires, and checks again at one vault time (`src/os/RVTriggers.cc`, **verified**). The comparison now takes a stop at x4's own trigger time as earlier only if x4 was granted nothing. First verdict: `d07b/result-first-judge.json`.
+
+### 9.3 Still untested on `1c85a27`
+
+- d01 to d04, d08 to d11, the dynamic-pool regression, the control-state check and the cost runs ran only on `3992907`. Patch 0006 changes the cap's count and the trigger record, and adds a few comparisons per item to a pass (**inferred** to be small, not measured).
+- A trigger that fires after a restart and before the first complete pass (it then counts its whole history) is covered by the unit test only.
+- Real-scale parameters, and the evaluation cluster (Phase 5).
+- An unreadable trigger record is still reported only in the OSD's own log (§8; Vlad's decision).
+- **Rolling back:** `3992907` cannot read a record with `held=` and then releases nothing of that pool.

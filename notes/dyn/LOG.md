@@ -361,3 +361,12 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 - **d07, second run: every check passes** (`results/dyn/d07-0006-20261224T035243Z/`). Warning at 218 to 285 MB granted against 210 MB; granting stopped 3.7 to 9.8 s after the cap was crossed; the later attack got only its fixed windows on all six OSDs.
 - **`results/dyn/DYN_REPORT.md` has all six corrections.** One gate detail is open: an unreadable trigger record is reported only in the OSD's own log.
 - **Open, for Vlad:** the cluster-log warning for that case; both experiments' expiry (2026-12-25); the evaluation cluster's slot and access for Phase 5. Nothing is pushed since `6935f7a`. No evaluation node has been contacted.
+
+## 2026-12-24, evening: d05, d06 and d07b pass on `1c85a27`, **STOP, waiting for Vlad**
+
+- **The request** (from the simulation session) was to test its own patch 0006, `304f7d0`. This node was already at `1c85a27`, and `7b470def` is on no remote branch. Vlad's decision: keep `1c85a27`; run d05, d06 and a new d07b on it. The smoke run was skipped: it passed on this build in the regression.
+- **Leftover pools** of finished scenarios were set to fixed windows for the baseline (8fa1b44 rejects dynamic keys). None was deleted. Nothing else was writing.
+- **d07b** (expectation `notes/dyn/d07b-expectation.md`, committed first; baseline `results/dyn/d07b-base-20261224T193455Z` passes; run `results/dyn/d07b-20261224T202656Z`): on osd.0 the old count was over the cap, the new one was not, and the later attack's data was kept and restored. The count was 0.5 to 1.0 % above what the disk held. First verdict FAIL by a script fault, corrected; both verdicts kept.
+- **d05 and d06** (`results/dyn/small-20261224T202656Z`): pass. `held=` survives SIGKILL byte for byte (5 of 5) and is unchanged by a reset (6 of 6).
+- **`1c85a27` can replace `3992907`.** Report §9 has the tables and what is still untested.
+- **Open, for Vlad:** pushing `dyn` (nothing is pushed since `6935f7a`); the cluster-log warning for unreadable trigger records; both experiments' expiry (2026-12-25); Phase 5's slot and access.
