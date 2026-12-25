@@ -70,6 +70,13 @@ Driver: `scripts/eval/bench/e2b.py`; results in `results/eval/e2/A/b1-15m/`. The
 - **15 min interval only.** The 1 h row is dropped for these two workloads.
 - Two full intervals per run (30 min), 5 runs, on vanilla, B1 and B3 alike, so that each has a matched control.
 
+Details fixed on 2026-12-25, before any run (driver `bench/e2r.py`):
+
+- One leg per system (`vanilla-rados`, `b1-15m-rados`, `b3-15m-rados`), each a new cluster with E2's PG layout. Two phases, each on its own pool: deletes, then rewrites. Only the pool under test is snapshotted or exported.
+- Each phase starts with at least 2 h of the same workload, unmeasured, on every system, so that B1 keeps 2 h of snapshots (8) and trims in every run, as in its RBD rows.
+- A run is valid if no operation failed, all 8 OSDs were up and, inside the measured window: B1 had at least one snapshot and one trim, none failed; B3 completed at least one export, none failed; vanilla had neither. An export longer than the interval is a result: its duration is reported.
+- Every OSD host's CPU and 10 GbE counters are sampled every 10 s in all three legs, for B3's source-side cost.
+
 ## Extra legs (2026-12-24, before any of these runs)
 
 Proposed to Vlad, who answered "proceed after fsck is done". They add measurements and change nothing approved earlier.
