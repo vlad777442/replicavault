@@ -2,7 +2,7 @@
 """E2 (and E3's deployment) driver, config A: one leg = one system (notes/eval/e2-protocol.md).
 Run on node0: sudo -E env PATH PYTHONPATH LD_LIBRARY_PATH python3 e2.py leg --system S --out DIR
 
-  e2.py leg --system vanilla|rv-full|vanilla-nodefer|rv-noow --out DIR [--rounds 5]
+  e2.py leg --system vanilla|rv-full|vanilla-nodefer|rv-noow|rv-nodefer --out DIR [--rounds 5]
             [--resume]     continue a leg on the cluster as it is (finished runs are skipped)
             [--tail-only]  only the many-directories CephFS phase and the final fsck, on that leg's cluster
             [--smoke]      1 round, 5 s runs, 2 GiB image: tests the driver, not a measurement
@@ -20,7 +20,8 @@ import e1  # noqa: E402  (helpers: sh, on, cj, ev, wait_clean, wait_balanced)
 from e1 import RUN, CEPH, DEPLOY, BASE, ev, sh, cj, on  # noqa: E402
 
 SYSTEMS = {"vanilla": ("vanilla", "vanilla"), "rv-full": ("rc-eval", "rv-full-wallep"),
-           "vanilla-nodefer": ("vanilla", "vanilla-nodefer"), "rv-noow": ("rc-eval", "rv-noow")}
+           "vanilla-nodefer": ("vanilla", "vanilla-nodefer"), "rv-noow": ("rc-eval", "rv-noow"),
+           "rv-nodefer": ("rc-eval", "rv-full-nodefer")}
 ORDER = ["rbd-randwrite-4k", "rbd-randread-4k", "rbd-mix-4k", "rbd-seqwrite-64k", "rbd-seqread-64k",
          "rbd-seqwrite-1m", "rbd-seqread-1m", "rados-write", "rados-seq", "rados-rand", "rados-delete",
          "cephfs-create", "cephfs-stat", "cephfs-unlink", "rgw-put", "rgw-get", "rgw-delete"]

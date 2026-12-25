@@ -17,6 +17,9 @@ Workloads (17, CLAUDE.md §1.4 E2):
                                          rados bench itself reports no percentiles
   rados-delete                           `rados rm` at 64 in flight over a prefilled set of
                                          4 KiB objects: measured by count (--count, 10 % warm-up)
+  rados-rewrite                          B1/B3 rows: full rewrites of a fixed set (prep --count 4000), 16 in flight
+  rados-delete-rate                      B1/B3 rows: deletes at a fixed --rate, open loop; latency counts from
+                                         each delete's scheduled time (prep --count = rate x (warm-up + runtime))
   cephfs-create  cephfs-stat  cephfs-unlink   libcephfs, 8 threads, 4 KiB files
   rgw-put  rgw-get  rgw-delete           boto3, 16 client processes, 4 KiB objects
 
@@ -59,6 +62,7 @@ FIO = {   # workload -> (rw, bs, iodepth, extra)
     "rbd-seqread-1m": ("read", "1m", 16, {}),
 }
 WORKLOADS = list(FIO) + ["rados-write", "rados-seq", "rados-rand", "rados-delete",
+                         "rados-rewrite", "rados-delete-rate",
                          "cephfs-create", "cephfs-stat", "cephfs-unlink",
                          "cephfs-dirs-create", "cephfs-dirs-stat", "cephfs-dirs-unlink",
                          "rgw-put", "rgw-get", "rgw-delete"]
@@ -201,12 +205,12 @@ class AioRunner:
         self.depth, self.cv = depth, threading.Condition()
         self.inflight, self.lat, self.errors, self.bytes, self.measuring = 0, [], 0, 0, False
 
-    def submit(self, start, nbytes=0):
+    def submit(self, start, nbytes=0, t0=None):
         with self.cv:
             while self.inflight >= self.depth:
                 self.cv.wait()
             self.inflight += 1
-        t0 = time.monotonic()
+        t0 = t0 or time.monotonic()
 
         def done(comp, *rest):
             dt = time.monotonic() - t0
@@ -301,6 +305,56 @@ def run_delete(a):
             "note": "measured by count: %d deletes after %d warm-up deletes" % (len(r.lat), len(warm))}
 
 
+def run_rewrite(a):
+    c = rados_cluster()
+    io = c.open_ioctx(RADOS_POOL)
+    names = sorted(o.key for o in io.list_objects())
+    if len(names) != a.count:
+        sys.exit("%d objects in %s, not %d: prep --workload rados-rewrite --count %d" % (len(names), RADOS_POOL, a.count, a.count))
+    r, rng, data = AioRunner(16), random.Random(a.run), os.urandom(OBJ)
+
+    def step(i):
+        n = rng.choice(names)
+        r.submit(lambda cb: io.aio_write_full(n, data, oncomplete=cb), OBJ)
+    dur = timed_loop(a, r, step)
+    io.close()
+    c.shutdown()
+    return {"ops": len(r.lat), "errors": r.errors, "seconds": dur, "ops_per_s": len(r.lat) / dur,
+            "bytes_per_s": r.bytes / dur, "lat_ms": lat_summary(r.lat), "object_size": OBJ, "in_flight": 16,
+            "objects": len(names)}
+
+
+def run_delete_rate(a):
+    c = rados_cluster()
+    io = c.open_ioctx(DEL_POOL)
+    names = sorted(o.key for o in io.list_objects())
+    nwarm, n = a.rate * a.warmup, a.rate * (a.warmup + a.runtime)
+    if len(names) < n:
+        sys.exit("only %d objects in %s, %d needed: prep first" % (len(names), DEL_POOL, n))
+    random.Random(a.run).shuffle(names)
+    r, late, m0 = AioRunner(256), 0.0, None
+    start = time.monotonic() + 0.1
+    for i, name in enumerate(names[:n]):
+        due = start + i / a.rate
+        if i == nwarm:
+            r.drain()
+            with r.cv:
+                r.measuring = True
+            m0 = due
+        now = time.monotonic()
+        if now < due:
+            time.sleep(due - now)
+        r.submit(lambda cb, name=name: io.aio_remove(name, oncomplete=cb), t0=due)
+        late = max(late, time.monotonic() - due)
+    r.drain()
+    dur = time.monotonic() - m0
+    io.close()
+    c.shutdown()
+    return {"ops": len(r.lat), "errors": r.errors, "seconds": dur, "ops_per_s": len(r.lat) / dur,
+            "lat_ms": lat_summary(r.lat), "object_size": SMALL, "rate": a.rate, "max_in_flight": 256,
+            "max_issue_lag_s": late}
+
+
 def prep_rados(a):
     ensure_pool(RADOS_POOL, "rados")
     ensure_pool(DEL_POOL, "rados")
@@ -313,6 +367,18 @@ def prep_rados(a):
         for i in range(have, a.count):
             r.submit(lambda cb, i=i: io.aio_write_full("d%08d" % i, data, oncomplete=cb))
         r.drain()
+        print("%s: %d objects of %d bytes" % (DEL_POOL, a.count, SMALL))
+    elif a.workload == "rados-delete-rate":     # the names an earlier run left are kept, the rest refilled
+        io = c.open_ioctx(DEL_POOL)
+        r = AioRunner(64)
+        data = os.urandom(SMALL)
+        have = {o.key for o in io.list_objects()}
+        for i in range(a.count):
+            if "d%08d" % i not in have:
+                r.submit(lambda cb, i=i: io.aio_write_full("d%08d" % i, data, oncomplete=cb))
+        r.drain()
+        if r.errors:
+            sys.exit("%d prefill writes failed" % r.errors)
         print("%s: %d objects of %d bytes" % (DEL_POOL, a.count, SMALL))
     else:
         io = c.open_ioctx(RADOS_POOL)
@@ -583,6 +649,10 @@ def cmd_run(a):
             res = run_fio(a)
         elif a.workload == "rados-delete":
             res = run_delete(a)
+        elif a.workload == "rados-rewrite":
+            res = run_rewrite(a)
+        elif a.workload == "rados-delete-rate":
+            res = run_delete_rate(a)
         elif a.workload.startswith("rados"):
             res = run_rados(a)
         elif a.workload.startswith("cephfs"):
@@ -629,6 +699,7 @@ def main():
     p.add_argument("--warmup", type=int, default=30)
     p.add_argument("--runtime", type=int, default=120)
     p.add_argument("--count", type=int, default=100000, help="rados-delete: objects deleted")
+    p.add_argument("--rate", type=int, default=500, help="rados-delete-rate: deletes per second")
     p.add_argument("--settle-rate", type=float, default=5.0, help="MB/s: devices quiet below this")
     p.add_argument("--settle-max", type=int, default=300, help="s: give up waiting (recorded)")
     p.add_argument("--fio-log", action="store_true", help="rbd-*: also write fio's per-second IOPS and latency logs")

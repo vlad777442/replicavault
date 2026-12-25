@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""E2's B1 rows on RBD, config A (notes/eval/e2-protocol.md, "B1 rows on RBD").
+"""E2's B1 rows on RBD and their matched vanilla control, config A (notes/eval/e2-protocol.md, "B1 rows on RBD").
 Run on node0: sudo -E env PATH PYTHONPATH LD_LIBRARY_PATH python3 e2b.py --system b1-15m --out DIR
 
   --system b1-15m|b1-1h   vanilla build; an RBD snapshot every interval, the last 2 h of them kept
+           vanilla-long   the same, without snapshots: conditioning and run length of b1-15m
   --runs N                per workload (default 5)
   --resume                continue on the cluster as it is (finished runs are skipped)
   --smoke                 2 GiB image, 30 s interval, 1 run: tests the driver, not a measurement
 
 New cluster with E2's PG layout, 100 GiB image filled, then unmeasured random writes until the
 oldest snapshot is due for trimming, so every measured run contains creation and trimming.
-Each run lasts two full intervals and must hold at least one snapshot and one trim, none failed.
+Each run lasts two full intervals and (B1) must hold at least one snapshot and one trim, none failed.
 """
 import argparse
 import json
@@ -22,7 +23,7 @@ sys.path.insert(0, HERE)
 import e2  # noqa: E402
 from e2 import e1, bench, ev, sh, cj, RUN, CEPH, BASE  # noqa: E402
 
-INTERVAL = {"b1-15m": 900, "b1-1h": 3600}
+INTERVAL = {"b1-15m": 900, "b1-1h": 3600, "vanilla-long": 900}
 HORIZON = 7200                       # RV's window: B1 keeps as much history (e1.py, "matched horizon")
 WORKLOADS = ("rbd-randwrite-4k", "rbd-mix-4k")
 IMAGE, UNIT = "bench-rbd/bench", "e2-b1"
@@ -65,7 +66,8 @@ def run_one(a, w, k, interval):
                 json.dump(j, f, indent=1)
             os.replace(path + ".tmp", path)
         ok = r.returncode == 0 and res.get("ops_per_s", 0) > 0 and j["meta"]["osds_up"] == 8 \
-            and not (res.get("fio") or {}).get("error") and bool(b1["snap"] and b1["trim"]) and not b1["failed"]
+            and not (res.get("fio") or {}).get("error") and not b1["failed"] \
+            and (bool(b1["snap"] and b1["trim"]) if a.system.startswith("b1") else not (b1["snap"] or b1["trim"]))
         ev("run", workload=w, k=k, ok=ok, ops_s=round(res.get("ops_per_s", 0), 1), p99=(res.get("lat_ms") or {}).get("p99"),
            dev_mb=round(j.get("device_bytes_written_total", 0) / 1e6), snaps=len(b1.get("snap", [])),
            trims=len(b1.get("trim", [])), snap_failed=len(b1.get("failed", [])), health=j.get("health_after"))
@@ -96,10 +98,10 @@ def main():
         RUN.update(json.load(open(rj)))
         if e1.state_get("fsid") != RUN["cluster"]["state"]["fsid"]:
             raise SystemExit("the running cluster is not this leg's")
-        if sh(["systemctl", "is-active", UNIT], check=False).returncode:
+        if a.system.startswith("b1") and sh(["systemctl", "is-active", UNIT], check=False).returncode:
             raise SystemExit("the snapshot service is not running")
     else:
-        RUN.update({"dir": a.out, "experiment": "E2-B1", "system": a.system, "smoke": a.smoke, "started": time.time(),
+        RUN.update({"dir": a.out, "experiment": "E2-long", "system": a.system, "smoke": a.smoke, "started": time.time(),
                     "interval": interval, "keep": keep, "repo_commit":
                     sh(["git", "-C", e1.REPO, "rev-parse", "HEAD"], check=False, user=True).stdout.strip()})
         if not sh(["systemctl", "is-active", UNIT], check=False).returncode:
@@ -109,7 +111,8 @@ def main():
         bench("prep", "--workload", "rbd-randwrite-4k", "--image-size", "2G" if a.smoke else "100G")
         ev("image_filled", seconds=time.time() - t0)
         e2.record()
-        start_b1(interval, keep)
+        if a.system.startswith("b1"):
+            start_b1(interval, keep)
         # not measured: writes until the first trim is due, plus a minute
         secs = keep * interval + 60
         cond = os.path.join(a.out, "conditioning")
@@ -126,7 +129,8 @@ def main():
     except BaseException:
         e1.save()
         raise                        # the service keeps running, so --resume continues the same schedule
-    sh(["systemctl", "stop", UNIT])
+    if a.system.startswith("b1"):
+        sh(["systemctl", "stop", UNIT])
     RUN["b1_log"] = b1_events(RUN["started"], time.time())
     RUN["layout_at_end"] = e2.pg_layout()
     RUN["crashes"] = sh([CEPH, "crash", "ls", "-f", "json"], check=False).stdout[-2000:]
