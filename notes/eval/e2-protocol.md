@@ -60,3 +60,20 @@ Driver: `scripts/eval/bench/e2b.py`; results in `results/eval/e2/A/b1-15m/`. The
 - **A run** is two full intervals (30 min at 15 min), workloads alternating, 5 runs each. It counts only if it holds at least one snapshot and one trim, and none failed. fio's one-second averages are kept.
 - **Comparison:** E2's `vanilla` runs lasted 120 s on an image without this conditioning, so they are not a matched control. A vanilla leg with the same conditioning and length is proposed to Vlad.
 - **Not covered here:** the rados write and delete rows, and every B3 row. They do not fit the clusters as planned; the change is with Vlad.
+
+## B1 and B3 rows on raw RADOS: changed before any run (Vlad approved, 2026-12-24)
+
+**Deviation from `plan.md` §4.2.** As planned (full speed over two intervals) one run would write 1.7 TB raw at 15 min and 7.0 TB at 1 h, and the delete run would need 20 or 78 million prefilled objects. The cluster has 7.8 TB free. B3 exports the whole pool at each sync into 7-day locked storage on node5, with about 560 GB usable.
+
+- **`rados-rewrite`** replaces rados write: full rewrites of a fixed set of 4,000 objects of 4 MiB (17 GB), chosen at random, 16 in flight.
+- **`rados-delete-rate`** replaces rados delete: 500 deletes/s of 4 KiB objects, open loop. The measure is latency, taken from each delete's scheduled time, not top speed.
+- **15 min interval only.** The 1 h row is dropped for these two workloads.
+- Two full intervals per run (30 min), 5 runs, on vanilla, B1 and B3 alike, so that each has a matched control.
+
+## Extra legs (2026-12-24, before any of these runs)
+
+Proposed to Vlad, who answered "proceed after fsck is done". They add measurements and change nothing approved earlier.
+
+- **`vanilla-long`** (`e2b.py`): vanilla with b1-15m's image, conditioning and run length, without snapshots: the control for B1's RBD rows.
+- **`rv-nodefer`** in E2 (`e2.py`, profile `rv-full-nodefer`): full RV with `bluestore_prefer_deferred_size_hdd = 0`, the setting of `vanilla-nodefer`.
+- **`vanilla-nodefer`** in E3, 5 replicates, E3's protocol unchanged.
