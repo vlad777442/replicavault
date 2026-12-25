@@ -195,7 +195,10 @@ def conclude(r, bs, fresh=False):
                           "x4_granted": any(t["granted"] for t in by[LATE]),
                           "stopped_vt_s": sorted({y / NS for t in trg for _, y in t["granted"] if y}),
                           "x4_trigger_vt_s": t4, "held_age_s": [round(t["vt"] - held_of(t) / NS) for t in granted]}
-            stopped_before = any(y / NS <= t4 for y in [y for t in trg if t["group"] != late for _, y in t["granted"] if y])
+            # evaluate() checks the cap, fires, and checks it again, all at one vault time: a stop at x4's own
+            # trigger time came first only if x4 was granted nothing
+            stopped_before = any(y / NS < t4 or (y / NS == t4 and not q["x4_granted"])
+                                 for t in trg if t["group"] != late for _, y in t["granted"] if y)
             q["stopped_before_x4"], q["stopped_at_all"] = stopped_before, bool(q["stopped_vt_s"])
             # b: before x4, and after it. A stop needs the count at the cap; the count at the cap needs a stop
             c["stops_only_at_cap"] &= (not stopped_before or q["new_before_x4"] >= cap) and (not q["stopped_at_all"] or q["new_with_x4"] >= cap)
