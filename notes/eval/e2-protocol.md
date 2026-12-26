@@ -75,6 +75,9 @@ Details fixed on 2026-12-25, before any run (driver `bench/e2r.py`):
 - One leg per system (`vanilla-rados`, `b1-15m-rados`, `b3-15m-rados`), each a new cluster with E2's PG layout. Two phases, each on its own pool: deletes, then rewrites. Only the pool under test is snapshotted or exported.
 - Each phase starts with at least 2 h of the same workload, unmeasured, on every system, so that B1 keeps 2 h of snapshots (8) and trims in every run, as in its RBD rows.
 - A run is valid if no operation failed, all 8 OSDs were up and, inside the measured window: B1 had at least one snapshot and one trim, none failed; B3 completed at least one export, none failed; vanilla had neither. An export longer than the interval is a result: its duration is reported.
+- **Changed on 2026-12-26, before any counted run (Vlad approved), after the driver's smoke test:**
+  - **B3 exports from pool snapshots.** Plain `rados export` aborts when a listed object is deleted before it is read, which at 500 deletes/s happened every time. The primary now snapshots the pool every 15 min (the last 2 kept) and node5, with its read-only key, exports each new snapshot. The copy is point-in-time (restore checked: 32,500 of 32,500 objects). A valid B3 run also has at least one snapshot in its window. The snapshots' cost on the primary counts as B3's. The primary's admin can stop future snapshots, not touch the locked copies. E1's B3 rows used the plain export and stay as recorded.
+  - **The delete row runs at 50 deletes/s, not 500, on vanilla, B1 and B3** (91,500 objects per run). A snapshot export reads about 220 small objects/s, so 915,000 objects would take about 70 min against the 15 min interval. This row therefore shows delete latency at a light load. The export's speed limit is itself reported.
 - Every OSD host's CPU and 10 GbE counters are sampled every 10 s in all three legs, for B3's source-side cost.
 
 ## Extra legs (2026-12-24, before any of these runs)

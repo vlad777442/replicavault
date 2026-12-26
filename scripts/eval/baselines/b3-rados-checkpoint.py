@@ -8,12 +8,16 @@ the dump as one object into node5's bucket b3-rados, which has S3 Object Lock in
 export for librados pools. The primary holds no credential for node5.
 
     b3-rados-checkpoint.py init                 [--lock-days 7]
-    b3-rados-checkpoint.py sync    <pool>
+    b3-rados-checkpoint.py sync    <pool> [--snap b1-<unix time>]
     b3-rados-checkpoint.py list    <pool>
     b3-rados-checkpoint.py status  <pool> --interval SECONDS
     b3-rados-checkpoint.py fetch   <pool> --at ID|latest --to FILE
         Download a checkpoint's dump. Restore: `rados -p <new pool> import FILE` on a host
         with write access to the primary (the defender's), then read back and check.
+
+--snap exports that pool snapshot, taken on the primary's own schedule (b1-snapshots.py): a
+point-in-time copy, and the only export that completes while clients delete objects (a plain
+export aborts when a listed object is gone). source_time is then the snapshot's creation time.
 
 Every attempt is a JSON line in /root/b3-rados-checkpoints.jsonl. source_time is when the
 export started; the export is not a point-in-time snapshot of the pool, so an object changed
@@ -70,10 +74,12 @@ def cmd_sync(a):
     os.makedirs(SPOOL, mode=0o700, exist_ok=True)
     t0 = time.time()
     cid = "%s-%d" % (a.pool, int(t0))
+    src = float(a.snap.rsplit("-", 1)[1]) if a.snap else t0
     path = os.path.join(SPOOL, cid + ".dump")
-    rec = {"id": cid, "pool": a.pool, "source_time": t0, "source_time_iso": iso(t0),
+    rec = {"id": cid, "pool": a.pool, "source_time": src, "source_time_iso": iso(src),
+           "started": t0, "snap": a.snap,
            "node": socket.gethostname(), "ok": False}
-    p = subprocess.run(["rados"] + PRIMARY + ["-p", a.pool, "export", path],
+    p = subprocess.run(["rados"] + PRIMARY + ["-p", a.pool] + (["-s", a.snap] if a.snap else []) + ["export", path],
                        capture_output=True, text=True)
     t1 = time.time()
     rec.update({"export_rc": p.returncode, "export_seconds": t1 - t0,
@@ -141,7 +147,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("init"); p.add_argument("--lock-days", type=int, default=7); p.set_defaults(fn=cmd_init)
-    p = sp.add_parser("sync"); p.add_argument("pool"); p.set_defaults(fn=cmd_sync)
+    p = sp.add_parser("sync"); p.add_argument("pool"); p.add_argument("--snap"); p.set_defaults(fn=cmd_sync)
     p = sp.add_parser("list"); p.add_argument("pool"); p.set_defaults(fn=cmd_list)
     p = sp.add_parser("status"); p.add_argument("pool"); p.add_argument("--interval", type=float, required=True)
     p.set_defaults(fn=cmd_status)

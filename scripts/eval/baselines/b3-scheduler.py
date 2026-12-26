@@ -11,7 +11,8 @@ Config /root/b3-schedule.json, for example:
          Every POLL seconds the scheduler looks for a newer complete mirror snapshot on node5
          and checkpoints it with b3-rbd-checkpoint.py into node5's history pool.
   RGW:   b3-rgw-checkpoint.py sync <bucket>, every interval.
-  RADOS: b3-rados-checkpoint.py sync <pool>, every interval.
+  RADOS: b3-rados-checkpoint.py sync <pool>, every interval. With "from_snap": true, instead
+         one export of each new pool snapshot the primary takes (b1-<unix time>).
   CephFS: b3-cephfs-checkpoint.py sync <dir>, every interval (a pull; not cephfs-mirror).
 
 Each RBD attempt is one JSON line in /root/b3-rbd-checkpoints.jsonl (RGW and RADOS log their
@@ -111,6 +112,24 @@ def timed_tick(kind, t, state):
         print("%s %s: sync timed out after %d s" % (kind, key, SYNC_TIMEOUT), file=sys.stderr, flush=True)
 
 
+def rados_snap_tick(t, state):
+    pool = t["pool"]
+    p = subprocess.run(["rados", "-c", "/etc/ceph/primary/ceph.conf", "--id", "b3export", "-p", pool, "lssnap"],
+                       capture_output=True, text=True, timeout=60)
+    snaps = [f[1] for f in map(str.split, p.stdout.splitlines()) if len(f) >= 3 and f[0].isdigit() and f[1].startswith("b1-")]
+    new = max(snaps, key=lambda s: int(s[3:]), default=None)
+    if new is None or state.get(("rados-snap", pool)) == new:
+        return
+    state[("rados-snap", pool)] = new
+    try:
+        subprocess.run(["python3", TOOLS["rados"], "sync", pool, "--snap", new], capture_output=True, text=True,
+                       timeout=SYNC_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        append(LOGS["rados"], {"pool": pool, "snap": new, "ok": False, "source_time": float(new[3:]),
+                               "started": time.time() - SYNC_TIMEOUT, "completed": time.time(), "seconds": SYNC_TIMEOUT,
+                               "error": "timed out"})
+
+
 def run():
     state = {}
     while True:
@@ -123,7 +142,10 @@ def run():
         for kind in ("rgw", "rados", "cephfs"):
             for t in c.get(kind, []):
                 try:
-                    timed_tick(kind, t, state)
+                    if kind == "rados" and t.get("from_snap"):
+                        rados_snap_tick(t, state)
+                    else:
+                        timed_tick(kind, t, state)
                 except Exception as e:
                     print("%s %s: %s" % (kind, t, e), file=sys.stderr, flush=True)
         time.sleep(POLL)

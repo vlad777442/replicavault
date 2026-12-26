@@ -11,7 +11,8 @@ Run on node0: sudo -E env PATH PYTHONPATH LD_LIBRARY_PATH python3 e2r.py --syste
 New cluster with E2's PG layout, then two phases, each on its own pool: paced deletes
 (bench-del), then rewrites (bench-rados). Only the tested pool is snapshotted or exported.
 Each phase starts with the workload itself, unmeasured, until B1's oldest snapshot is due for
-trimming (2 h of history), the same on every system. A run lasts two intervals. Valid: no
+trimming (2 h of history), the same on every system. B3: the primary snapshots the pool every
+interval (the last 2 kept) and node5 exports each new snapshot into locked storage. A run lasts two intervals. Valid: no
 failed operation, 8 OSDs up, and in the measured window: B1 at least one snapshot and one trim,
 none failed; B3 at least one completed export, none failed; vanilla neither.
 Every 10 s, each OSD host's CPU and 10 GbE counters are sampled (B3's source-side cost).
@@ -32,7 +33,7 @@ SYSTEMS = ("vanilla-rados", "b1-15m-rados", "b3-15m-rados")
 HORIZON, UNIT, NIC = 7200, "e2-b1", "enp6s0f0"
 POOL = {"rados-delete-rate": "bench-del", "rados-rewrite": "bench-rados"}   # phase order
 B3_LOG, B3_SCHED = "/root/b3-rados-checkpoints.jsonl", "/root/b3-schedule.json"
-RATE = 500
+RATE = 50
 
 
 def b1_events(pool, t0, t1):
@@ -49,26 +50,30 @@ def b3_events(pool, t0, t1):
     out = {"export": [], "failed": []}
     for line in e1.node5("tail -n 400 " + B3_LOG).stdout.splitlines():
         r = json.loads(line)
-        if r["pool"] == pool and r["source_time"] <= t1 and r["completed"] >= t0:
+        if r["pool"] == pool and r.get("started", r["source_time"]) <= t1 and r["completed"] >= t0:
             out["export" if r["ok"] else "failed"].append(r)
     return out
 
 
 def protect_start(a, pool, interval, keep):
-    if a.system.startswith("b1"):
+    if a.system.startswith("b3"):
+        b3_schedule([{"pool": pool, "interval": interval, "from_snap": True}])
+        sh(["bash", os.path.join(BASE, "b3-install.sh")], user=True, timeout=1800)
+        e1.node5("systemctl stop rv-ceph@rbd-mirror.node5")      # no RBD in these rows
+        keep = 2                                                 # B3's history is on node5
+    if a.system[:2] in ("b1", "b3"):
         with open(e1.B1_CONF, "w") as f:
             json.dump({"pool": [{"pool": pool, "interval": interval, "keep": keep}]}, f)
         env = ["--setenv=%s=%s" % (k, os.environ.get(k, "")) for k in ("PATH", "PYTHONPATH", "LD_LIBRARY_PATH")]
         sh(["systemd-run", "--unit", UNIT, "--collect"] + env + [sys.executable, os.path.join(BASE, "b1-snapshots.py"), "run"])
-    elif a.system.startswith("b3"):
-        b3_schedule([{"pool": pool, "interval": interval}])
-        sh(["bash", os.path.join(BASE, "b3-install.sh")], user=True, timeout=1800)
-        e1.node5("systemctl stop rv-ceph@rbd-mirror.node5")      # no RBD in these rows
     ev("protection_started", system=a.system, pool=pool, interval=interval, keep=keep)
 
 
 def protect_stop(a, pool):
-    if a.system.startswith("b1"):
+    if a.system.startswith("b3"):
+        b3_schedule([])                                          # reread every poll: no new export
+        e1.node5("for i in $(seq 180); do pgrep -f '[b]3-rados-checkpoint.py sync' >/dev/null || exit 0; sleep 10; done; exit 1")
+    if a.system[:2] in ("b1", "b3"):
         sh(["systemctl", "stop", UNIT])
         for s in [l.split()[1] for l in sh(["/usr/local/bin/rados", "-p", pool, "lssnap"]).stdout.splitlines()
                   if len(l.split()) >= 3 and l.split()[0].isdigit()]:
@@ -79,9 +84,6 @@ def protect_stop(a, pool):
             if time.time() > end:
                 raise RuntimeError("snapshot trimming did not end within 2 h")
             time.sleep(10)
-    elif a.system.startswith("b3"):
-        b3_schedule([])                                          # reread every poll: no new export
-        e1.node5("for i in $(seq 180); do pgrep -f '[b]3-rados-checkpoint.py sync' >/dev/null || exit 0; sleep 10; done; exit 1")
     ev("protection_stopped", pool=pool)
 
 
@@ -91,8 +93,8 @@ def b3_schedule(rados):
 
 
 def protection_alive(a):
-    if a.system.startswith("b1"):
-        return sh(["systemctl", "is-active", UNIT], check=False).returncode == 0
+    if a.system[:2] in ("b1", "b3") and sh(["systemctl", "is-active", UNIT], check=False).returncode:
+        return False
     if a.system.startswith("b3"):
         return e1.node5("systemctl is-active b3-scheduler", check=False).returncode == 0
     return True
@@ -167,8 +169,10 @@ def run_one(a, w, k, interval, warmup):
                 prot = b1_events(pool, start, end)
                 good = bool(prot["snap"] and prot["trim"]) and not prot["failed"]
             elif a.system.startswith("b3"):
-                prot = b3_events(pool, start, end)
-                good = any(start <= x["completed"] <= end for x in prot["export"]) and not prot["failed"]
+                prot, snaps = b3_events(pool, start, end), b1_events(pool, start, end)
+                prot["failed"] += snaps["failed"]
+                prot.update(snap=snaps["snap"], trim=snaps["trim"])
+                good = any(start <= x["completed"] <= end for x in prot["export"]) and bool(snaps["snap"]) and not prot["failed"]
             else:
                 x = b1_events(pool, start, end)
                 good = not (x["snap"] or x["trim"])
