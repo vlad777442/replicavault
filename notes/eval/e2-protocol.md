@@ -87,3 +87,18 @@ Proposed to Vlad, who answered "proceed after fsck is done". They add measuremen
 - **`vanilla-long`** (`e2b.py`): vanilla with b1-15m's image, conditioning and run length, without snapshots: the control for B1's RBD rows.
 - **`rv-nodefer`** in E2 (`e2.py`, profile `rv-full-nodefer`): full RV with `bluestore_prefer_deferred_size_hdd = 0`, the setting of `vanilla-nodefer`.
 - **`vanilla-nodefer`** in E3, 5 replicates, E3's protocol unchanged.
+
+### B3's RADOS export tool (2026-12-26, before any counted RADOS run)
+
+`rados -s <snapshot> export` does not complete either while objects are deleted, once the pool has
+more than one snapshot: a listing at the newer snapshot also names objects that only the older one
+still holds, and the tool aborts on the first (ENOENT). Reproduced on a throwaway pool; it completes
+again once the older snapshot is trimmed. Trimming cannot be waited for: the default HDD trim sleep
+(5 s) is too slow for 45,000 deletes per interval.
+
+B3's raw-RADOS rows therefore use `scripts/eval/baselines/b3-rados-snapexport.py` on node5: the
+same snapshot, read one object at a time as `rados export` does, skipping names that do not exist
+at the snapshot, and failing if the snapshot is gone at the end. It copies data, xattrs, omap,
+namespace and locator (not omap headers) and has its own import. No Ceph change; the read-only key,
+the object-locked bucket, the interval and the workloads stay as approved. E1's B3 rows used plain
+`rados export` and are not affected.

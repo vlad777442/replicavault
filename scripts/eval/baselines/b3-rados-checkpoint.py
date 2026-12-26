@@ -15,9 +15,10 @@ export for librados pools. The primary holds no credential for node5.
         Download a checkpoint's dump. Restore: `rados -p <new pool> import FILE` on a host
         with write access to the primary (the defender's), then read back and check.
 
---snap exports that pool snapshot, taken on the primary's own schedule (b1-snapshots.py): a
-point-in-time copy, and the only export that completes while clients delete objects (a plain
-export aborts when a listed object is gone). source_time is then the snapshot's creation time.
+--snap exports that pool snapshot, taken on the primary's own schedule (b1-snapshots.py), with
+b3-rados-snapexport.py: a point-in-time copy that completes while clients delete objects
+(rados export aborts on a listed object that is gone, with or without -s). Restore such a dump
+with `b3-rados-snapexport.py import`. source_time is then the snapshot's creation time.
 
 Every attempt is a JSON line in /root/b3-rados-checkpoints.jsonl. source_time is when the
 export started; the export is not a point-in-time snapshot of the pool, so an object changed
@@ -37,6 +38,7 @@ LOG = "/root/b3-rados-checkpoints.jsonl"
 RCLONE_CONF = "/root/.config/rclone/rclone.conf"
 PRIMARY = ["-c", "/etc/ceph/primary/ceph.conf", "--id", "b3export"]
 BUCKET = "b3-rados"
+SNAPEXPORT = "/root/b3-rados-snapexport.py"
 SPOOL = "/var/tmp/b3-rados"
 
 
@@ -79,8 +81,11 @@ def cmd_sync(a):
     rec = {"id": cid, "pool": a.pool, "source_time": src, "source_time_iso": iso(src),
            "started": t0, "snap": a.snap,
            "node": socket.gethostname(), "ok": False}
-    p = subprocess.run(["rados"] + PRIMARY + ["-p", a.pool] + (["-s", a.snap] if a.snap else []) + ["export", path],
-                       capture_output=True, text=True)
+    if a.snap:
+        cmd = [sys.executable, SNAPEXPORT, "export", a.pool, a.snap, path] + ["--conf" if x == "-c" else x for x in PRIMARY]
+    else:
+        cmd = ["rados"] + PRIMARY + ["-p", a.pool, "export", path]
+    p = subprocess.run(cmd, capture_output=True, text=True)
     t1 = time.time()
     rec.update({"export_rc": p.returncode, "export_seconds": t1 - t0,
                 "export_tail": (p.stdout + p.stderr).strip().splitlines()[-2:]})
