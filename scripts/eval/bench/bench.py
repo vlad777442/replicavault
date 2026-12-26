@@ -327,10 +327,8 @@ def run_rewrite(a):
 def run_delete_rate(a):
     c = rados_cluster()
     io = c.open_ioctx(DEL_POOL)
-    names = sorted(o.key for o in io.list_objects())
     nwarm, n = a.rate * a.warmup, a.rate * (a.warmup + a.runtime)
-    if len(names) < n:
-        sys.exit("only %d objects in %s, %d needed: prep first" % (len(names), DEL_POOL, n))
+    names = ["d%08d" % i for i in range(n)]     # prep's names; not listed: a pool snapshot can keep deleted names visible
     random.Random(a.run).shuffle(names)
     r, late, m0 = AioRunner(256), 0.0, None
     start = time.monotonic() + 0.1
@@ -368,14 +366,12 @@ def prep_rados(a):
             r.submit(lambda cb, i=i: io.aio_write_full("d%08d" % i, data, oncomplete=cb))
         r.drain()
         print("%s: %d objects of %d bytes" % (DEL_POOL, a.count, SMALL))
-    elif a.workload == "rados-delete-rate":     # the names an earlier run left are kept, the rest refilled
+    elif a.workload == "rados-delete-rate":     # every name is written: a listing may show deleted ones (pool snapshots)
         io = c.open_ioctx(DEL_POOL)
         r = AioRunner(64)
         data = os.urandom(SMALL)
-        have = {o.key for o in io.list_objects()}
         for i in range(a.count):
-            if "d%08d" % i not in have:
-                r.submit(lambda cb, i=i: io.aio_write_full("d%08d" % i, data, oncomplete=cb))
+            r.submit(lambda cb, i=i: io.aio_write_full("d%08d" % i, data, oncomplete=cb))
         r.drain()
         if r.errors:
             sys.exit("%d prefill writes failed" % r.errors)
