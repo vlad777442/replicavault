@@ -11,11 +11,13 @@ Vlad's scope (2026-12-22): release build, config B, client overhead, census time
 
 First commands in the slot, read only: hostname, `/etc/ceph/rv-eval.state`, the running cluster's fsid, running drivers, logged-in sessions. **Anything running: stop, touch nothing, tell Vlad.**
 
+**Epoch length:** 600 s throughout. Never shorten it on this cluster and set it back: epoch numbers don't return to the wall clock's (LOG 2026-12-26).
+
 ## Steps and time (estimates)
 
 | # | Step | Hours |
 |---|---|---|
-| 1 | Release build `dyn` on node0 from `rc/* + eval/* + dyn/*` with `scripts/eval/build/build.sh` (RelWithDebInfo); the commit must equal the development tree's; RV unit tests; `push-build.sh dyn` | 1 |
+| 1 | Release build `dyn` on node0 from `rc/* + eval/* + dyn/*` with `scripts/eval/build/build.sh` (RelWithDebInfo); the commit must equal the development tree's, `3b5dd4b7aeeae778c7323dedda5c73beefa5e946` (31 patches); RV unit tests; `push-build.sh dyn` | 1 |
 | 2 | `teardown.sh --fsid`, after checking the fsid; SMART; precondition the four `rv-flash` partitions (one full write, then random writes until throughput is stable); SMART again | 2–3 |
 | 3 | Client overhead | 6 |
 | 4 | Census | 2 |

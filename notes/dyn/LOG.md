@@ -381,3 +381,10 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 - **Safeguards:** `regress.sh` checks every OSD's epoch number first and refuses; both wait helpers stop on a wait over four epochs. Both were tested on this cluster and trip.
 - **Next:** the regression needs a fresh cluster on the same partitions, which destroys all 64 pools (62 from finished tests, `.mgr` and `rvtest`). Vlad: yes.
 - **Fresh cluster `99106ec8`,** made with `make-cluster.sh`; the old one is archived in `/data/dyn-p4/`. All six OSDs run `3b5dd4b`, with epoch numbers equal to wall time / 600. The full regression started at 20:30 as `regression-fixed-0007-fresh`.
+
+## 2026-12-27: the regression passes on `3b5dd4b`; report §10, **STOP, waiting for Vlad**
+
+- **All eight steps pass on the fresh cluster** (`results/dyn/regression-fixed-0007-fresh/`): 68 of 68 unit tests, smoke, r01, r04, r05, r06, o04 and g01 3 of 3 each, every deep fsck clean. It took 6 h 41 min.
+- **`3b5dd4b` is the build to use,** and the one for Phase 5. Every gate condition is met. The report says so at the top, in §8 and in the new §10.
+- **State of the node:** cluster `99106ec8` runs `3b5dd4b` with 600 s epochs, HEALTH_OK, nothing running.
+- **Open, for Vlad:** pushing `dyn`; Phase 5: whether the evaluation cluster is extended to 2026-12-31, a slot of about 19 h, and who runs it. No evaluation node has been contacted.

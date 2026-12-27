@@ -1,14 +1,14 @@
 # ReplicaVault dynamic windows (opt-in): report
 
-- Date: 2026-12-24 (first version 2026-12-23). Build: Ceph `1c85a27` on branch `replicavault-dyn` (v19.2.3 + `ceph-patch/rc/` + `ceph-patch/eval/` + `ceph-patch/dyn/`), compared with `8fa1b44`.
+- Date: 2026-12-27 (first version 2026-12-23). **The build to use is `3b5dd4b`, `1c85a27` plus the warning of `ceph-patch/dyn/0007` (§10).** Sections 2 to 9 describe `1c85a27`. Build: Ceph `1c85a27` on branch `replicavault-dyn` (v19.2.3 + `ceph-patch/rc/` + `ceph-patch/eval/` + `ceph-patch/dyn/`), compared with `8fa1b44`.
 - Pre-registered criteria: `DYN_CRITERIA.md` (frozen 2026-12-19). Design: `notes/dyn/design.md`. Log: `notes/dyn/LOG.md`.
 - Node: one CloudLab c220g2 in its own experiment, vstart, 6 OSDs on HDD partitions with their DBs on SSD (`notes/dyn/environment.md`). The evaluation cluster was not touched.
-- Two dyn builds were tested. `1c85a27` is `3992907` plus `ceph-patch/dyn/0006`, which changes only how the cap counts (§4.8). On `1c85a27`: the unit tests, the fixed-mode regression, d07, d12 and d13. On `3992907`: d01–d11, the dynamic-pool regression, the control-state check and the cost runs. Those were not repeated.
+- Three dyn builds were tested. `3b5dd4b` adds only a cluster-log warning; it ran the unit tests, the fixed-mode regression and d13 (§10). `1c85a27` is `3992907` plus `ceph-patch/dyn/0006`, which changes only how the cap counts (§4.8). On `1c85a27`: the unit tests, the fixed-mode regression, d07, d12 and d13. On `3992907`: d01–d11, the dynamic-pool regression, the control-state check and the cost runs. Those were not repeated.
 - Citations are `path:line` in the Ceph tree `/data/ceph` at `3992907` unless a workspace path is given, marked **verified** (read in the code or the result) or **inferred**.
 
 ## 1. Summary
 
-**Every gate condition of `DYN_CRITERIA.md` is met on the dyn build, except that the warning for an unreadable trigger record reaches only the OSD's own log** (§4.10). There is one deviation from the frozen criteria: a group becomes eligible after one full L, with L = 3 d by default. The criteria say the rule starts after 3/7 of L per pool. Vlad decided the change on 2026-12-19, before any scenario ran (§3).
+**Every gate condition of `DYN_CRITERIA.md` is met.** The last open detail, a cluster-log warning for an unreadable trigger record (§4.10), was added in `3b5dd4b` (§10). There is one deviation from the frozen criteria: a group becomes eligible after one full L, with L = 3 d by default. The criteria say the rule starts after 3/7 of L per pool. Vlad decided the change on 2026-12-19, before any scenario ran (§3).
 
 **The cap does not bound the vault at the cap** (§4.8). It stops new grants once it is reached, but the pass that reaches it can overshoot by the whole backlog of every group firing in it.
 
@@ -49,7 +49,7 @@ Result directories are under `results/dyn/`.
 | **Only root clears [d06]** | pass | `small-…/d06`: every listed check true (`checks` in `result.json`). |
 | **Attacker controls [d08]** | pass | `small-…/d08`: 103 attempts with Ceph credentials only; triggers, counters and parameters in force unchanged; the OSD's command list equals 8fa1b44's. |
 | **Cap [d07]** | pass | `d07-0006-20261224T035243Z/d07` on `1c85a27`, and `small-…/d07` on `3992907`: every OSD reached the 200 MiB cap; granting stopped at most 9.8 s later; the later attack triggered `capped=1` and its entries left with the fixed windows; one cap warning per OSD. Overshoot in §4.8. |
-| **Fail closed** | **nothing released: pass; warning: not in the cluster log for an unreadable record** (§4.10) | `RVDynTest.PolicyDynamic` (malformed and out-of-range keys reject the file, `src/test/objectstore/store_test.cc:9822`), `RVDynTest.TriggersDurable` (garbage records, `:10222-10227`), `RVDynWindowTest.ReleaseHonorsTriggers` (an unreadable trigger record holds its pool, and only it, `:10571-10578`) (**verified**). On the cluster: `d13-20261223T152918Z/`, all checks true. |
+| **Fail closed** | pass; the cluster-log warning for an unreadable record is in `3b5dd4b` (§10), not in `1c85a27` (§4.10) | `RVDynTest.PolicyDynamic` (malformed and out-of-range keys reject the file, `src/test/objectstore/store_test.cc:9822`), `RVDynTest.TriggersDurable` (garbage records, `:10222-10227`), `RVDynWindowTest.ReleaseHonorsTriggers` (an unreadable trigger record holds its pool, and only it, `:10571-10578`) (**verified**). On the cluster: `d13-20261223T152918Z/`, all checks true. |
 | **Alert** | pass | `reports-…/reports/result.json` `cluster_log`: 43 (OSD, group) pairs triggered, exactly one warning each. After a restart, one summary line lists the active triggers (`RVDynWindowTest.Alerts`, `store_test.cc:10876-10880`, **verified**). The rate limit is unit-tested only. |
 | **Unit tests `RVDynTest.*`, each with a deep fsck** | pass | 23 of 23 on `1c85a27` (21 of 21 on `3992907`). |
 | **Regression with a dynamic pool present** | pass | `regression-dynpool/` (§2.1). |
@@ -173,7 +173,7 @@ No option and no Ceph command was added. Differences:
 10. **d13, failing closed on the cluster** (`d13-20261223T152918Z`; baseline `d13-base-20261223T144339Z`).
    - **A malformed dynamic section** (k = 0, incident below the first window, an unknown group, an unknown key): each file was rejected by all 6 OSDs within 15 s and logged to the cluster log. Nothing was released in any pool, fixed or dynamic, until the valid file was back.
    - **An unreadable trigger record on a stopped OSD.** With a garbage value, that OSD held every entry of the record's pool, triggered or not, past the incident window, and released the other pools normally. With a garbage key, it held every pool. The other four OSDs were unaffected. Once the records were repaired, everything was released.
-   - **The error for an unreadable record appears only in that OSD's own log** (`os/RVTriggers.cc:202,214` at `1c85a27`, **verified**), not in the cluster log. An operator watching the cluster would not see it.
+   - **The error for an unreadable record appears only in that OSD's own log** (`os/RVTriggers.cc:202,214` at `1c85a27`, **verified**), not in the cluster log. An operator watching the cluster would not see it. **Fixed in `3b5dd4b` (§10).**
    - The first judge run reported one failure: it required osd.1 to hold entries of an image that has no object there (0 of 0). The check was corrected and the scans judged again; the first verdict is kept as `result-first-judge.json`.
    - A policy change takes effect only once the running reclaim pass has ended. In d13's first baseline that took up to 4 minutes, probably because of a backlog. 8fa1b44 behaves the same.
 
@@ -261,7 +261,6 @@ Eight Alibaba volumes were chosen before any run (LOG 2026-12-19) and replayed a
 - **Discards trigger.** Large `fstrim`s give false extensions, at the cost of space only.
 - **Up to about 15 s of counted destruction is lost in a crash.**
 - **Each OSD decides alone.** The retainer's window is not extended along with the primary's (out of scope: a replication-message change). d01/d02 show both holders triggering on their own.
-- **An unreadable trigger record is not reported in the cluster log** (§4.10).
 - **Unit-tested only:** the alert rate limit.
 - **Measured on one node, with scaled time.** Every scenario, d01–d03 included, used 60 s epochs, w = 6 min and L = 2.4 h instead of 1 h and 3 days; d03 replayed its traces at ×10. Nothing here has run for a real 3-day history.
 
@@ -273,7 +272,7 @@ Eight Alibaba volumes were chosen before any run (LOG 2026-12-19) and replayed a
 
 ## 8. Recommendation
 
-**Keep dynamic mode as built: opt-in, off by default, documented with the limits of §6.** It meets every gate condition but one detail, the missing cluster-log warning for an unreadable trigger record, which should be added. Vlad accepted this recommendation on 2026-12-22, with the corrections made in this version. The mode cannot make any entry expire earlier than fixed mode, and when unused it leaves no state on disk (§2.2). It costs about 0.05 s more per reclaimer pass over 10,000 items, and no client latency difference larger than the test's noise (§5.4). It catches the two attacks it was built for, a fast encryption and an image deletion, on the images it can judge, and it extends the copies that matter on both holders.
+**Keep dynamic mode as built: opt-in, off by default, documented with the limits of §6.** It meets every gate condition on `3b5dd4b`, which adds the one detail that was missing, the cluster-log warning for an unreadable trigger record (§10). Vlad accepted this recommendation on 2026-12-22, with the corrections made in this version. The mode cannot make any entry expire earlier than fixed mode, and when unused it leaves no state on disk (§2.2). It costs about 0.05 s more per reclaimer pass over 10,000 items, and no client latency difference larger than the test's noise (§5.4). It catches the two attacks it was built for, a fast encryption and an image deletion, on the images it can judge, and it extends the copies that matter on both holders.
 
 For the paper, present it as a **never-weaker addition for RBD pools**, with the simulator's catch rates labelled as simulation results. Do not present it as detection of slow or diluted destruction: fixed windows remain the guarantee, and dynamic mode only shortens the fixed window an operator needs for fast attacks.
 
@@ -332,5 +331,24 @@ MiB, from each OSD's stored counters and triggers. "Old" is what `3992907` would
 - d01 to d04, d08 to d11, the dynamic-pool regression, the control-state check and the cost runs ran only on `3992907`. Patch 0006 changes the cap's count and the trigger record, and adds a few comparisons per item to a pass (**inferred** to be small, not measured).
 - A trigger that fires after a restart and before the first complete pass (it then counts its whole history) is covered by the unit test only.
 - Real-scale parameters, and the evaluation cluster (Phase 5).
-- An unreadable trigger record is still reported only in the OSD's own log (§8; Vlad's decision).
+- An unreadable trigger record is still reported only in the OSD's own log (Vlad's decision; since done, §10).
 - **Rolling back:** `3992907` cannot read a record with `held=` and then releases nothing of that pool.
+
+## 10. Addendum, 2026-12-27: the warning for unreadable trigger records, `3b5dd4b`
+
+`ceph-patch/dyn/0007` makes `Triggers::load()` raise one cluster-log warning per load that finds unreadable records (`src/os/RVTriggers.cc:237` at `3b5dd4b`, **verified**). It names the pools that are held, or says "any pool" if a record's key can't be read. An error reading the records at all is also reported, once per run of errors; no test covers that case. What is released does not change.
+
+**Result: every check passes, and `3b5dd4b` is the build to use.**
+
+| check | result | evidence |
+|---|---|---|
+| Unit tests | 68 of 68 | `regression-fixed-0007-fresh/unit-tests.txt` |
+| Fixed-mode regression | smoke, r01, r04, r05 pass; r06, o04, g01 3 of 3 each; every deep fsck clean | `regression-fixed-0007-fresh/` |
+| d13 | 14 of 14 checks | `d13-20261225T033306Z/` |
+| Rebuild from the patches | the 31st patch, applied to §2.3's clean clone, gives `3b5dd4b` exactly (tree `2e3f911dbd65`), and it builds | — |
+
+- **d13 has two new checks.** The warning came from exactly the two OSDs with a damaged record. osd.0 named the right pool, and osd.1, whose damaged key can't be tied to a pool, said "any pool". Each OSD warned once at each of its three starts.
+- **A first regression attempt got stuck in r01 and proves nothing for r01 and later** (`regression-fixed-0007/`; its unit tests and smoke passed). The test setup was at fault. The cluster had run d13 with 60 s epochs and was then set back to 600 s. Epoch numbers never go back (`BlueStore.cc:19515-19521`, **verified**), so they no longer matched the wall clock, as r01's script assumes. The complete run is on a fresh cluster. The scripts now refuse such a cluster.
+- **For operators:** after `rv_epoch_seconds` is raised on a cluster that has records, the OSDs' epochs no longer share wall-clock boundaries. This comes with `8fa1b44` and is not specific to dynamic mode.
+
+**Not repeated on `3b5dd4b`:** d01 to d12, the dynamic-pool regression, the control-state check and the cost runs. Patch 0007 changes only what `load()` reports, at an OSD's start. The rest of §9.3 still applies.
