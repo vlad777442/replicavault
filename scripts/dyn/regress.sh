@@ -10,6 +10,16 @@ source "$HERE/env.sh"; rv_require_cluster
 name=${1:?usage: $0 NAME [STEP...]}; shift
 OUTD=$ROOT/results/dyn/regression-$name; mkdir -p "$OUTD"
 export RV_RESULTS_SUBDIR=dyn/regression-$name RC_RESULTS_SUBDIR=dyn/regression-$name OW_EPOCH_S=$(ceph tell osd.0 config get rv_epoch_seconds -f json | python3 -c "import json,sys; print(json.load(sys.stdin)[\"rv_epoch_seconds\"])") RC_COT=$CEPH_BUILD/bin/ceph-objectstore-tool RC_POLICY=/etc/ceph/replicavault-policy.conf
+# r01, r06, o04 and others compute with epoch = wall time / rv_epoch_seconds. After a run with
+# shorter epochs the numbers continue from the higher ones for good (BlueStore.cc, epoch_min):
+# then only a fresh cluster will do.
+for n in $(osd_ids); do
+  ceph tell "osd.$n" rv clock dump -f json 2>/dev/null | python3 -c '
+import json, sys, time
+c = json.load(sys.stdin); w = int(time.time() // c["epoch_seconds"])
+sys.exit(c["epoch_wall"] and abs(c["epoch"] - w) > 1)' \
+    || die "osd.$n: its epoch number does not follow the wall clock; the regression needs a fresh cluster"
+done
 # the earlier phases' scripts call the scan tools *.ow (the tree they were built from): here
 # that is the dyn tree's own tools
 for t in ceph-objectstore-tool ceph-bluestore-tool; do ln -sfn "$(readlink -f "$CEPH_BUILD/bin/$t")" "$CEPH_BUILD/bin/$t.ow"; done

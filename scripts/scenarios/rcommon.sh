@@ -135,6 +135,9 @@ for t in range(t0, t0 + 2 * es):
 else:
     print(-1)' "$c" "${RC_EPOCH_ROOM:-60}")
   [[ $w -ge 0 ]] || die "no moment with ${RC_EPOCH_ROOM:-60} s left in every OSD's epoch"
+  # epoch numbers that do not follow the wall clock (rv_epoch_seconds was shorter before on
+  # this cluster) give an absurd wait: 513 years on 2026-12-25
+  (( w <= 4 * EPOCH_S )) || die "epoch numbers do not follow the wall clock (wait $w s): needs a cluster that never had shorter epochs"
   sleep "$w"
   rc_clocks "$c"
   python3 -c 'import json,sys

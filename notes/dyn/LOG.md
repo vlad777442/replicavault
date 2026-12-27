@@ -370,3 +370,13 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 - **d05 and d06** (`results/dyn/small-20261224T202656Z`): pass. `held=` survives SIGKILL byte for byte (5 of 5) and is unchanged by a reset (6 of 6).
 - **`1c85a27` can replace `3992907`.** Report §9 has the tables and what is still untested.
 - **Open, for Vlad:** pushing `dyn` (nothing is pushed since `6935f7a`); the cluster-log warning for unreadable trigger records; both experiments' expiry (2026-12-25); Phase 5's slot and access.
+
+## 2026-12-26: patch 0007 (warning for unreadable trigger records): d13 passes; the regression got stuck and is not done
+
+- **Build:** `3b5dd4b`, patch `dyn/0007`. What is released does not change.
+- **d13 passes, 14 of 14 checks** (`results/dyn/d13-20261225T033306Z/`), with the two new ones: the warning is in the cluster log and names the right pool, once per OSD start.
+- **Regression `fixed-0007`: unit tests 68 of 68 and smoke pass; r01 never finished; r04, r05, r06, o04 and g01 did not run.** r01 computed a wait of 16,198,306,823 s and slept from 01:21 on 2026-12-25 until I stopped it on 2026-12-26, about 42 h. Nobody was notified, because nothing had ended.
+- **Cause: the test setup, not the build.** d13 used 60 s epochs, and the cluster then went back to 600 s for the regression. Epoch numbers never go back (`BlueStore.cc:19515-19521`), so they continued from 29,967,141, where wall time / 600 is 2,996,972. r01's helper computes an epoch's end as (number + 1) x 600 s. For example, osd.4 at the start of the wait: epoch 29,967,152, `epoch_min` 29,967,151. The regression on `1c85a27` ran before this cluster ever had 60 s epochs, so it is not affected.
+- **Also after such a change:** the OSDs' epochs no longer share wall-clock boundaries; each runs 600 s from its own start. It applies to any cluster whose epoch length is raised again, so **don't shorten the epochs on the evaluation cluster and set them back.**
+- **Safeguards:** `regress.sh` checks every OSD's epoch number first and refuses; both wait helpers stop on a wait over four epochs. Both were tested on this cluster and trip.
+- **Next:** the regression needs a fresh cluster on the same partitions, which destroys all 64 pools (62 from finished tests, `.mgr` and `rvtest`). Waiting for Vlad's OK.

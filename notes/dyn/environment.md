@@ -65,4 +65,6 @@ sdc     447.1G    0 INTEL SSDSC2BB48
 - `/data/traces` (d03's trace files), `/data/dyn/owtools/owsparse`, `/data/dyn/master-4g.img` and `/data/dyn/raw-256m.img` (image contents).
 - `scripts/dyn/set-epoch.sh 60` sets the scenarios' epoch length in `/data/dyn/ceph.conf`. It was 600 s until the first baseline.
 
-- **State on 2026-12-24:** the cluster runs `1c85a27` (sha256 starts with 72287b4a8c235eaf) with `rv_epoch_seconds = 60`. Go back to 600 with `scripts/dyn/set-epoch.sh 600` and an OSD restart before any regression.
+- **State on 2026-12-26:** the cluster runs `3b5dd4b` (sha256 starts with b7109cfd718484a9) with `rv_epoch_seconds = 600`.
+- **A cluster that has run with 60 s epochs can't run the regression again.** An earlier version of this file said to set the length back to 600 first; that was wrong. Epoch numbers never go back, so after 60 s epochs they continue from wall time / 60 (`epoch_min`, `BlueStore.cc:19515-19521` at `3b5dd4b`, **verified** on all six OSDs), and the regression's scripts compute with wall time / 600. It needs a fresh cluster. `regress.sh` now refuses to start otherwise.
+- **Vlad said on 2026-12-24 that "it" is extended to 2026-12-31,** taken to be this node's experiment.
