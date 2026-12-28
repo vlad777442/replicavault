@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""Phase 5, client overhead on config B (notes/dyn/phase5-protocol.md). On node0, through run.sh:
+  run.sh overhead.py legs --out DIR      the six legs: rc dynF dynD, then dynD dynF rc
+  run.sh overhead.py leg --system S --leg N --out DIR [--smoke]
+Systems: rc (8fa1b44), dynF (dyn build, pools fixed), dynD (dyn build, pools dynamic).
+One leg: a new cluster (E2's way: OSD_SERIAL=1, the first leg's PG layout), a 100 GiB image, five
+rounds of the three workloads with E2's bench.py, then a deep fsck of every OSD."""
+import argparse, json, os, sys, time
+HERE = os.path.dirname(os.path.abspath(__file__))
+EV = os.path.abspath(os.path.join(HERE, "..", "..", "eval"))
+assert open("/var/emulab/boot/nickname").read().strip() == "node0.vlad777-332410.scidm-PG0"
+sys.path[:0] = [EV, EV + "/bench"]
+import e1, e2  # noqa: E402
+from e1 import RUN, CEPH, DEPLOY, ev, sh, cj, on  # noqa: E402
+HOSTS = ["node1", "node2", "node3", "node4"]
+BUILD = {"rc": "rc-eval", "dynF": "dyn", "dynD": "dyn"}
+WL = ["rbd-randwrite-4k", "rbd-mix-4k", "rados-delete"]
+PROFILE = "rv-full-wallep"
+DYN = "mode = dynamic\nw = 1h\nhistory = 3d\nk = 30\nfloor = 0.1%\nincident = 14d\ncap = 200G\n"
+
+
+def policy(sections, default="2h 2h 0"):
+    """install root:root on every OSD host; sections: {pool id: text}"""
+    t = "[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.9\n\n[default]\nwindows = %s\n" % default
+    t += "".join("\n[pool %d]\n%s" % x for x in sorted(sections.items()))
+    for h in HOSTS:
+        sh(["ssh", "-o", "BatchMode=yes", "root@" + h, "cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && "
+            "chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf"], input=t)
+    RUN.setdefault("policies", []).append([time.time(), t])
+
+
+def sampler(start, name="cpu"):
+    f = "/root/p5-%s.jsonl" % name
+    for h in HOSTS:
+        on(h, "systemctl stop p5cpu 2>/dev/null; true")
+        if start:
+            sh(["scp", "-q", HERE + "/cpusample.py", "root@%s:/root/" % h])
+            on(h, "rm -f %s; systemd-run -q --unit=p5cpu --collect python3 /root/cpusample.py %s" % (f, f))
+        else:
+            open(os.path.join(RUN["dir"], "%s-%s.jsonl" % (name, h)), "w").write(on(h, "cat " + f).stdout)
+
+
+def osd_log(pat):
+    return {h: on(h, "grep -ahE '%s' /var/log/ceph/ceph-osd.*.log | tail -200" % pat, check=False).stdout.splitlines() for h in HOSTS}
+
+
+def fresh(build, layout=None, pools=e2.POOLS, pg="128"):
+    """tear down what is there (its fsid checked), create config B, the pools, and the fixed layout"""
+    if os.path.exists(e1.STATE):
+        fsid = e1.state_get("fsid")
+        got = sh([CEPH, "fsid"], quiet=True, check=False, timeout=60).stdout.strip()
+        if got not in ("", fsid):
+            raise SystemExit("the running cluster is not " + fsid)
+        sh(["bash", DEPLOY + "/teardown.sh", "--fsid", fsid], user=True, timeout=3600)
+        for h in HOSTS:
+            on(h, "mkdir -p /var/log/ceph/old; cd /var/log/ceph; for f in *.log; do [ -e $f ] && mv $f old/%s-$f; done; true" % fsid)
+        ev("torn_down", fsid=fsid)
+    sh(["env", "OSD_SERIAL=1", "bash", DEPLOY + "/create-cluster.sh", "B", build, PROFILE], user=True, timeout=3600)
+    ev("cluster_created", fsid=e1.state_get("fsid"), build=build)
+    want = {"rc-eval": "8fa1b4498c1d", "dyn": "3b5dd4b7aeee"}[build]
+    got = {h: on(h, "grep ^commit= /opt/ceph/BUILDINFO").stdout.strip() for h in HOSTS}
+    if any(want not in v for v in got.values()):
+        raise SystemExit("wrong build: %s" % got)
+    ids = {}
+    for p, app in pools:
+        sh([CEPH, "osd", "pool", "create", p, pg])
+        sh([CEPH, "osd", "pool", "set", p, "pg_autoscale_mode", "off"])
+        sh([CEPH, "osd", "pool", "application", "enable", p, app])
+        if app == "rbd":
+            sh([e1.RBD, "pool", "init", p])
+    e1.wait_clean()
+    if layout:
+        e2.balance(layout)
+    for f in ("noscrub", "nodeep-scrub"):
+        sh([CEPH, "osd", "set", f])
+    for p in cj("osd", "pool", "ls", "detail"):
+        ids[p["pool_name"]] = p["pool_id"]
+    return ids
+
+
+def one(a, w, k):
+    path = os.path.join(RUN["dir"], "%s-%s-run%d.json" % (a.system, w, k))
+    extra = ["--warmup", 1, "--runtime", 5, "--settle-max", 20] if a.smoke else []
+    n = 5000 if a.smoke else 300000
+    for attempt in (1, 2):
+        if w == "rados-delete":
+            e2.bench("prep", "--workload", w, "--count", n)
+        r = e2.bench("run", "--workload", w, "--system", a.system, "--run", k, "--out", RUN["dir"], *extra,
+                     *(["--count", n] if w == "rados-delete" else []), check=False)
+        j = json.load(open(path)) if os.path.exists(path) else {}
+        x = j.get("result") or {}
+        ok = r.returncode == 0 and x.get("ops_per_s", 0) > 0 and (x.get("errors") or 0) <= x.get("ops", 1e9) / 1000 \
+            and j["meta"]["osds_up"] == 4
+        ev("run", workload=w, k=k, ok=ok, ops_s=round(x.get("ops_per_s", 0), 1), p50=(x.get("lat_ms") or {}).get("p50"),
+           p99=(x.get("lat_ms") or {}).get("p99"), health=j.get("health_after"),
+           settle=(j.get("meta", {}).get("settle") or {}).get("waited_s"))
+        if ok:
+            return
+        if os.path.exists(path):
+            os.replace(path, path[:-5] + "-failed%d.json" % attempt)
+    raise RuntimeError("%s run %d failed twice: %s" % (w, k, (r.stdout + r.stderr)[-500:]))
+
+
+def leg(a):
+    d = os.path.join(os.path.abspath(a.out), "leg%d-%s" % (a.leg, a.system))
+    if os.path.exists(d + "/run.json") and json.load(open(d + "/run.json")).get("ended"):
+        return print("leg %d done already" % a.leg)
+    if os.path.exists(d):
+        os.rename(d, d + "-aborted-%d" % time.time())
+    os.makedirs(d)
+    RUN.clear()
+    RUN.update(dir=d, experiment="P5-overhead", system=a.system, leg=a.leg, smoke=a.smoke, started=time.time())
+    ids = fresh(BUILD[a.system], a.out + "/layout.json")
+    sec = {}
+    if a.system == "dynD":
+        sec = {ids["bench-rbd"]: "windows = 2h 2h 0\ngroup = rbd\n" + DYN, ids["bench-del"]: "windows = 2h 2h 0\ngroup = pool\n" + DYN}
+    policy(sec)
+    time.sleep(45)
+    sampler(True)
+    e2.bench("prep", "--workload", "rbd-randwrite-4k", "--image-size", "2G" if a.smoke else "100G")
+    ev("image_filled")
+    e2.record()
+    for k in range(1, (1 if a.smoke else 5) + 1):
+        for w in WL:
+            one(a, w, k)
+        RUN.setdefault("df", {})[str(k)] = {"df": cj("df"), "osd_df": cj("osd", "df")}
+        ev("round_done", k=k, health=sh([CEPH, "health"], quiet=True).stdout.strip(),
+           used=[round(o["utilization"], 1) for o in RUN["df"][str(k)]["osd_df"]["nodes"]])
+    sampler(False)
+    RUN["counters"] = {str(o): sh([CEPH, "tell", "osd.%d" % o, "rv", "counters", "dump"], check=False, quiet=True).stdout for o in cj("osd", "ls")}
+    RUN["rv_log"] = osd_log("replicavault|census")
+    n = sum("census of pool" in l for v in RUN["rv_log"].values() for l in v)
+    if (n > 0) != (a.system == "dynD"):
+        raise RuntimeError("%d census lines on %s: not the mode intended" % (n, a.system))
+    RUN["cluster_warnings"] = [l for l in sh([CEPH, "log", "last", "10000", "warn", "cluster"], check=False, quiet=True).stdout.splitlines() if "replicavault" in l]
+    RUN["crashes"] = sh([CEPH, "crash", "ls", "-f", "json"], check=False).stdout[-2000:]
+    RUN["final_fsck"] = e2.fsck_all()
+    if not RUN["final_fsck"]["all_clean"]:
+        raise RuntimeError("fsck")
+    RUN["ended"] = time.time()
+    ev("leg_done", system=a.system, leg=a.leg, minutes=round((RUN["ended"] - RUN["started"]) / 60))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=["legs", "leg"])
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--system", choices=sorted(BUILD))
+    ap.add_argument("--leg", type=int, default=0)
+    ap.add_argument("--smoke", action="store_true")
+    a = ap.parse_args()
+    a.out = os.path.abspath(a.out)
+    os.makedirs(a.out, exist_ok=True)
+    if a.cmd == "leg":
+        return leg(a)
+    for a.leg, a.system in enumerate(["rc", "dynF", "dynD", "dynD", "dynF", "rc"], 1):
+        leg(a)
+    print("LEGSDONE", flush=True)
+
+
+if __name__ == "__main__":
+    main()

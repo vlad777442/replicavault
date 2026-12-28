@@ -22,6 +22,17 @@ Read-only survey, 2026-12-27 22:25 CST:
 
 The HDDs of node1 to node5 and every `sda` stay as they are. `rc-eval` and `dyn` are both built and measured here; **absolute numbers are not to be mixed with E2's,** because the SSDs are other units.
 
+### Fixed before any measurement (2026-12-27, evening)
+
+- **Vlad's go** the same evening: format those five disks, root SSH from node0 to node1 to node4, install Ceph, run the measurements.
+- **Only the SSDs are partitioned** (`scripts/dyn/p5/prep-ssd.sh`), not the HDDs, which the evaluation's `prep-disks.sh` would also take. Drivers: `scripts/dyn/p5/`; benchmark tool, cluster creation, PG-layout replay and fsck are the evaluation's (`origin/main` at `abaa53c8`).
+- **Client overhead: six legs instead of three, in the order rc, dynF, dynD, dynD, dynF, rc.** Three legs in one order can't tell a system from drift of the SSDs over the day. Each leg: new cluster, the first leg's PG layout, 100 GiB image, five rounds of the three workloads, deep fsck. So 10 runs per system and workload.
+- **Reading it:** per workload, the median of the 10 runs per system, all points shown, bootstrap 95 % intervals of the ratio to rc, and the two legs of each system separately. The gap between a system's own two legs is the noise floor: a difference between systems smaller than that is reported as not resolved.
+- **CPU:** OSD process CPU seconds, sampled every second on each host, over the measured part of each run, per client operation. The reclaimer thread is sampled by itself.
+- dynD uses the default parameters (w 1 h, L 3 d, k 30). Nothing can trigger, because no group is 3 days old: this measures counting and the census, not extension.
+- **Census:** 1 million, then 4 million objects of 4 KiB in a dynamic pool; RBD 4 KiB random writes on a fixed pool, five times during a census and five times without, alternating which comes first.
+- **d01:** three pools aged together, attacked one after another; one set of offline scans serves all three. Three images, not three independent clusters: to be said with the result.
+
 ## Before the slot: all must hold
 
 1. The Phase 4 report is final, with d12 and d13, and no open question in it.
