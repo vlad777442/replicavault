@@ -108,3 +108,16 @@ the object-locked bucket, the interval and the workloads stay as approved. E1's 
 After the last measured run, `e2b.py` stops the snapshot service, deletes the remaining snapshots
 and waits for trimming (at most 4 h) before the deep fsck. No measured run changes. The `b1-15m` leg kept
 its 8 snapshots, and its fsck took 25 h; fsck time is therefore not comparable between the two legs.
+
+## B3 on RBD: smaller design (Vlad approved, 2026-12-27, before any run)
+
+**Deviation from `plan.md` §4.2.** Each history checkpoint of the 100 GiB image can rewrite 100 GiB on node5, which has about 295 GiB usable left.
+
+- Same image, workloads, 2 h conditioning, run length (30 min) and 5 runs as `b1-15m` and `vanilla-long`, which are the comparison. Vanilla build, new cluster, E2's PG layout.
+- rbd-mirror in snapshot mode, one mirror snapshot every 15 min. **No history checkpoints on node5** (`b3hist`): that copy runs only on node5 and puts no load on the primary. E1 showed that history restores; the recovery point with history would be older than what these rows show, and the report must say so.
+- **15 min only.** The 1 h row (2 runs, decided 2026-12-21) is dropped.
+- Reported: client throughput and latency, the OSD hosts' CPU and 10 GbE counters (every 10 s), and how far the mirror falls behind. A sync longer than the interval is a result, not a failed run.
+
+## Config B: no `prefer_deferred_size_hdd = 0` systems (Vlad approved, 2026-12-27)
+
+`vanilla-nodefer` and `rv-nodefer` are not run on config B, in E2 or E3: the option applies to rotational devices only, and config B's OSDs are on SSDs. To be confirmed there from the running OSDs (`bluestore_prefer_deferred_size` in effect).
