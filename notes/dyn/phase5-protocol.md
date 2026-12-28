@@ -81,3 +81,9 @@ About 19 h without failures.
 - Config B is small: four SSD OSDs, 400 GiB raw.
 - One census size range, one device model.
 - No real-time L.
+
+**Changes from the trial runs (2026-12-28, before any measurement).**
+- E2 ran on config A, which has more OSDs. On config B's four, three pools of 128 PGs exceed `mon_max_pg_per_osd`. `bench-rbd` and `bench-del` keep 128 PGs; `bench-rados`, which no workload here uses but `bench.py` requires, gets 32 and stays idle.
+- So neither the SSD units nor the OSD layout are E2's: only ratios between the systems measured here are used.
+- `osd_log` leaves out the per-object lines, which would have pushed the census lines out of the record. The expected commit prefix of the dyn build had a typo.
+- In `dynD` nothing becomes eligible within a leg (one full L of 3 d is needed), so the legs measure counting and the census, not a trigger.

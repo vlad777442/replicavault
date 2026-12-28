@@ -393,3 +393,10 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 
 - Vlad set up experiment `vlad777-332410` (six c220g2, until 2027-01-03 22:11) for Phase 5 and added a key made for it (`~/.ssh/id_ed25519_rvdyn_phase5` on this node). It has to be removed there when Phase 5 is done.
 - All six nodes were inspected read-only and fit. Nothing was changed on them. Plan and disks: `notes/dyn/phase5-protocol.md`.
+
+## 2026-12-28 — Phase 5: builds, SSDs and trial runs done; measurement started
+
+- New cluster `vlad777-332410`: `rc-eval` = `8fa1b44`, units 45/45; `dyn` = `3b5dd4b`, units 68/68 (release builds). Both on node1–node4, hashes equal to node0's.
+- SSD preconditioning: stable on all four after 5 legs, 40.0–43.0 k random-write IOPS in the last leg.
+- Trial runs (`/build/p5/smoke` on node0, not results): `overhead.py` rc and dynD, `census.py`: complete, deep fsck clean. Faults they found in my drivers are listed in `phase5-protocol.md`; each stopped its run, except the log record, which would have failed a full dynD leg.
+- Started: `overhead.py legs`, then `census.py` (`/build/p5/results` on node0). d01 after that.

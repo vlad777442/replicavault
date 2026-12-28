@@ -14,6 +14,10 @@ import e1, e2  # noqa: E402
 from e1 import RUN, CEPH, DEPLOY, ev, sh, cj, on  # noqa: E402
 HOSTS = ["node1", "node2", "node3", "node4"]
 BUILD = {"rc": "rc-eval", "dynF": "dyn", "dynD": "dyn"}
+# three pools of 128 PGs exceed mon_max_pg_per_osd on config B's four OSDs; no workload here uses
+# bench-rados, but bench.py insists that it exists: idle, 32 PGs
+POOLS = (("bench-rbd", "rbd"), ("bench-del", "rados"), ("bench-rados", "rados"))
+PGS = {"bench-rados": "32"}
 WL = ["rbd-randwrite-4k", "rbd-mix-4k", "rados-delete"]
 PROFILE = "rv-full-wallep"
 DYN = "mode = dynamic\nw = 1h\nhistory = 3d\nk = 30\nfloor = 0.1%\nincident = 14d\ncap = 200G\n"
@@ -41,10 +45,11 @@ def sampler(start, name="cpu"):
 
 
 def osd_log(pat):
-    return {h: on(h, "grep -ahE '%s' /var/log/ceph/ceph-osd.*.log | tail -200" % pat, check=False).stdout.splitlines() for h in HOSTS}
+    """not the per-object lines: thousands a second would push everything else out of the tail"""
+    return {h: on(h, "grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE '%s' | tail -400" % pat, check=False).stdout.splitlines() for h in HOSTS}
 
 
-def fresh(build, layout=None, pools=e2.POOLS, pg="128"):
+def fresh(build, layout=None, pools=POOLS, pg="128"):
     """tear down what is there (its fsid checked), create config B, the pools, and the fixed layout"""
     if os.path.exists(e1.STATE):
         fsid = e1.state_get("fsid")
@@ -57,13 +62,13 @@ def fresh(build, layout=None, pools=e2.POOLS, pg="128"):
         ev("torn_down", fsid=fsid)
     sh(["env", "OSD_SERIAL=1", "bash", DEPLOY + "/create-cluster.sh", "B", build, PROFILE], user=True, timeout=3600)
     ev("cluster_created", fsid=e1.state_get("fsid"), build=build)
-    want = {"rc-eval": "8fa1b4498c1d", "dyn": "3b5dd4b7aeee"}[build]
+    want = {"rc-eval": "8fa1b4498c1d", "dyn": "3b5dd4b7aeea"}[build]
     got = {h: on(h, "grep ^commit= /opt/ceph/BUILDINFO").stdout.strip() for h in HOSTS}
     if any(want not in v for v in got.values()):
         raise SystemExit("wrong build: %s" % got)
     ids = {}
     for p, app in pools:
-        sh([CEPH, "osd", "pool", "create", p, pg])
+        sh([CEPH, "osd", "pool", "create", p, PGS.get(p, pg)])
         sh([CEPH, "osd", "pool", "set", p, "pg_autoscale_mode", "off"])
         sh([CEPH, "osd", "pool", "application", "enable", p, app])
         if app == "rbd":
