@@ -102,3 +102,9 @@ at the snapshot, and failing if the snapshot is gone at the end. It copies data,
 namespace and locator (not omap headers) and has its own import. No Ceph change; the read-only key,
 the object-locked bucket, the interval and the workloads stay as approved. E1's B3 rows used plain
 `rados export` and are not affected.
+
+### B1 on RBD at 1 h: snapshots removed before the final fsck (2026-12-27, before the leg)
+
+After the last measured run, `e2b.py` stops the snapshot service, deletes the remaining snapshots
+and waits for trimming (at most 4 h) before the deep fsck. No measured run changes. The `b1-15m` leg kept
+its 8 snapshots, and its fsck took 25 h; fsck time is therefore not comparable between the two legs.

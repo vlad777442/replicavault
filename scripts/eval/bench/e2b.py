@@ -47,6 +47,19 @@ def start_b1(interval, keep):
     ev("b1_started", interval=interval, keep=keep)
 
 
+def drop_snaps():
+    """after the last run: a deep fsck reads every snapshot's clones (25 h with 8 of them, b1-15m)"""
+    t0 = time.time()
+    sh([e1.RBD, "snap", "purge", IMAGE])
+    time.sleep(30)                       # let the trims reach the PGs
+    while any("snaptrim" in x["state"] for x in cj("pg", "dump", "pgs_brief")["pg_stats"]):
+        if time.time() > t0 + 4 * 3600:
+            ev("trim_not_finished", seconds=time.time() - t0)      # the fsck then reads what is left
+            return
+        time.sleep(30)
+    ev("snapshots_removed", seconds=time.time() - t0)
+
+
 def run_one(a, w, k, interval):
     path = os.path.join(a.out, "%s-%s-run%d.json" % (a.system, w, k))
     if a.resume and os.path.exists(path):
@@ -132,6 +145,9 @@ def main():
     if a.system.startswith("b1"):
         sh(["systemctl", "stop", UNIT])
     RUN["b1_log"] = b1_events(RUN["started"], time.time())
+    if a.system.startswith("b1"):
+        e1.save()
+        drop_snaps()
     RUN["layout_at_end"] = e2.pg_layout()
     RUN["crashes"] = sh([CEPH, "crash", "ls", "-f", "json"], check=False).stdout[-2000:]
     RUN["final_fsck"] = e2.fsck_all()
