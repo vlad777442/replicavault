@@ -400,3 +400,10 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 - SSD preconditioning: stable on all four after 5 legs, 40.0–43.0 k random-write IOPS in the last leg.
 - Trial runs (`/build/p5/smoke` on node0, not results): `overhead.py` rc and dynD, `census.py`: complete, deep fsck clean. Faults they found in my drivers are listed in `phase5-protocol.md`; each stopped its run, except the log record, which would have failed a full dynD leg.
 - Started: `overhead.py legs`, then `census.py` (`/build/p5/results` on node0). d01 after that.
+
+### 2026-12-28, 07:30 — six overhead legs done; the reclaimer's passes slow clients on `8fa1b44` too
+
+- Six legs complete, every deep fsck clean. dynD against rc, median ratio and bootstrap 95 %: random write 1.00 [0.79, 1.27], 70/30 mix 1.04 [0.92, 1.15], delete 1.08 [0.87, 1.36]. No cost seen, but the resolution is only about 25 %.
+- **Finding, not about dynamic mode.** Every pass reads every entry of the vault: `collection_list`, `getattrs`, `stat` (`src/os/RVReclaim.cc:135`, `scan_meta`) (**verified**). On config B with 4 KiB random writes over a 100 GiB image, from round 2 on, an OSD spends 40 to 100 % of the time in passes, up to 2 min each, although nothing is due (reclaimer thread CPU, 1 s samples). In the census attempt, on one cluster, random writes ran at 7.2 k to 7.3 k IOPS with no pass and 3.3 k to 5.3 k with passes. That passes are the cause is **inferred** until legs 7 to 10 (same build, no periodic pass). It would be part of E2's rv-full numbers; whether it is as large on config A is not known.
+- The cost grows with the vault, so with longer windows (`notes/dyn/design.md`, "The real cost is indirect").
+- Census attempt 1 stopped on a race in my driver; kept, repeated in full. See `phase5-protocol.md`.

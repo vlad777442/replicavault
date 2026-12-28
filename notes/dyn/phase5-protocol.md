@@ -87,3 +87,8 @@ About 19 h without failures.
 - So neither the SSD units nor the OSD layout are E2's: only ratios between the systems measured here are used.
 - `osd_log` leaves out the per-object lines, which would have pushed the census lines out of the record. The expected commit prefix of the dyn build had a typo.
 - In `dynD` nothing becomes eligible within a leg (one full L of 3 d is needed), so the legs measure counting and the census, not a trigger.
+
+**Added after the six legs and the first census attempt (2026-12-28; these additions are not pre-registered).**
+- First census attempt, stopped in round 4 by a race in the driver (an OSD loaded the new policy before the driver took its reference time). Kept as `census-attempt1`. Its rounds 1 to 3 showed the client *faster* during the census (7.2 k to 7.3 k IOPS, against 3.3 k to 5.3 k). Cause: the census runs in the reclaimer thread, so no reclaimer pass runs meanwhile, and the passes are what slows the client.
+- Four legs `rcNP, dynDNP, dynDNP, rcNP` (`overhead.py legsnp`): as the six, but `rv_reclaim_interval` = 86400, so no periodic pass. They answer two questions: rcNP against rc, what the passes cost the client (same build, same policy); dynDNP against rcNP, what counting costs, without the noise of the passes.
+- The census is repeated in full with that interval, and each load waits until the reclaimer thread is idle: census against nothing, not census against passes.

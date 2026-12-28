@@ -52,6 +52,20 @@ def settle_then(fn):
     return fn()
 
 
+def reclaimer_idle(limit=1800):
+    """wait until no OSD's reclaimer thread has used 0.1 s of CPU over 15 s: no pass, no census"""
+    t = time.time()
+    def rcl():
+        return [json.loads(on(h, "tail -1 /root/p5-cpu.jsonl").stdout)["rcl"] for h in HOSTS]
+    while True:
+        a = rcl()
+        time.sleep(15)
+        if all(y - x < 0.1 for x, y in zip(a, rcl())):
+            return ev("reclaimer_idle", waited_s=round(time.time() - t))
+        if time.time() > t + limit:
+            raise RuntimeError("the reclaimer is still busy")
+
+
 def load(k, tag, smoke):
     r = e2.bench("run", "--workload", "rbd-randwrite-4k", "--system", tag, "--run", k, "--out", RUN["dir"], "--settle-max", 5,
                  *(["--warmup", 2, "--runtime", 10] if smoke else ["--warmup", 30, "--runtime", 120]))
@@ -67,7 +81,7 @@ def main():
     d = os.path.abspath(a.out)
     os.makedirs(d)                                   # a new directory every time
     RUN.update(dir=d, experiment="P5-census", smoke=a.smoke, started=time.time(), rounds=[])
-    ids = o.fresh("dyn", None, pools=(("bench-rbd", "rbd"), ("census", "rados")))
+    ids = o.fresh("dyn", None, pools=(("bench-rbd", "rbd"), ("census", "rados")), profile=o.NP)
     o.policy({})
     o.sampler(True)
     e2.bench("prep", "--workload", "rbd-randwrite-4k", "--image-size", "2G" if a.smoke else "50G")
@@ -82,11 +96,13 @@ def main():
         for k in range(1, (1 if a.smoke else 5) + 1):
             r = {"objects": n, "round": k}
             for mode in (("fixed", "census") if k % 2 else ("census", "fixed")):
+                reclaimer_idle()
                 tag = "%s%dk" % (mode, n // 1000)
                 if mode == "fixed":
                     r[mode] = settle_then(lambda: load(k, tag, a.smoke))
                     continue
-                t = settle_then(lambda: (o.policy(dyn), time.time())[1])
+                # before the policy is written: an OSD can load it at once
+                t = settle_then(lambda: (time.time(), o.policy(dyn))[0])
                 while not all("start" in x for x in census_lines(t).values()):
                     if time.time() > t + 180:
                         raise RuntimeError("no census started")

@@ -13,13 +13,16 @@ sys.path[:0] = [EV, EV + "/bench"]
 import e1, e2  # noqa: E402
 from e1 import RUN, CEPH, DEPLOY, ev, sh, cj, on  # noqa: E402
 HOSTS = ["node1", "node2", "node3", "node4"]
-BUILD = {"rc": "rc-eval", "dynF": "dyn", "dynD": "dyn"}
+BUILD = {"rc": "rc-eval", "dynF": "dyn", "dynD": "dyn", "rcNP": "rc-eval", "dynDNP": "dyn"}
 # three pools of 128 PGs exceed mon_max_pg_per_osd on config B's four OSDs; no workload here uses
 # bench-rados, but bench.py insists that it exists: idle, 32 PGs
 POOLS = (("bench-rbd", "rbd"), ("bench-del", "rados"), ("bench-rados", "rados"))
 PGS = {"bench-rados": "32"}
 WL = ["rbd-randwrite-4k", "rbd-mix-4k", "rados-delete"]
 PROFILE = "rv-full-wallep"
+# NP, added after the six legs: no periodic reclaimer pass within a leg (rv_reclaim_interval 1 day; a
+# pass still runs at start, on a policy change and when an entry falls due, 2 h after it is made)
+NP = "rv-full-wallep-np"
 DYN = "mode = dynamic\nw = 1h\nhistory = 3d\nk = 30\nfloor = 0.1%\nincident = 14d\ncap = 200G\n"
 
 
@@ -49,7 +52,14 @@ def osd_log(pat):
     return {h: on(h, "grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE '%s' | tail -400" % pat, check=False).stdout.splitlines() for h in HOSTS}
 
 
-def fresh(build, layout=None, pools=POOLS, pg="128"):
+def profile_np():
+    d = DEPLOY + "/profiles/"
+    t = open(d + PROFILE + ".conf").read()
+    assert t.count("rv_reclaim_interval = 60\n") == 1
+    open(d + NP + ".conf", "w").write(t.replace("rv_reclaim_interval = 60\n", "rv_reclaim_interval = 86400\n"))
+
+
+def fresh(build, layout=None, pools=POOLS, pg="128", profile=PROFILE):
     """tear down what is there (its fsid checked), create config B, the pools, and the fixed layout"""
     if os.path.exists(e1.STATE):
         fsid = e1.state_get("fsid")
@@ -60,8 +70,10 @@ def fresh(build, layout=None, pools=POOLS, pg="128"):
         for h in HOSTS:
             on(h, "mkdir -p /var/log/ceph/old; cd /var/log/ceph; for f in *.log; do [ -e $f ] && mv $f old/%s-$f; done; true" % fsid)
         ev("torn_down", fsid=fsid)
-    sh(["env", "OSD_SERIAL=1", "bash", DEPLOY + "/create-cluster.sh", "B", build, PROFILE], user=True, timeout=3600)
-    ev("cluster_created", fsid=e1.state_get("fsid"), build=build)
+    if profile == NP:
+        profile_np()
+    sh(["env", "OSD_SERIAL=1", "bash", DEPLOY + "/create-cluster.sh", "B", build, profile], user=True, timeout=3600)
+    ev("cluster_created", fsid=e1.state_get("fsid"), build=build, profile=profile)
     want = {"rc-eval": "8fa1b4498c1d", "dyn": "3b5dd4b7aeea"}[build]
     got = {h: on(h, "grep ^commit= /opt/ceph/BUILDINFO").stdout.strip() for h in HOSTS}
     if any(want not in v for v in got.values()):
@@ -115,9 +127,9 @@ def leg(a):
     os.makedirs(d)
     RUN.clear()
     RUN.update(dir=d, experiment="P5-overhead", system=a.system, leg=a.leg, smoke=a.smoke, started=time.time())
-    ids = fresh(BUILD[a.system], a.out + "/layout.json")
+    ids = fresh(BUILD[a.system], a.out + "/layout.json", profile=NP if a.system.endswith("NP") else PROFILE)
     sec = {}
-    if a.system == "dynD":
+    if a.system.startswith("dynD"):
         sec = {ids["bench-rbd"]: "windows = 2h 2h 0\ngroup = rbd\n" + DYN, ids["bench-del"]: "windows = 2h 2h 0\ngroup = pool\n" + DYN}
     policy(sec)
     time.sleep(45)
@@ -135,7 +147,7 @@ def leg(a):
     RUN["counters"] = {str(o): sh([CEPH, "tell", "osd.%d" % o, "rv", "counters", "dump"], check=False, quiet=True).stdout for o in cj("osd", "ls")}
     RUN["rv_log"] = osd_log("replicavault|census")
     n = sum("census of pool" in l for v in RUN["rv_log"].values() for l in v)
-    if (n > 0) != (a.system == "dynD"):
+    if (n > 0) != a.system.startswith("dynD"):
         raise RuntimeError("%d census lines on %s: not the mode intended" % (n, a.system))
     RUN["cluster_warnings"] = [l for l in sh([CEPH, "log", "last", "10000", "warn", "cluster"], check=False, quiet=True).stdout.splitlines() if "replicavault" in l]
     RUN["crashes"] = sh([CEPH, "crash", "ls", "-f", "json"], check=False).stdout[-2000:]
@@ -148,7 +160,7 @@ def leg(a):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["legs", "leg"])
+    ap.add_argument("cmd", choices=["legs", "legsnp", "leg"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--system", choices=sorted(BUILD))
     ap.add_argument("--leg", type=int, default=0)
@@ -158,9 +170,10 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     if a.cmd == "leg":
         return leg(a)
-    for a.leg, a.system in enumerate(["rc", "dynF", "dynD", "dynD", "dynF", "rc"], 1):
+    six = ["rc", "dynF", "dynD", "dynD", "dynF", "rc"]
+    for a.leg, a.system in (enumerate(six, 1) if a.cmd == "legs" else enumerate(["rcNP", "dynDNP", "dynDNP", "rcNP"], 7)):
         leg(a)
-    print("LEGSDONE", flush=True)
+    print("LEGSDONE" if a.cmd == "legs" else "NPLEGSDONE", flush=True)
 
 
 if __name__ == "__main__":
