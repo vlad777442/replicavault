@@ -388,3 +388,8 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 - **`3b5dd4b` is the build to use,** and the one for Phase 5. Every gate condition is met. The report says so at the top, in §8 and in the new §10.
 - **State of the node:** cluster `99106ec8` runs `3b5dd4b` with 600 s epochs, HEALTH_OK, nothing running.
 - **Open, for Vlad:** pushing `dyn`; Phase 5: whether the evaluation cluster is extended to 2026-12-31, a slot of about 19 h, and who runs it. No evaluation node has been contacted.
+
+## 2026-12-27, evening: a separate cluster for Phase 5, surveyed; **waiting for Vlad's go**
+
+- Vlad set up experiment `vlad777-332410` (six c220g2, until 2027-01-03 22:11) for Phase 5 and added a key made for it (`~/.ssh/id_ed25519_rvdyn_phase5` on this node). It has to be removed there when Phase 5 is done.
+- All six nodes were inspected read-only and fit. Nothing was changed on them. Plan and disks: `notes/dyn/phase5-protocol.md`.

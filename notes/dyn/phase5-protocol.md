@@ -2,6 +2,26 @@
 
 Vlad's scope (2026-12-22): release build, config B, client overhead, census time with many objects, and d01. No d03. Written before any contact with the evaluation nodes. Report only; `DYN_CRITERIA.md` has no Phase 5 condition.
 
+## Change of 2026-12-27: Phase 5 runs on its own cluster
+
+Vlad set up a separate CloudLab experiment, **`vlad777-332410`**: six c220g2, node0 is `c220g2-011302`, expires 2027-01-03 22:11 (`geni-get status`). **The evaluation cluster (`vlad777-330408`) is not used and stays off limits.** So the conditions below about its slot, the teardown of its cluster and step 6 (hand back) no longer apply. Every script must check that `/var/emulab/boot/nickname` ends in `.vlad777-332410.scidm-PG0` before it writes anything.
+
+Read-only survey, 2026-12-27 22:25 CST:
+
+- All six: 2 x E5-2660 v3 (40 threads), Ubuntu 24.04, kernel 6.8.0-149, one 10 GbE port up (`enp6s0f1`, 10.10.1.1 to .6), RTT 0.17 ms. Kernel and network as on the evaluation cluster.
+- RAM 157 GiB on node1 to node5, **125 GiB on node0** (client and build host only).
+- `sda` holds the OS. **`sdb` (1.2 TB HDD) and `sdc` (480 GB SSD) are empty on all six:** no partitions, no signatures.
+- node0 reaches the others as vlad777, not as root; the deploy scripts need root.
+- Clocks were up to 0.6 s off just after boot; step them before use.
+
+| Node | Role | Written to |
+|---|---|---|
+| node0 | client, load, build | `sdb`: XFS on `/build` |
+| node1 to node4 | one SSD OSD each; MON on 1 to 3; MGR on 1 and 2 | `sdc`: `rv-mon` 20 G, `rv-db0/1` 60 G each (unused), `rv-flash` 300 G, as on the evaluation cluster |
+| node5 | spare | nothing |
+
+The HDDs of node1 to node5 and every `sda` stay as they are. `rc-eval` and `dyn` are both built and measured here; **absolute numbers are not to be mixed with E2's,** because the SSDs are other units.
+
 ## Before the slot: all must hold
 
 1. The Phase 4 report is final, with d12 and d13, and no open question in it.
