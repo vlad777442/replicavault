@@ -10,6 +10,7 @@ Config /root/b3-schedule.json, for example:
   RBD:   the sync interval is the primary's `rbd mirror snapshot schedule` (b3-rbd-setup.sh).
          Every POLL seconds the scheduler looks for a newer complete mirror snapshot on node5
          and checkpoints it with b3-rbd-checkpoint.py into node5's history pool.
+         Optional per image: "keep" (snapshots kept, default all), "hist_pool" (default b3hist).
   RGW:   b3-rgw-checkpoint.py sync <bucket>, every interval.
   RADOS: b3-rados-checkpoint.py sync <pool>, every interval. With "from_snap": true, instead
          one export of each new pool snapshot the primary takes (b1-<unix time>).
@@ -82,7 +83,8 @@ def rbd_tick(t):
     if snap is None or (done and done[-1].get("mirror_snap") == snap):
         return
     t0 = time.time()
-    p = subprocess.run(["python3", "-W", "ignore", "/root/b3-rbd-checkpoint.py", spec],
+    opt = (["--keep", str(t["keep"])] if t.get("keep") else []) + (["--hist-pool", t["hist_pool"]] if t.get("hist_pool") else [])
+    p = subprocess.run(["python3", "-W", "ignore", "/root/b3-rbd-checkpoint.py", spec] + opt,
                        capture_output=True, text=True)
     try:
         rec = json.loads(p.stdout.strip().splitlines()[-1])

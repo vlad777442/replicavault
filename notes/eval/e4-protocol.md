@@ -21,5 +21,11 @@ About 62 h. The approved draft had runs 2 and 3 on one cluster, and said they wo
 
 **To settle before the first run**
 1. **Settled 2026-12-28, from the source (not yet checked on a cluster):** vault bytes cannot be split per pool online. BlueStore credits every vault entry and record to the store's meta pool (`extra_pool_id = META_POOL_ID`, `BlueStore.cc:18897, 19295, 19643`), whichever pool the data came from. `rv counters dump` is per pool, but counts only what was retained, not what was released. With one RV setting per cluster, the meta pool's figure is that setting's vault (plus the OSD's own small metadata).
-2. Rates and dataset size. node5 has about 295 GiB usable until the E2 exports' locks expire (from 2027-01-02); three B3 pools must fit.
-3. Rates must hold in every pool: a run counts only if no pool fell behind its trace.
+2. **Set 2026-12-28, before any run** (`bench/e4trace.py`): one RBD image per pool, 25 GiB, 80 % of its 4 MiB objects live (20 GiB, constant). Per pool: 4 overwrites/s of 64 KiB, Zipf 0.99, scattered; 0.05 deletes/s of a whole object (discard), each with one 4 MiB write into a free object. Offline count for 2 h: 28,800 overwrites (17,398 distinct blocks when counted per 600 s epoch), 360 deletes, so about 2.5 GiB destroyed per window, 13 % of the live data. The rates are chosen for scaled windows, not taken from a real workload. RBD rather than raw objects, because B3 then syncs incrementally (its strongest form); its raw path copies the whole pool every time.
+3. A run counts only if no operation failed, no pool fell more than 5 s behind its trace, all 8 OSDs stayed up, and the final deep fsck is clean.
+
+**Also fixed before any run** (`bench/e4.py`)
+- History kept by B1 and B3 covers RV's 2 h window, at least one checkpoint: 12, 8, 2 snapshots (10 min, 15 min, 1 h); B3 8, 2, 1 (15 min, 1 h, 24 h).
+- Every E4 pool gets the PG placement of `bench-rbd` in E2's `layout.json`, so settings do not differ by placement.
+- Sampled every minute: each OSD's own per-pool space figures, `ceph df`, and node5's `ceph df`. For the busiest OSD, RV's figure is its pool plus the meta pool; the others' is their pool.
+- RV runs: 7 h of trace (the first hour not reported), then no writes for the window, one epoch and 15 min. At the end the stopped OSDs are scanned for entries left. Vanilla: 25 h of trace.
