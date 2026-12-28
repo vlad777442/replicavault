@@ -52,6 +52,11 @@ def settle_then(fn):
     return fn()
 
 
+def policy(sections):
+    # 24 h, so that nothing falls due and is released during the test
+    o.policy(sections, default="24h 24h 0")
+
+
 def reclaimer_idle(limit=1800):
     """wait until no OSD's reclaimer thread has used 0.1 s of CPU over 15 s: no pass, no census"""
     t = time.time()
@@ -77,17 +82,18 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--smoke", action="store_true")
+    ap.add_argument("--objects", default="1000000,4000000")
     a = ap.parse_args()
     d = os.path.abspath(a.out)
     os.makedirs(d)                                   # a new directory every time
     RUN.update(dir=d, experiment="P5-census", smoke=a.smoke, started=time.time(), rounds=[])
     ids = o.fresh("dyn", None, pools=(("bench-rbd", "rbd"), ("census", "rados")), profile=o.NP)
-    o.policy({})
+    policy({})
     o.sampler(True)
     e2.bench("prep", "--workload", "rbd-randwrite-4k", "--image-size", "2G" if a.smoke else "50G")
     dyn = {ids["census"]: "windows = 2h 2h 0\ngroup = rbd\n" + o.DYN}
     have = 0
-    for n in ((20000,) if a.smoke else (1000000, 4000000)):
+    for n in ((20000,) if a.smoke else [int(x) for x in a.objects.split(",")]):
         t = time.time()
         fill("census", have, n)
         have = n
@@ -102,7 +108,7 @@ def main():
                     r[mode] = settle_then(lambda: load(k, tag, a.smoke))
                     continue
                 # before the policy is written: an OSD can load it at once
-                t = settle_then(lambda: (time.time(), o.policy(dyn))[0])
+                t = settle_then(lambda: (time.time(), policy(dyn))[0])
                 while not all("start" in x for x in census_lines(t).values()):
                     if time.time() > t + 180:
                         raise RuntimeError("no census started")
@@ -118,7 +124,7 @@ def main():
                 r["census_log"] = c
                 # the load counts only if every OSD's census covered all of it
                 r["covered"] = all(x["start"] <= r[mode]["t0"] and x["end"] >= r[mode]["t1"] for x in c.values())
-                o.policy({})                         # drops the counts, so that the next switch starts a new one
+                policy({})                         # drops the counts, so that the next switch starts a new one
                 time.sleep(45)
             RUN["rounds"].append(r)
             ev("round", n=n, k=k, covered=r["covered"], census_s=[round(x["seconds"]) for x in r["census_log"].values()],

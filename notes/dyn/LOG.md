@@ -407,3 +407,11 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 - **Finding, not about dynamic mode.** Every pass reads every entry of the vault: `collection_list`, `getattrs`, `stat` (`src/os/RVReclaim.cc:135`, `scan_meta`) (**verified**). On config B with 4 KiB random writes over a 100 GiB image, from round 2 on, an OSD spends 40 to 100 % of the time in passes, up to 2 min each, although nothing is due (reclaimer thread CPU, 1 s samples). In the census attempt, on one cluster, random writes ran at 7.2 k to 7.3 k IOPS with no pass and 3.3 k to 5.3 k with passes. That passes are the cause is **inferred** until legs 7 to 10 (same build, no periodic pass). It would be part of E2's rv-full numbers; whether it is as large on config A is not known.
 - The cost grows with the vault, so with longer windows (`notes/dyn/design.md`, "The real cost is indirect").
 - Census attempt 1 stopped on a race in my driver; kept, repeated in full. See `phase5-protocol.md`.
+
+### 2026-12-28, 14:30 — the passes' cost confirmed; census at 1 M objects done
+
+- Legs 7 to 10 (no periodic pass), all fscks clean. `8fa1b44` with periodic passes against without, 10 runs each, throughput ratio [bootstrap 95 %]: random write 0.62 [0.53, 0.86], mix 0.83 [0.75, 0.91], delete 0.69 [0.59, 0.80]; random-write p99 26.4 ms against 12.0 ms. Same build, policy and PG layout; only `rv_reclaim_interval` differs. The two groups of legs ran one after the other, not interleaved.
+- dynDNP against rcNP: random write 0.99 [0.77, 1.28], mix 0.99 [0.91, 1.09], delete 1.00 [0.97, 1.04]. The two legs of one system agree within 2 %. The random-write interval stays wide because a run's speed depends on its round (fresh vault, place in the epoch), not because the legs differ.
+- Census at 1 M objects (5 rounds, all covered, reclaimer idle in every comparison run): 228 to 283 s per OSD, client IOPS census/none median 0.99.
+- Census at 4 M: stopped in round 4, entries fell due after 2 h and their release kept the reclaimer busy; round 3's comparison run was already disturbed on one OSD. Kept as `census-attempt2`; the 4 M part is repeated with 24 h windows.
+- d01 trial run started.

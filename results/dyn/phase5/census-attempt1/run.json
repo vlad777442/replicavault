@@ -1,0 +1,1925 @@
+{
+ "commands": [
+  {
+   "cmd": "sudo -u vlad777 -H bash /users/vlad777/research/replicavault/scripts/eval/deploy/teardown.sh --fsid ae122e20-7bf3-4454-a3a5-1bab2aaf61ab",
+   "rc": 0,
+   "t": 1798461797.7654564,
+   "tail": "[2026-12-28T12:42:20Z] tearing down ae122e20-7bf3-4454-a3a5-1bab2aaf61ab\n[2026-12-28T12:43:17Z] torn down ae122e20-7bf3-4454-a3a5-1bab2aaf61ab\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; mkdir -p /var/log/ceph/old; cd /var/log/ceph; for f in *.log; do [ -e $f ] && mv $f old/ae122e20-7bf3-4454-a3a5-1bab2aaf61ab-$f; done; true",
+   "rc": 0,
+   "t": 1798461798.1727066,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; mkdir -p /var/log/ceph/old; cd /var/log/ceph; for f in *.log; do [ -e $f ] && mv $f old/ae122e20-7bf3-4454-a3a5-1bab2aaf61ab-$f; done; true",
+   "rc": 0,
+   "t": 1798461798.574535,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; mkdir -p /var/log/ceph/old; cd /var/log/ceph; for f in *.log; do [ -e $f ] && mv $f old/ae122e20-7bf3-4454-a3a5-1bab2aaf61ab-$f; done; true",
+   "rc": 0,
+   "t": 1798461798.9690063,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; mkdir -p /var/log/ceph/old; cd /var/log/ceph; for f in *.log; do [ -e $f ] && mv $f old/ae122e20-7bf3-4454-a3a5-1bab2aaf61ab-$f; done; true",
+   "rc": 0,
+   "t": 1798461799.3625052,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H env OSD_SERIAL=1 bash /users/vlad777/research/replicavault/scripts/eval/deploy/create-cluster.sh B dyn rv-full-wallep",
+   "rc": 0,
+   "t": 1798461859.9497674,
+   "tail": "6f8a7071-c430-4963-aec3-25260cb2ff04\n[2026-12-28T12:43:26Z] creating cluster 6f8a7071-c430-4963-aec3-25260cb2ff04 config B build dyn profile rv-full-wallep\n[2026-12-28T12:43:42Z] quorum node1 node2 node3\n[2026-12-28T12:43:50Z] node1 osd.0 block=rv-flash db=-\n[2026-12-28T12:43:56Z] node2 osd.1 block=rv-flash db=-\n[2026-12-28T12:44:02Z] node3 osd.2 block=rv-flash db=-\n[2026-12-28T12:44:08Z] node4 osd.3 block=rv-flash db=-\n[2026-12-28T12:44:19Z] cluster 6f8a7071-c430-4963-aec3-25260cb2ff04 up: 4 OSDs, HEALTH_OK\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep ^commit= /opt/ceph/BUILDINFO",
+   "rc": 0,
+   "t": 1798461860.996137,
+   "tail": "commit=3b5dd4b7aeeae778c7323dedda5c73beefa5e946\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep ^commit= /opt/ceph/BUILDINFO",
+   "rc": 0,
+   "t": 1798461861.663015,
+   "tail": "commit=3b5dd4b7aeeae778c7323dedda5c73beefa5e946\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep ^commit= /opt/ceph/BUILDINFO",
+   "rc": 0,
+   "t": 1798461862.3490913,
+   "tail": "commit=3b5dd4b7aeeae778c7323dedda5c73beefa5e946\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep ^commit= /opt/ceph/BUILDINFO",
+   "rc": 0,
+   "t": 1798461863.0278826,
+   "tail": "commit=3b5dd4b7aeeae778c7323dedda5c73beefa5e946\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create bench-rbd 128",
+   "rc": 0,
+   "t": 1798461864.427285,
+   "tail": "pool 'bench-rbd' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set bench-rbd pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1798461865.4434695,
+   "tail": "set pool 2 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable bench-rbd rbd",
+   "rc": 0,
+   "t": 1798461866.4399884,
+   "tail": "enabled application 'rbd' on pool 'bench-rbd'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/rbd pool init bench-rbd",
+   "rc": 0,
+   "t": 1798461869.4512458,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool create census 128",
+   "rc": 0,
+   "t": 1798461870.484349,
+   "tail": "pool 'census' created\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool set census pg_autoscale_mode off",
+   "rc": 0,
+   "t": 1798461871.4927146,
+   "tail": "set pool 3 pg_autoscale_mode to off\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd pool application enable census rados",
+   "rc": 0,
+   "t": 1798461872.4993844,
+   "tail": "enabled application 'rados' on pool 'census'\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd set noscrub",
+   "rc": 0,
+   "t": 1798461880.9169638,
+   "tail": "noscrub is set\n"
+  },
+  {
+   "cmd": "/usr/local/bin/ceph osd set nodeep-scrub",
+   "rc": 0,
+   "t": 1798461881.9236543,
+   "tail": "nodeep-scrub is set\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node1 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798461882.9510994,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node2 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798461883.6311967,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node3 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798461884.3221245,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node4 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798461884.9976468,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; systemctl stop p5cpu 2>/dev/null; true",
+   "rc": 0,
+   "t": 1798461885.4009435,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H scp -q /users/vlad777/research/replicavault/scripts/dyn/p5/cpusample.py root@node1:/root/",
+   "rc": 0,
+   "t": 1798461885.790277,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; rm -f /root/p5-cpu.jsonl; systemd-run -q --unit=p5cpu --collect python3 /root/cpusample.py /root/p5-cpu.jsonl",
+   "rc": 0,
+   "t": 1798461886.2036529,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; systemctl stop p5cpu 2>/dev/null; true",
+   "rc": 0,
+   "t": 1798461886.9625046,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H scp -q /users/vlad777/research/replicavault/scripts/dyn/p5/cpusample.py root@node2:/root/",
+   "rc": 0,
+   "t": 1798461887.3567865,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; rm -f /root/p5-cpu.jsonl; systemd-run -q --unit=p5cpu --collect python3 /root/cpusample.py /root/p5-cpu.jsonl",
+   "rc": 0,
+   "t": 1798461887.7820106,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; systemctl stop p5cpu 2>/dev/null; true",
+   "rc": 0,
+   "t": 1798461888.184969,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H scp -q /users/vlad777/research/replicavault/scripts/dyn/p5/cpusample.py root@node3:/root/",
+   "rc": 0,
+   "t": 1798461888.5788472,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; rm -f /root/p5-cpu.jsonl; systemd-run -q --unit=p5cpu --collect python3 /root/cpusample.py /root/p5-cpu.jsonl",
+   "rc": 0,
+   "t": 1798461888.9944844,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; systemctl stop p5cpu 2>/dev/null; true",
+   "rc": 0,
+   "t": 1798461889.399938,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H scp -q /users/vlad777/research/replicavault/scripts/dyn/p5/cpusample.py root@node4:/root/",
+   "rc": 0,
+   "t": 1798461889.7913072,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; rm -f /root/p5-cpu.jsonl; systemd-run -q --unit=p5cpu --collect python3 /root/cpusample.py /root/p5-cpu.jsonl",
+   "rc": 0,
+   "t": 1798461890.2135391,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/bench/bench.py prep --workload rbd-randwrite-4k --image-size 50G",
+   "rc": 0,
+   "t": 1798462083.0800056,
+   "tail": "bench-rbd/bench (50G) filled in 192 s\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/bench/bench.py run --workload rbd-randwrite-4k --system fixed1000k --run 1 --out /build/p5/results/census --settle-max 5 --warmup 30 --runtime 120",
+   "rc": 0,
+   "t": 1798462479.987108,
+   "tail": "fixed1000k rbd-randwrite-4k run 1: 5280 ops/s, 21.6 MB/s, p50 4.82 ms, p99 19.01 ms, dev written 24247.2 MB -> /build/p5/results/census/fixed1000k-rbd-randwrite-4k-run1.json\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node1 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798462495.0270097,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node2 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798462495.412283,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node3 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798462495.8052807,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node4 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798462496.206585,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462496.9478931,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462497.690124,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462498.4620948,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462499.1778753,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462501.9300663,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462502.6717138,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462503.4558651,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462504.159131,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462506.9513702,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462507.7025642,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462508.4779437,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462509.2036905,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462511.991384,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462512.77274,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462513.550657,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462514.2647,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462517.03905,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462517.8117688,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462518.5925987,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462519.2791429,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462522.0506597,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462522.8229218,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462523.602365,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462524.3110316,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462527.0955875,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462527.867317,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462528.637934,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462529.3597558,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462532.1372964,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462532.905211,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462533.674589,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462534.3966749,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462537.5404994,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462538.6593199,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462539.7961898,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462540.8388877,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/bench/bench.py run --workload rbd-randwrite-4k --system census1000k --run 1 --out /build/p5/results/census --settle-max 5 --warmup 30 --runtime 120",
+   "rc": 0,
+   "t": 1798462710.6035008,
+   "tail": "census1000k rbd-randwrite-4k run 1: 7320 ops/s, 30.0 MB/s, p50 4.08 ms, p99 8.45 ms, dev written 31069.0 MB -> /build/p5/results/census/census1000k-rbd-randwrite-4k-run1.json\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462711.5746863,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462712.5504558,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462713.5479388,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462714.401094,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462720.3910336,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462721.3724835,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462722.3593497,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462723.2225375,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462729.2055912,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462730.1930082,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462731.1697848,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462732.0165765,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462738.0089326,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462738.995787,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462739.9836452,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462740.827629,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462746.8131301,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462747.7952778,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462748.7949786,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462749.6405392,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462755.6317,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462756.5901096,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462757.5870159,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462758.457994,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462764.4464035,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462765.4325588,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462766.3820713,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462767.258473,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462773.5976517,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462774.912206,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462776.181339,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462777.3808825,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462783.3754785,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462784.3528388,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462785.3214016,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462786.182143,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462792.1621513,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462793.1363351,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462794.1216,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462794.9783452,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462800.9612575,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462801.962583,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462802.9498909,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462803.813464,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462809.7891345,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462810.7692204,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462811.7619379,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462812.602962,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462818.5394828,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462819.4854484,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462820.4557018,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462821.3153844,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node1 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798462821.7009518,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node2 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798462822.0811446,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node3 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798462822.4714854,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node4 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798462822.8708618,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node1 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798462885.6365423,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node2 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798462886.0323808,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node3 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798462886.426366,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node4 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798462886.8187118,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462887.7926693,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462888.7544203,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462889.732936,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462890.5855312,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462893.558335,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462894.512035,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462895.4895866,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462896.3364964,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462899.311597,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462900.287117,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462901.2622752,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462902.1135166,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462905.0818799,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462906.0703256,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462907.0789444,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798462907.9454973,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/bench/bench.py run --workload rbd-randwrite-4k --system census1000k --run 2 --out /build/p5/results/census --settle-max 5 --warmup 30 --runtime 120",
+   "rc": 0,
+   "t": 1798463077.6274621,
+   "tail": "census1000k rbd-randwrite-4k run 2: 7337 ops/s, 30.1 MB/s, p50 4.08 ms, p99 8.29 ms, dev written 31331.0 MB -> /build/p5/results/census/census1000k-rbd-randwrite-4k-run2.json\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463078.795545,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463079.980619,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463081.1641214,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463082.1687586,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463088.3594618,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463089.548588,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463090.7367587,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463091.726763,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463097.9034736,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463099.064223,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463100.280218,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463101.2914162,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463107.4711783,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463108.6270697,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463109.8141732,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463110.800151,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463116.9900181,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463118.152613,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463119.3690903,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463120.3601716,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463126.5474517,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463127.686025,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463128.8856883,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463129.8960462,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463136.4327006,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463137.9982212,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463139.5493112,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463140.9104176,
+   "tail": "2026-12-28T06:55:19.242-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463147.0867057,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463148.2406874,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463149.4331653,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463150.395932,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463156.5734465,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463157.7105567,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463158.9170072,
+   "tail": "2026-12-28T06:55:00.118-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463159.8848588,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463166.0533855,
+   "tail": "2026-12-28T06:55:35.416-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463167.223325,
+   "tail": "2026-12-28T06:55:38.282-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463168.4222426,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463169.4284847,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463175.5866528,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n2026-12-28T07:06:14.709-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:14.710-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463176.733522,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463177.9133968,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463178.9168277,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node1 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798463179.2994611,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node2 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798463179.6821606,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node3 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798463180.056488,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node4 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798463180.4520483,
+   "tail": ""
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/bench/bench.py run --workload rbd-randwrite-4k --system fixed1000k --run 2 --out /build/p5/results/census --settle-max 5 --warmup 30 --runtime 120",
+   "rc": 0,
+   "t": 1798463412.466186,
+   "tail": "fixed1000k rbd-randwrite-4k run 2: 3311 ops/s, 13.6 MB/s, p50 8.03 ms, p99 29.49 ms, dev written 18865.0 MB -> /build/p5/results/census/fixed1000k-rbd-randwrite-4k-run2.json\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/bench/bench.py run --workload rbd-randwrite-4k --system fixed1000k --run 3 --out /build/p5/results/census --settle-max 5 --warmup 30 --runtime 120",
+   "rc": 0,
+   "t": 1798463596.8956697,
+   "tail": "fixed1000k rbd-randwrite-4k run 3: 3900 ops/s, 16.0 MB/s, p50 6.78 ms, p99 24.77 ms, dev written 21784.6 MB -> /build/p5/results/census/fixed1000k-rbd-randwrite-4k-run3.json\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node1 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798463611.9865575,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node2 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798463612.3824978,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node3 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798463612.7848623,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node4 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798463613.180777,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463614.5862515,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n2026-12-28T07:06:14.709-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:14.710-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463616.0037723,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463617.444334,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462489460377057, 0 groups loaded\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463618.6214588,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463622.057304,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n2026-12-28T07:06:14.709-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:14.710-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463623.4713192,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463624.949025,
+   "tail": " pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:13:40.244-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463608444312018, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463626.103529,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463629.502703,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462524715664315, 0 groups loaded\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n2026-12-28T07:06:14.709-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:14.710-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463630.8911982,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462527573999937, 0 groups loaded\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463632.3408413,
+   "tail": " pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:13:40.244-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463608444312018, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463633.4996798,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462508573284565, 0 groups loaded\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463636.9214394,
+   "tail": " pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n2026-12-28T07:06:14.709-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:14.710-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:13:53.092-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463621281259057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463638.3465395,
+   "tail": " pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:13:55.431-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623597978837, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463639.817315,
+   "tail": " pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:13:40.244-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463608444312018, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463640.990544,
+   "tail": " pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:13:55.411-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623608610088, 0 groups loaded\n"
+  },
+  {
+   "cmd": "/usr/bin/python3 /users/vlad777/research/replicavault/scripts/eval/bench/bench.py run --workload rbd-randwrite-4k --system census1000k --run 3 --out /build/p5/results/census --settle-max 5 --warmup 30 --runtime 120",
+   "rc": 0,
+   "t": 1798463811.1050646,
+   "tail": "census1000k rbd-randwrite-4k run 3: 7247 ops/s, 29.7 MB/s, p50 4.11 ms, p99 9.24 ms, dev written 31960.5 MB -> /build/p5/results/census/census1000k-rbd-randwrite-4k-run3.json\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463812.704444,
+   "tail": " pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n2026-12-28T07:06:14.709-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:14.710-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:13:53.092-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463621281259057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463814.318492,
+   "tail": " pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:13:55.431-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623597978837, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463815.9820158,
+   "tail": " pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:13:40.244-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463608444312018, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463817.2751586,
+   "tail": " pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:13:55.411-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623608610088, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463823.8935027,
+   "tail": " pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n2026-12-28T07:06:14.709-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:14.710-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:13:53.092-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463621281259057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463825.4794786,
+   "tail": " pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:13:55.431-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623597978837, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463827.1569705,
+   "tail": " pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:13:40.244-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463608444312018, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463828.4279826,
+   "tail": " pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:13:55.411-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623608610088, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463835.047894,
+   "tail": " pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n2026-12-28T07:06:14.709-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:14.710-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:13:53.092-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463621281259057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463836.667135,
+   "tail": " pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:13:55.431-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623597978837, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463838.3314455,
+   "tail": " pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:13:40.244-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463608444312018, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463839.950433,
+   "tail": " pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:13:55.411-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623608610088, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463846.8503432,
+   "tail": " pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n2026-12-28T07:06:14.709-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:14.710-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:13:53.092-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463621281259057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463848.7581718,
+   "tail": " pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:13:55.431-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623597978837, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463850.7292652,
+   "tail": " pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:13:40.244-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463608444312018, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463852.2563052,
+   "tail": " pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:13:55.411-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623608610088, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463859.1199744,
+   "tail": " pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n2026-12-28T07:06:14.709-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:14.710-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:13:53.092-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463621281259057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463861.0098612,
+   "tail": " pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:13:55.431-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623597978837, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463862.9946246,
+   "tail": " pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:13:40.244-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463608444312018, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463864.5126848,
+   "tail": " pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:13:55.411-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623608610088, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463871.7325914,
+   "tail": " pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n2026-12-28T07:06:14.709-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:14.710-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:13:53.092-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463621281259057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463873.9830751,
+   "tail": " pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:13:55.431-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623597978837, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463876.3311632,
+   "tail": " pool 3: 1001 groups\n2026-12-28T06:59:23.231-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:01:43.377-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:13:40.244-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463608444312018, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463878.3029037,
+   "tail": " pool 3: 1001 groups\n2026-12-28T06:59:28.107-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:01:40.517-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:13:55.411-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623608610088, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463885.1944346,
+   "tail": " pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n2026-12-28T07:06:14.709-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:14.710-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:13:53.092-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463621281259057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463887.077717,
+   "tail": " pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:13:55.431-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623597978837, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463889.010456,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:13:40.244-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463608444312018, 0 groups loaded\n2026-12-28T07:18:04.246-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:18:04.246-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463890.5628664,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:13:55.411-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623608610088, 0 groups loaded\n2026-12-28T07:17:59.499-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:17:59.499-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463897.4704869,
+   "tail": " pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n2026-12-28T07:06:14.709-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:14.710-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:13:53.092-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463621281259057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463899.3625562,
+   "tail": " pool 3: 1001 groups\n2026-12-28T07:00:14.424-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:01:33.895-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:13:55.431-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623597978837, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463901.2998872,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:13:40.244-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463608444312018, 0 groups loaded\n2026-12-28T07:18:04.246-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:18:04.246-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463902.890688,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:13:55.411-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623608610088, 0 groups loaded\n2026-12-28T07:17:59.499-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:17:59.499-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463909.8238225,
+   "tail": " pool 3: 1001 groups\n2026-12-28T07:00:13.665-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:01:35.893-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n2026-12-28T07:06:14.709-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:14.710-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:13:53.092-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463621281259057, 0 groups loaded\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463911.7082844,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:13:55.431-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623597978837, 0 groups loaded\n2026-12-28T07:18:31.170-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:18:31.170-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463913.6941996,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:13:40.244-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463608444312018, 0 groups loaded\n2026-12-28T07:18:04.246-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:18:04.246-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463915.2654245,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:13:55.411-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623608610088, 0 groups loaded\n2026-12-28T07:17:59.499-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:17:59.499-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node1 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463922.0900548,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462884828644861, 0 groups loaded\n2026-12-28T07:06:14.709-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:14.710-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n2026-12-28T07:13:53.092-0600 7a285d8296c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463621281259057, 0 groups loaded\n2026-12-28T07:18:32.376-0600 7a285d8296c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:18:32.376-0600 7a285d8296c0  1 replicavault: groups: census read 523067 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node2 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463923.9007802,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462882822706626, 0 groups loaded\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:09.890-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n2026-12-28T07:13:55.431-0600 7528e69ea6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623597978837, 0 groups loaded\n2026-12-28T07:18:31.170-0600 7528e69ea6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:18:31.170-0600 7528e69ea6c0  1 replicavault: groups: census read 515338 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node3 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463925.8084176,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462892308577605, 0 groups loaded\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:06:08.151-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n2026-12-28T07:13:40.244-0600 76fb725286c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463608444312018, 0 groups loaded\n2026-12-28T07:18:04.246-0600 76fb725286c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:18:04.246-0600 76fb725286c0  1 replicavault: groups: census read 493063 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -n -o BatchMode=yes root@node4 . /usr/local/lib/rv-env; grep -ahvE 'replicavault: (vaulted|retained) pool=' /var/log/ceph/ceph-osd.*.log | grep -aE 'counted per|census read|census of pool' | tail -400",
+   "rc": 0,
+   "t": 1798463927.3528621,
+   "tail": "unted per rbd, w 3600 s, since vt 1798462889460951629, 0 groups loaded\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:05:45.219-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n2026-12-28T07:13:55.411-0600 7f260e68e6c0  1 replicavault: groups: pool 3 counted per rbd, w 3600 s, since vt 1798463623608610088, 0 groups loaded\n2026-12-28T07:17:59.499-0600 7f260e68e6c0  1 replicavault: groups: census of pool 3: 1001 groups\n2026-12-28T07:17:59.499-0600 7f260e68e6c0  1 replicavault: groups: census read 468532 objects\n"
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node1 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798463927.7329466,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node2 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798463928.1180928,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node3 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798463928.5204687,
+   "tail": ""
+  },
+  {
+   "cmd": "sudo -u vlad777 -H ssh -o BatchMode=yes root@node4 cat > /etc/ceph/.p.new && chown root:root /etc/ceph/.p.new && chmod 644 /etc/ceph/.p.new && mv /etc/ceph/.p.new /etc/ceph/replicavault-policy.conf",
+   "rc": 0,
+   "t": 1798463928.9180791,
+   "tail": ""
+  }
+ ],
+ "dir": "/build/p5/results/census",
+ "experiment": "P5-census",
+ "policies": [
+  [
+   1798461884.997656,
+   "[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.9\n\n[default]\nwindows = 2h 2h 0\n"
+  ],
+  [
+   1798462496.206619,
+   "[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.9\n\n[default]\nwindows = 2h 2h 0\n\n[pool 3]\nwindows = 2h 2h 0\ngroup = rbd\nmode = dynamic\nw = 1h\nhistory = 3d\nk = 30\nfloor = 0.1%\nincident = 14d\ncap = 200G\n"
+  ],
+  [
+   1798462822.8708718,
+   "[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.9\n\n[default]\nwindows = 2h 2h 0\n"
+  ],
+  [
+   1798462886.8187203,
+   "[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.9\n\n[default]\nwindows = 2h 2h 0\n\n[pool 3]\nwindows = 2h 2h 0\ngroup = rbd\nmode = dynamic\nw = 1h\nhistory = 3d\nk = 30\nfloor = 0.1%\nincident = 14d\ncap = 200G\n"
+  ],
+  [
+   1798463180.4520564,
+   "[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.9\n\n[default]\nwindows = 2h 2h 0\n"
+  ],
+  [
+   1798463613.1807878,
+   "[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.9\n\n[default]\nwindows = 2h 2h 0\n\n[pool 3]\nwindows = 2h 2h 0\ngroup = rbd\nmode = dynamic\nw = 1h\nhistory = 3d\nk = 30\nfloor = 0.1%\nincident = 14d\ncap = 200G\n"
+  ],
+  [
+   1798463928.918089,
+   "[global]\nversion = 1\nfreeze = false\nvault_warn_ratio = 0.9\n\n[default]\nwindows = 2h 2h 0\n"
+  ]
+ ],
+ "rounds": [
+  {
+   "census": {
+    "iops": 7320.361652,
+    "lat": {
+     "max": 100.325456,
+     "mean": 4.355542895703,
+     "p50": 4.079616,
+     "p99": 8.454144,
+     "p99.9": 26.083328
+    },
+    "t0": 1798462554.411084,
+    "t1": 1798462705.5754025
+   },
+   "census_log": {
+    "node1": {
+     "end": 1798462813.665,
+     "objects": 523067,
+     "seconds": 278.24900007247925,
+     "start": 1798462535.416
+    },
+    "node2": {
+     "end": 1798462814.424,
+     "objects": 515338,
+     "seconds": 276.1419999599457,
+     "start": 1798462538.282
+    },
+    "node3": {
+     "end": 1798462763.231,
+     "objects": 493063,
+     "seconds": 263.11299991607666,
+     "start": 1798462500.118
+    },
+    "node4": {
+     "end": 1798462768.107,
+     "objects": 468532,
+     "seconds": 248.86500000953674,
+     "start": 1798462519.242
+    }
+   },
+   "covered": true,
+   "fixed": {
+    "iops": 5280.288321,
+    "lat": {
+     "max": 94.639713,
+     "mean": 6.040280429801999,
+     "p50": 4.816896,
+     "p99": 19.00544,
+     "p99.9": 32.374784
+    },
+    "t0": 1798462323.7854435,
+    "t1": 1798462475.0251157
+   },
+   "objects": 1000000,
+   "round": 1
+  },
+  {
+   "census": {
+    "iops": 7337.00815,
+    "lat": {
+     "max": 91.672095,
+     "mean": 4.344536582827,
+     "p50": 4.079616,
+     "p99": 8.290304,
+     "p99.9": 24.24832
+    },
+    "t0": 1798462921.51447,
+    "t1": 1798463072.6710074
+   },
+   "census_log": {
+    "node1": {
+     "end": 1798463174.71,
+     "objects": 523067,
+     "seconds": 278.81700015068054,
+     "start": 1798462895.893
+    },
+    "node2": {
+     "end": 1798463169.89,
+     "objects": 515338,
+     "seconds": 275.99500012397766,
+     "start": 1798462893.895
+    },
+    "node3": {
+     "end": 1798463168.151,
+     "objects": 493063,
+     "seconds": 264.7739999294281,
+     "start": 1798462903.377
+    },
+    "node4": {
+     "end": 1798463145.219,
+     "objects": 468532,
+     "seconds": 244.7020001411438,
+     "start": 1798462900.517
+    }
+   },
+   "covered": true,
+   "fixed": {
+    "iops": 3310.568374,
+    "lat": {
+     "max": 180.681822,
+     "mean": 9.645430279446,
+     "p50": 8.02816,
+     "p99": 29.4912,
+     "p99.9": 47.972352
+    },
+    "t0": 1798463256.3080087,
+    "t1": 1798463407.484871
+   },
+   "objects": 1000000,
+   "round": 2
+  },
+  {
+   "census": {
+    "iops": 7246.608446,
+    "lat": {
+     "max": 90.712571,
+     "mean": 4.398300840071,
+     "p50": 4.112384,
+     "p99": 9.240576,
+     "p99.9": 22.9376
+    },
+    "t0": 1798463654.898719,
+    "t1": 1798463806.0532038
+   },
+   "census_log": {
+    "node1": {
+     "end": 1798463912.376,
+     "objects": 523067,
+     "seconds": 279.28399991989136,
+     "start": 1798463633.092
+    },
+    "node2": {
+     "end": 1798463911.17,
+     "objects": 515338,
+     "seconds": 275.739000082016,
+     "start": 1798463635.431
+    },
+    "node3": {
+     "end": 1798463884.246,
+     "objects": 493063,
+     "seconds": 264.0020000934601,
+     "start": 1798463620.244
+    },
+    "node4": {
+     "end": 1798463879.499,
+     "objects": 468532,
+     "seconds": 244.0880000591278,
+     "start": 1798463635.411
+    }
+   },
+   "covered": true,
+   "fixed": {
+    "iops": 3900.078331,
+    "lat": {
+     "max": 161.85775,
+     "mean": 8.186515548501,
+     "p50": 6.782976,
+     "p99": 24.772608,
+     "p99.9": 49.020928
+    },
+    "t0": 1798463440.80401,
+    "t1": 1798463591.97535
+   },
+   "objects": 1000000,
+   "round": 3
+  }
+ ],
+ "smoke": false,
+ "started": 1798461737.4548683,
+ "timeline": [
+  {
+   "event": "torn_down",
+   "fsid": "ae122e20-7bf3-4454-a3a5-1bab2aaf61ab",
+   "t": 1798461799.362515
+  },
+  {
+   "build": "dyn",
+   "event": "cluster_created",
+   "fsid": "6f8a7071-c430-4963-aec3-25260cb2ff04",
+   "t": 1798461859.9499524
+  },
+  {
+   "event": "filled",
+   "objects": 1000000,
+   "seconds": 148,
+   "t": 1798462231.0581627
+  },
+  {
+   "census_s": [
+    278,
+    276,
+    263,
+    249
+   ],
+   "covered": true,
+   "event": "round",
+   "iops": [
+    5280,
+    7320
+   ],
+   "k": 1,
+   "n": 1000000,
+   "objects": [
+    523067,
+    515338,
+    493063,
+    468532
+   ],
+   "p99": [
+    19.00544,
+    8.454144
+   ],
+   "t": 1798462867.871117
+  },
+  {
+   "census_s": [
+    279,
+    276,
+    265,
+    245
+   ],
+   "covered": true,
+   "event": "round",
+   "iops": [
+    3311,
+    7337
+   ],
+   "k": 2,
+   "n": 1000000,
+   "objects": [
+    523067,
+    515338,
+    493063,
+    468532
+   ],
+   "p99": [
+    29.4912,
+    8.290304
+   ],
+   "t": 1798463412.4667425
+  },
+  {
+   "census_s": [
+    279,
+    276,
+    264,
+    244
+   ],
+   "covered": true,
+   "event": "round",
+   "iops": [
+    3900,
+    7247
+   ],
+   "k": 3,
+   "n": 1000000,
+   "objects": [
+    523067,
+    515338,
+    493063,
+    468532
+   ],
+   "p99": [
+    24.772608,
+    9.240576
+   ],
+   "t": 1798463973.9183311
+  }
+ ]
+}
