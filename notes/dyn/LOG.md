@@ -415,3 +415,11 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 - Census at 1 M objects (5 rounds, all covered, reclaimer idle in every comparison run): 228 to 283 s per OSD, client IOPS census/none median 0.99.
 - Census at 4 M: stopped in round 4, entries fell due after 2 h and their release kept the reclaimer busy; round 3's comparison run was already disturbed on one OSD. Kept as `census-attempt2`; the 4 M part is repeated with 24 h windows.
 - d01 trial run started.
+
+## 2026-12-28, 19:10 — d01 trial failed by its own settings; real run started
+
+- The trial's policy had `history` = 12 x `w`; the parser wants at least 24 (`src/os/RVPolicy.cc:472`, verified). Every OSD refused it and released nothing (fail closed, as designed), so no trigger and no release: three checks failed on all three images. Nothing left early, all restores exact, deep fsck clean on four OSDs. Record: `results/dyn/phase5/d01-trial/`.
+- The trial tested the attack, probes, restores and judge, **not** triggers or releases. The real run (4 h / 10 min = 24) is valid; the driver now stops if an OSD refuses the policy or counts no pool.
+- The probe before the end of the incident window starts 60 min ahead instead of 15 (protocol, same date).
+- Old OSD logs on node1 to node4 compressed, none deleted.
+- Started: real d01, then the census at 4 M objects.

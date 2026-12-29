@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Phase 5, d01 on config B: three images, one in each of three aged pools, each encrypted in full.
-  run.sh d01.py run DIR [--smoke]     run.sh d01.py judge DIR
+  run.sh d01.py run DIR [--smoke]     run.sh d01.py judge DIR   (resume DIR --smoke)
 The scenario, its checks and its verdict are scripts/dyn/d0102.py and dynlib.py, unchanged but for
 the replacements listed in PATCH (each must match exactly) and the functions below that reach the
 OSDs over ssh instead of on this host. Scaled: w 10 min, L 4 h, windows 1 h, incident 4 h; the
@@ -13,7 +13,8 @@ assert open("/var/emulab/boot/nickname").read().strip() == "node0.vlad777-332410
 B = "/data/dyn"                       # a shim: bin and lib of the installed build (run_d01.sh)
 os.environ.update(CEPH_BUILD=B, CEPH_CONF="/etc/ceph/ceph.conf")
 sys.path[:0] = [HERE]
-W, L, T1, WINC = (120, 1440, 1800, 3600) if SMOKE else (600, 14400, 3600, 14400)
+W, L, T1, WINC = (120, 2880, 1800, 3600) if SMOKE else (600, 14400, 3600, 14400)
+assert L % W == 0 and L // W >= 24     # RVPolicy.cc:472; the first trial had 12 and every OSD refused the policy
 PATCH = {
     "dynlib.py": [("W, L, T1, WINC, BOUND = 360, 8640, 600, 3600, 600", "W, L, T1, WINC, BOUND = %d, %d, %d, %d, 600" % (W, L, T1, WINC), 1),
                   ('"windows": "10m 10m 0"', '"windows": "%dm %dm 0"' % (T1 // 60, T1 // 60), 1),
@@ -42,6 +43,8 @@ def load(name, before=None):
 import overhead as ov  # noqa: E402
 from overhead import on, e1, HOSTS  # noqa: E402
 if "run" in sys.argv[1:2]:
+    # d0102.Trace takes the krbd major from /proc/devices before anything maps an image
+    subprocess.run(["modprobe", "rbd"], check=True)
     if len(sys.argv) < 3 or os.path.exists(sys.argv[2]):
         sys.exit("give a new directory")
     ov.RUN.update(dir=None)
@@ -124,6 +127,18 @@ def probe(tag, d, restore=None, sig="TERM", only=None, fsck=False, digests=None)
         D.ceph("osd", "unset", "noout")
 
 
+def policy_taken(d):
+    """every OSD counts the dynamic pools, and none has refused the policy since it was written"""
+    since = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(os.path.getmtime(d + "/policy-setup.conf") + 5))
+    for h in sorted({host(o) for o in D.osds()}):
+        t = on(h, "grep -h 'fail closed\\|counted per' /var/log/ceph/ceph-osd.*.log; true").stdout.splitlines()
+        bad = [l for l in t if "fail closed" in l and l[:19] > since]
+        n = sum("counted per" in l for l in t)
+        if bad or not n:
+            raise RuntimeError("%s: policy not in force (%d pools counted) %s" % (h, n, bad[-1:]))
+        D.log("policy in force on %s, %d pool lines" % (h, n))
+
+
 def nolib(*a, **k):
     raise RuntimeError("shell helper of the vstart cluster called: %s" % (a,))
 
@@ -175,12 +190,19 @@ def main():
     cmd, d = sys.argv[1], os.path.abspath(sys.argv[2])
     if cmd == "judge":
         return 0 if judge(d) else 1
-    S.setup(d, False)
+    if cmd == "resume":              # a trial whose attack did not start: its cluster and images as they are
+        assert SMOKE
+        for x in ("stop", "pause", "paused"):
+            if os.path.exists(d + "/bg/" + x):
+                os.unlink(d + "/bg/" + x)
+    else:
+        S.setup(d, False)
     st = json.load(open(d + "/state.json"))
     bg = subprocess.Popen([sys.executable, DYN_DIR + "/bg.py", d + "/bg"], stderr=open(d + "/bg/err", "a"))
     try:
         ready = st["filled"] + L + D.CENSUS + 2 * W
         while time.time() < ready:
+            policy_taken(d)
             D.log("aging: %.0f min left" % ((ready - time.time()) / 60))
             time.sleep(min(1800, max(1, ready - time.time())))
             if bg.poll() is not None:
@@ -189,7 +211,7 @@ def main():
         infos = []
         for n, (x, i) in enumerate(TARGETS, 1):
             p, sd = st["pools"][x], "%s/slot%d" % (d, n)
-            os.makedirs(sd)
+            os.makedirs(sd, exist_ok=cmd == "resume")
             infos.append((sd, {"n": n, "policy": st["policy"], "policy_fixed": st["policy_fixed"], "baseline": False, "targets": [
                 {"scenario": "d01", "pool": p["name"], "pid": p["id"], "image": i, "prefix": p["images"][i], "manifest": sd + "/before-d01.jsonl"}]}))
         cur = {t["pool"] + "/" + t["image"] for _, f in infos for t in f["targets"]}
@@ -223,7 +245,8 @@ def main():
         probe("pre", c, res(8))
         D.wait_vt({o: v + T1 + D.BOUND + 120 for o, v in v1.items()}, "the fixed windows and the release bound")
         probe("fixed", c, res())
-        D.wait_vt({o: v + WINC - 900 for o, v in v0.items()}, "the end of the incident window, less 15 min")
+        lead = 900 if SMOKE else 3600       # the four OSDs are probed in turn, about 10 min each: the last one must still be inside the window
+        D.wait_vt({o: v + WINC - lead for o, v in v0.items()}, "the end of the incident window, less %d min" % (lead // 60))
         probe("preinc", c)
         D.wait_vt({o: v + WINC + D.BOUND + 120 for o, v in v1.items()}, "the incident window and the release bound")
         probe("incident", c, fsck=True)
