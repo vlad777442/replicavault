@@ -246,3 +246,7 @@ Estimates, not measurements. They assume one cluster running around the clock wi
 - **Backlog on config A (E2, `8fa1b44`):** up to 1.09 million overdue objects on one OSD, about 11 h to drain. They are released late, never early.
 - **C3 is narrowed:** the window bounds the vault only while entries come due no faster than they are released: about 27 objects/s per OSD at the current throttle (30 objects, then 1 s).
 - **Overhead of full RV is not bounded with `rv-noow`,** whose vault is smaller. Report also `rv-nodefer` against `vanilla-nodefer`: 89 % on random write, 98 % on the mix, 91 % on deletes. That gap includes every ReplicaVault cost, not only scanning.
+
+**2026-12-29, two details of the build change (Vlad: "proceed with recommended"), replacing "on `3b5dd4b`" above.**
+- The fix is built on `8fa1b44`, without the dynamic-window code, so it is the only change from config A's build.
+- The confirmation runs of E1 campaigns 1–3 use config A's disk layout, before the SSDs are preconditioned for config B, so they compare directly with the earlier E1 runs.
