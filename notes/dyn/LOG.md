@@ -458,3 +458,7 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 
 - E2's logs show a large release backlog on config A (up to 1.09 M entries due on one OSD), set by the throttle, not by rescans. Client cost of passes there is small. Design note §8.
 - Recommendation changed: step 1 only, decided before the evaluation's config B; config A stays as measured. Waiting for Vlad.
+
+## 2026-12-29 — step 1 approved by Vlad; criteria drafted. STOP for review
+
+- `notes/dyn/rp-criteria-draft.md`: a startup option, off by default, on a new branch from `8fa1b44`. To be frozen as `RP_CRITERIA.md` after Vlad's review, before any code.
