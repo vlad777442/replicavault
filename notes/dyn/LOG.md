@@ -428,3 +428,10 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 
 - Asked for by the simulation session, which says Vlad agreed there. Decision 7 is closed: `sim/SIM_REPORT.md` §6.4 (`origin/sim`, `8ce1540b`) has 10-min epochs and one judgment per OSD. The 60-min figures (82–98 % caught, 8–9 % extended) are replaced in §5, §7 and §8. No code, script, result or criterion changed.
 - Left as they were: the dilution figures in §6 of the report, which were not rerun and are now labelled so in §5.
+
+## 2026-12-29, 04:52 — Phase 5 d01: passed on all three images
+
+- `results/dyn/phase5/d01/` (release build `3b5dd4b`, four hosts, w 10 min, L 4 h, windows 1 h, incident 4 h, 600 s epochs). Every check passed on the three images; nothing early, nothing late over all pools; deep fsck clean on four OSDs.
+- Each attack rewrote one 4 GiB image in 42 to 43 s. The image triggered on all four OSDs 0.4 to 9.5 s after the client's writes crossed the threshold; none of the other 33 images did.
+- After the fixed windows all 1,814 copies were there and each image restored exactly from either holder alone. After the incident window none was left.
+- Scaled time, and three images on one cluster, not three independent runs. The census at 4 M objects is running.
