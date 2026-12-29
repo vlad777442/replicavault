@@ -8,7 +8,7 @@ Run on node0: sudo -E env PATH PYTHONPATH LD_LIBRARY_PATH python3 e4.py --run NA
   --smoke     2 GiB images, short trace and intervals: tests the driver, not a measurement
 
 Every pool holds one RBD image, gets the same trace (e4trace.py) from the same t0, and has the PG
-placement of bench-rbd in E2's layout.json, so settings do not differ by placement. History kept by
+placement of bench-rbd in E3's layout.json, so settings do not differ by placement. History kept by
 B1 and B3 covers RV's 2 h window, and at least one checkpoint.
 samples.jsonl, every minute: per OSD and pool the store's own statfs (pool -1 is the meta pool: the
 vault, and the OSD's metadata), ceph df, and node5's ceph df. A run is valid if no operation failed,
@@ -28,7 +28,7 @@ import e2  # noqa: E402
 import e3  # noqa: E402
 from e2 import e1, ev, sh, cj, RUN, CEPH, BASE  # noqa: E402
 
-LAYOUT = os.path.join(e1.REPO, "results/eval/e2/A/layout.json")
+LAYOUT = os.path.join(e1.REPO, "results/eval/e3/A/layout.json")   # made without RGW and CephFS pools, as here
 TRACE = os.path.join(HERE, "e4trace.py")
 UNIT, IMG, HORIZON, MAX_LATE = "e4-b1", "img", 7200, 5.0
 RV = {"rv-sym": ("rv-full-wallep", "policy-default.conf", 600), "rv-asym": ("rv-full-wallep", "policy-e4-asym.conf", 600),

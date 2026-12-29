@@ -26,6 +26,6 @@ About 62 h. The approved draft had runs 2 and 3 on one cluster, and said they wo
 
 **Also fixed before any run** (`bench/e4.py`)
 - History kept by B1 and B3 covers RV's 2 h window, at least one checkpoint: 12, 8, 2 snapshots (10 min, 15 min, 1 h); B3 8, 2, 1 (15 min, 1 h, 24 h).
-- Every E4 pool gets the PG placement of `bench-rbd` in E2's `layout.json`, so settings do not differ by placement.
+- Every E4 pool gets the PG placement of `bench-rbd` in E3's `layout.json` (E2's needs the RGW and CephFS pools, which E4 does not create), so settings do not differ by placement.
 - Sampled every minute: each OSD's own per-pool space figures, `ceph df`, and node5's `ceph df`. For the busiest OSD, RV's figure is its pool plus the meta pool; the others' is their pool.
 - RV runs: 7 h of trace (the first hour not reported), then no writes for the window, one epoch and 15 min. At the end the stopped OSDs are scanned for entries left. Vanilla: 25 h of trace.
