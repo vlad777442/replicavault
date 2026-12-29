@@ -215,6 +215,8 @@ def main():
         e3.install_policy(policy)
     ref = json.load(open(LAYOUT))["acting"]
     acting = {k.split(".")[1]: v for k, v in ref.items() if k.startswith("bench-rbd.")}
+    if not rv:                                     # 10 pools of 128 PGs, 3 copies: about 480 PGs per OSD
+        sh([CEPH, "config", "set", "global", "mon_max_pg_per_osd", "600"])
     ids = {p: make_pool(p, acting) for p in pools}
     time.sleep(10)
     e1.wait_clean()
