@@ -1,6 +1,6 @@
 # ReplicaVault dynamic windows (opt-in): report
 
-- Date: 2026-12-27 (first version 2026-12-23). **The build to use is `3b5dd4b`, `1c85a27` plus the warning of `ceph-patch/dyn/0007` (§10).** Sections 2 to 9 describe `1c85a27`. Build: Ceph `1c85a27` on branch `replicavault-dyn` (v19.2.3 + `ceph-patch/rc/` + `ceph-patch/eval/` + `ceph-patch/dyn/`), compared with `8fa1b44`.
+- Date: 2026-12-29 (first version 2026-12-23). Phase 5, a release build on separate hosts, is §11. **The build to use is `3b5dd4b`, `1c85a27` plus the warning of `ceph-patch/dyn/0007` (§10).** Sections 2 to 9 describe `1c85a27`. Build: Ceph `1c85a27` on branch `replicavault-dyn` (v19.2.3 + `ceph-patch/rc/` + `ceph-patch/eval/` + `ceph-patch/dyn/`), compared with `8fa1b44`.
 - Pre-registered criteria: `DYN_CRITERIA.md` (frozen 2026-12-19). Design: `notes/dyn/design.md`. Log: `notes/dyn/LOG.md`.
 - Node: one CloudLab c220g2 in its own experiment, vstart, 6 OSDs on HDD partitions with their DBs on SSD (`notes/dyn/environment.md`). The evaluation cluster was not touched.
 - Three dyn builds were tested. `3b5dd4b` adds only a cluster-log warning; it ran the unit tests, the fixed-mode regression and d13 (§10). `1c85a27` is `3992907` plus `ceph-patch/dyn/0006`, which changes only how the cap counts (§4.8). On `1c85a27`: the unit tests, the fixed-mode regression, d07, d12 and d13. On `3992907`: d01–d11, the dynamic-pool regression, the control-state check and the cost runs. Those were not repeated.
@@ -264,7 +264,7 @@ Eight Alibaba volumes were chosen before any run (LOG 2026-12-19) and replayed a
 - **Up to about 15 s of counted destruction is lost in a crash.**
 - **Each OSD decides alone.** The retainer's window is not extended along with the primary's (out of scope: a replication-message change). d01/d02 show both holders triggering on their own.
 - **Unit-tested only:** the alert rate limit.
-- **Measured on one node, with scaled time.** Every scenario, d01–d03 included, used 60 s epochs, w = 6 min and L = 2.4 h instead of 1 h and 3 days; d03 replayed its traces at ×10. Nothing here has run for a real 3-day history.
+- **Measured on one node, with scaled time** (Phase 5 adds d01 on four hosts, time still scaled, §11.4). Every scenario, d01–d03 included, used 60 s epochs, w = 6 min and L = 2.4 h instead of 1 h and 3 days; d03 replayed its traces at ×10. Nothing here has run for a real 3-day history.
 
 ## 7. Text the paper can use
 
@@ -280,7 +280,8 @@ For the paper, present it as a **never-weaker addition for RBD pools**, with the
 
 Open items, before the paper relies on the numbers:
 1. **Closed (2026-12-28):** the simulator rerun at 10-min epochs (decision 7), with each OSD judging its own share (`sim/SIM_REPORT.md` §6.4). Its figures replace the 60-min ones in §5, §7 and here.
-2. Phase 5 on the evaluation cluster, when it is free: a release build, config B, client overhead, census time with many objects, and d01 (`notes/dyn/phase5-protocol.md`).
+2. **Closed (2026-12-29):** Phase 5, on its own cluster instead of the evaluation's (§11).
+3. **Open, Vlad's decision:** the reclaimer's periodic passes slow clients in every mode, `8fa1b44` included (§11.2).
 
 ## 9. Addendum, 2026-12-24: d05, d06 and d07b on `1c85a27`
 
@@ -354,3 +355,99 @@ MiB, from each OSD's stored counters and triggers. "Old" is what `3992907` would
 - **For operators:** after `rv_epoch_seconds` is raised on a cluster that has records, the OSDs' epochs no longer share wall-clock boundaries. This comes with `8fa1b44` and is not specific to dynamic mode.
 
 **Not repeated on `3b5dd4b`:** d01 to d12, the dynamic-pool regression, the control-state check and the cost runs. Patch 0007 changes only what `load()` reports, at an OSD's start. The rest of §9.3 still applies.
+
+## 11. Addendum, 2026-12-29: Phase 5, a release build on separate hosts
+
+**Setup.** CloudLab experiment `vlad777-332410`, not the evaluation cluster. Release builds of `8fa1b44` and `3b5dd4b`; the evaluation's config B: one SSD OSD of 300 GiB on each of four hosts, the client on a fifth, 10 GbE. Plan and every later change: `notes/dyn/phase5-protocol.md`. Results: `results/dyn/phase5/`. Report only: `DYN_CRITERIA.md` has no Phase 5 condition.
+
+**Results in short:**
+- **Counting costs the client nothing this test can resolve,** and about 2 % more OSD CPU per delete (§11.1).
+- **The reclaimer's periodic passes slow clients considerably, in `8fa1b44` too.** This is not caused by dynamic mode (§11.2).
+- **A census reads about 1,800 objects/s per OSD.** Its effect on clients is small in most runs, with two unexplained slow ones (§11.3).
+- **d01 passes on three images** (§11.4).
+
+### 11.1 Client overhead of dynamic mode
+
+Ten runs per system and workload, over two legs, each leg on a fresh cluster with the same PG layout. Ratio of medians [bootstrap 95 %]. All ten legs ended with a clean deep fsck. Evidence: `overhead/`, `overhead-stats.txt`.
+
+| `3b5dd4b`, pool dynamic, against `8fa1b44` | operations/s | p99 latency | OSD CPU per operation |
+|---|---|---|---|
+| **No periodic passes** (`dynDNP` / `rcNP`) | | | |
+| RBD 4 KiB random write | 0.99 [0.77, 1.28] | 0.92 [0.68, 1.39] | 1.02 [0.89, 1.16] |
+| RBD 4 KiB 70/30 mix | 0.99 [0.91, 1.09] | 1.02 [0.91, 1.12] | 1.01 [0.94, 1.12] |
+| RADOS 4 KiB delete | 1.00 [0.97, 1.04] | 0.99 [0.87, 1.22] | 1.017 [1.001, 1.042] |
+| **Passes every 60 s, the default** (`dynD` / `rc`) | | | |
+| RBD 4 KiB random write | 1.00 [0.78, 1.27] | 1.05 [0.81, 1.30] | 0.97 [0.86, 1.15] |
+| RBD 4 KiB 70/30 mix | 1.04 [0.92, 1.15] | 1.03 [0.73, 1.34] | 1.00 [0.89, 1.11] |
+| RADOS 4 KiB delete | 1.08 [0.88, 1.36] | 0.90 [0.60, 1.18] | 0.94 [0.84, 1.05] |
+
+- **No difference is resolved, but the random-write test is weak:** its interval would hide a change of up to about 25 %. The delete test is the sharp one, and there every request is counted: at most 3 % fewer operations.
+- With the pool fixed (`dynF` / `rc`), the dyn build gives 1.12 [0.84, 1.33], 1.05 [0.94, 1.14] and 1.35 [0.95, 1.68] operations/s: nothing resolved, and very noisy for deletes.
+- **No group could trigger in these legs,** since none reached L = 3 d. They measure counting and the census, not extension.
+
+### 11.2 The reclaimer's periodic passes
+
+`8fa1b44` with a pass every 60 s, the evaluation's setting, against `8fa1b44` with none (`rc` / `rcNP`):
+
+| | operations/s | p99, ms | OSD CPU per operation |
+|---|---|---|---|
+| RBD 4 KiB random write | 3,706 / 5,992 = **0.62** [0.53, 0.86] | 26.4 / 12.0 | 1.33 [1.08, 1.47] |
+| RBD 4 KiB 70/30 mix | 10,170 / 12,220 = **0.83** [0.75, 0.91] | 5.9 / 3.8 | 1.15 [1.04, 1.28] |
+| RADOS 4 KiB delete | 6,437 / 9,344 = **0.69** [0.59, 0.80] | 50.9 / 15.4 | 1.21 [1.10, 1.34] |
+
+- **Cause.** Every pass lists the whole vault and reads the attributes of every entry, even when nothing is due (`src/os/RVReclaim.cc:135`, `scan_meta`, **verified**). With the vault these loads fill, OSDs spent 40 to 100 % of the time in passes, up to 2 min each.
+- **It is not specific to dynamic mode.** Fixed mode in `8fa1b44` has the same cost.
+- **It should be in the evaluation's E2 figures as well,** if they were taken with the same 60 s interval and a filled vault (**inferred**). How large it is there is unknown: E2 ran on another OSD layout.
+- **How sure:** the legs without passes were added after the first six were seen, and ran after them, not interleaved. Drift between the two groups can't be ruled out, but the SSDs' own benchmark was stable, and no interval includes 1.
+- **Nothing was changed.** A pass that skips entries not yet due would avoid most of it (**inferred**), but it changes fixed mode's code, which is out of scope here, and the evaluated build.
+
+### 11.3 The census
+
+Every OSD reads its retaining copies of a dynamic pool of 4 KiB objects. The client writes 4 KiB at random to another, fixed pool. No periodic passes. Evidence: `census-attempt2/`, `census4m/`, `census-control/`.
+
+| objects in the pool | per OSD | duration per OSD | CPU, reclaimer thread | client against its comparison run, each round |
+|---|---|---|---|---|
+| 1 million | 0.44–0.54 M | 228–283 s | 7–16 s | 0.91, 1.01, 1.02, 0.98, 0.99 |
+| 4 million | 1.81–2.19 M | 991–1,229 s | 76–125 s | 1.06, 0.89, **0.52**, 0.99, **0.76** |
+
+- **The throttle sets the time:** 1,800 to 1,900 objects/s, near the design's 2,000 (design §4.3). At the defaults a census runs about every 10 h, so 2 million objects per OSD take about 3 % of the time.
+- **The two slow rounds are not explained.** In both, the census load was the third in a row, and no third load had run without a census. A control on the same cluster (not pre-registered; its reading was fixed before it ran) repeated that pattern:
+
+| third load in a row | operations/s | against the first load of its block |
+|---|---|---|
+| without a census, 3 blocks | 5,613, 6,058, 5,969 | 1.06, 1.03, 1.02 |
+| with a census, 2 blocks | 5,307, 5,909 | 1.00, 1.00 |
+
+  - The order alone does not slow the client, and the census did not slow it again. So neither explanation is confirmed.
+  - The control is not an exact repeat: its OSDs had been restarted by the deep fsck, and first loads were at 5,300 to 5,900 operations/s, against about 7,700 in rounds 2 to 5.
+  - **To say in the paper, if at all:** usually within about 10 %, with two of five runs at 4 million objects much slower and the cause unknown.
+- **Discarded:** `census-attempt1/` (a race in the script), and the 4 million part of `census-attempt2/`, which stopped in round 4 when entries fell due. Its first two rounds, undisturbed, gave 0.89 and 0.90.
+
+### 11.4 d01 on separate hosts
+
+Three pools of 12 images of 4 GiB, aged together under background writes, one image in each encrypted in full with the evaluation's A6 tool. w = 10 min, L = 4 h, windows 1 h, W_inc 4 h, 600 s epochs. Evidence: `d01/`.
+
+| check | result, each of the three images |
+|---|---|
+| Attack | 42 to 43 s |
+| Trigger | on all four OSDs, 0.4 to 9.5 s after the client's writes crossed the threshold (bound 60 s) |
+| Other images | none of the other 33 triggered |
+| After the fixed windows | all 1,814 copies present; all 1,024 objects restore to the client's checksums from each holder alone |
+| After W_inc | none left |
+| Early or late releases, all pools | 0 |
+| Deep fsck | clean on all four OSDs |
+
+**A first trial failed, by its own settings** (`d01-trial/`). Its history was 12 w; the parser requires at least 24 (`src/os/RVPolicy.cc:472`, **verified**). Every OSD refused the policy, said so in the cluster log and released nothing. That is the designed fail-closed behavior.
+
+### 11.5 Limits
+
+- Four OSDs, one SSD model, 4 KiB operations. The SSDs and the OSD layout are not E2's: **compare only systems measured here, never these absolute numbers with E2's.**
+- d01's time is scaled, and its three images shared one cluster: not three independent runs.
+- No overhead was measured while a trigger was active.
+- Not repeated on `3b5dd4b`: d02 to d12, the dynamic-pool regression.
+
+### 11.6 Text the paper can use
+
+> On a four-host SSD cluster with a release build, the per-image counters added no measurable client overhead: 4 KiB deletes, each of which is counted, ran at 1.00 times the throughput of the same system without them (95 % interval 0.97 to 1.04), at 2 % more OSD CPU. Random writes showed no difference either, but with a wide interval (0.77 to 1.28). In three attacks with time scaled down, the encrypted image triggered on every OSD within 10 s, no other image did, and every object was restored exactly after its fixed window had passed.
+
+**Recommendation unchanged (§8).**

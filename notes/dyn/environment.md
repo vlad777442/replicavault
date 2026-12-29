@@ -69,3 +69,9 @@ sdc     447.1G    0 INTEL SSDSC2BB48
 - **State on 2026-12-26:** the cluster runs `3b5dd4b` (sha256 starts with b7109cfd718484a9) with `rv_epoch_seconds = 600`.
 - **A cluster that has run with 60 s epochs can't run the regression again.** An earlier version of this file said to set the length back to 600 first; that was wrong. Epoch numbers never go back, so after 60 s epochs they continue from wall time / 60 (`epoch_min`, `BlueStore.cc:19515-19521` at `3b5dd4b`, **verified** on all six OSDs), and the regression's scripts compute with wall time / 600. It needs a fresh cluster. `regress.sh` now refuses to start otherwise.
 - **Vlad said on 2026-12-24 that "it" is extended to 2026-12-31,** taken to be this node's experiment.
+
+## Phase 5 cluster (2026-12-27 to 2026-12-29)
+
+- Experiment `vlad777-332410`, six c220g2, node0 `c220g2-011302`, expires 2027-01-03 22:11. Details: `notes/dyn/phase5-protocol.md`. Not the evaluation cluster.
+- Written to: node0 `sdb` (`/build`), `sdc` of node1 to node4. Installed on node0 to node4: `/opt/ceph-rc-eval`, `/opt/ceph-dyn`, the `ceph` user, runtime packages. node5 untouched.
+- Last cluster on it: fsid `b43a3604-5b79-44b2-bfe8-c27c1dbaa62d` (`3b5dd4b`, no periodic passes). Raw results on node0 in `/build/p5`; d01's disk scans (about 340 MB, trial 2.4 GB) are only there and not in the repository.

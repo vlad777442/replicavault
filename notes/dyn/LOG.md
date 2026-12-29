@@ -440,3 +440,10 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 
 - `results/dyn/phase5/census4m/`: five rounds, every census covered its load, deep fsck clean. 991 to 1,229 s per OSD for 1.8 to 2.2 M objects (about 1,800/s, so the throttle sets the time); 76 to 125 s of CPU in the reclaimer thread.
 - Client against its comparison run: 1.06, 0.89, 0.52, 0.99, 0.76. The two low ones are both the third load in a row, and no third load ran without a census, so this can't be attributed yet. Control running (`census_ctl.py`, protocol of the same date), about 2.5 h.
+
+## 2026-12-29, 12:30 — Phase 5 done: DYN_REPORT.md §11. STOP
+
+- Control for the census at 4 M objects (`results/dyn/phase5/census-control/`, deep fsck clean): third loads without a census 1.06, 1.03, 1.02 of the first load of their block, with one 1.00 and 1.00. It reproduces neither explanation, so census4m's rounds 3 and 5 (0.52, 0.76) stay unexplained and are reported so.
+- Report: §11 (overhead, passes, census, d01, limits, paper text); §8's open item 2 closed, item 3 added.
+- **For Vlad to decide:** whether the reclaimer should skip entries that are not due yet. It changes fixed mode and the evaluated build. Until then the cost is only reported.
+- Phase 5 cluster: idle, census cluster still deployed (fsid `b43a3604-5b79-44b2-bfe8-c27c1dbaa62d`). Still there: the `dyn-phase5` key on its nodes and node0's root key on node1 to node4.
