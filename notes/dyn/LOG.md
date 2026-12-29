@@ -435,3 +435,8 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 - Each attack rewrote one 4 GiB image in 42 to 43 s. The image triggered on all four OSDs 0.4 to 9.5 s after the client's writes crossed the threshold; none of the other 33 images did.
 - After the fixed windows all 1,814 copies were there and each image restored exactly from either holder alone. After the incident window none was left.
 - Scaled time, and three images on one cluster, not three independent runs. The census at 4 M objects is running.
+
+## 2026-12-29, 08:30 — census at 4 M objects done; a control added
+
+- `results/dyn/phase5/census4m/`: five rounds, every census covered its load, deep fsck clean. 991 to 1,229 s per OSD for 1.8 to 2.2 M objects (about 1,800/s, so the throttle sets the time); 76 to 125 s of CPU in the reclaimer thread.
+- Client against its comparison run: 1.06, 0.89, 0.52, 0.99, 0.76. The two low ones are both the third load in a row, and no third load ran without a census, so this can't be attributed yet. Control running (`census_ctl.py`, protocol of the same date), about 2.5 h.
