@@ -10,17 +10,19 @@ Run on node0: sudo -E env PATH PYTHONPATH LD_LIBRARY_PATH python3 e4.py --run NA
 Every pool holds one RBD image, gets the same trace (e4trace.py) from the same t0, and has the PG
 placement of bench-rbd in E3's layout.json, so settings do not differ by placement. History kept by
 B1 and B3 covers RV's 2 h window, and at least one checkpoint.
-samples.jsonl, every minute: per OSD and pool the store's own statfs (pool -1 is the meta pool: the
+samples.jsonl.gz, every minute: per OSD and pool the store's own statfs (pool -1 is the meta pool: the
 vault, and the OSD's metadata), ceph df, and node5's ceph df. A run is valid if no operation failed,
 no trace fell more than 5 s behind, all 8 OSDs stayed up and the final deep fsck is clean.
 """
 import argparse
+import gzip
 import json
 import os
 import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -47,8 +49,9 @@ def make_pool(name, acting):
     sh([CEPH, "osd", "pool", "set", name, "pg_autoscale_mode", "off"])
     sh([CEPH, "osd", "pool", "application", "enable", name, "rbd"])
     pid = next(p["pool_id"] for p in cj("osd", "pool", "ls", "detail") if p["pool_name"] == name)
-    for ps, osds in acting.items():
-        sh([CEPH, "osd", "pg-upmap", "%d.%s" % (pid, ps)] + [str(o) for o in osds], quiet=True)
+    with ThreadPoolExecutor(8) as ex:
+        list(ex.map(lambda x: sh([CEPH, "osd", "pg-upmap", "%d.%s" % (pid, x[0])] + [str(o) for o in x[1]], quiet=True),
+                    acting.items()))
     sh([e1.RBD, "pool", "init", name])
     return pid
 
@@ -98,7 +101,7 @@ class Sampler(threading.Thread):
             except Exception as e:
                 self.errors += 1
                 s = {"t": t, "error": "%s: %s" % (type(e).__name__, str(e)[:300])}
-            with open(self.path, "a") as f:
+            with gzip.open(self.path, "at") as f:
                 f.write(json.dumps(s) + "\n")
             self.stop_ev.wait(max(1.0, self.every - (time.time() - t)))
 
@@ -131,7 +134,7 @@ def start_b3(intervals, timeout):
         sh(["bash", setup, "pool", p], user=True)
         sh(["bash", setup, "image", p + "/" + IMG, "%dm" % (iv // 60)], user=True)
         e1.node5("ceph osd pool create %s-hist 16 && ceph osd pool application enable %s-hist rbd" % (p, p))
-        sched.append({"image": p + "/" + IMG, "interval": iv, "keep": keep(iv), "hist_pool": p + "-hist"})
+        sched.append({"image": p + "/" + IMG, "interval": iv, "keep": keep(iv), "hist_pool": p + "-hist", "fine": True})
     conf = json.dumps({"rbd": sched, "rgw": [], "rados": [], "cephfs": []})
     e1.node5("echo '%s' > /root/b3-schedule.json" % conf)
     for p in intervals:
@@ -141,6 +144,10 @@ def start_b3(intervals, timeout):
                 raise RuntimeError("no rbd-mirror peer registered for " + p)
             time.sleep(5)
         sh([e1.RBD, "mirror", "image", "snapshot", p + "/" + IMG])
+        if intervals[p] >= 86400:                  # by default a daily snapshot comes at 00:00 UTC; here 24 h from now
+            sched_cmd, tgt = [e1.RBD, "mirror", "snapshot", "schedule"], ["--pool", p, "--image", IMG, "1440m"]
+            sh(sched_cmd + ["remove"] + tgt)
+            sh(sched_cmd + ["add"] + tgt + [time.strftime("%Y-%m-%dT%H:%M:00+00:00", time.gmtime())])
     e1.node5("systemctl start b3-scheduler")
     t0 = time.time()
     while {r["image"].split("/")[0] for r in checkpoints() if r.get("ok")} < set(intervals):
@@ -229,7 +236,7 @@ def main():
         raise RuntimeError("fill failed: %s" % str(out)[:600])
     ev("images_filled")
     e2.record()
-    smp = Sampler(os.path.join(a.out, "samples.jsonl"), ids, rv, not rv, 10 if a.smoke else 60)
+    smp = Sampler(os.path.join(a.out, "samples.jsonl.gz"), ids, rv, not rv, 10 if a.smoke else 60)
     smp.one()                                      # fails here, not hours later, if a figure is missing
     if not rv:
         start_b3(b3, 1200 if a.smoke else 4 * 3600)

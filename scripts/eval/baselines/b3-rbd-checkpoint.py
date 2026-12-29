@@ -6,7 +6,7 @@ when the primary image is deleted, and a mirrored image cannot be snapshotted, s
 completed sync is copied into a node5-owned image and snapshotted there
 (notes/eval/b3-verification.md). Only blocks that differ are written.
 
-  b3-rbd-checkpoint.py <pool>/<image> [--hist-pool b3hist] [--keep N] [--tries N]
+  b3-rbd-checkpoint.py <pool>/<image> [--hist-pool b3hist] [--keep N] [--fine] [--tries N]
 
 The image head is consistent only while no sync is running. rbd-mirror creates its snapshot
 before it writes data, so a copy counts only if the newest mirror snapshot is complete before
@@ -20,6 +20,9 @@ import json
 import subprocess
 import sys
 import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from itertools import islice
 
 import rados
 import rbd
@@ -74,11 +77,49 @@ def copy(src, dst):
     return h.hexdigest(), wrote
 
 
+def copy_fine(src, dst, sub=4096, workers=8):
+    """as copy(), but writes only the 4 KiB blocks that differ (adjacent ones together), so the
+    history grows by what changed, and reads several chunks at once"""
+    size, h, wrote = src.size(), hashlib.sha256(), 0
+    if dst.size() != size:
+        dst.resize(size)
+
+    def load(off):
+        n = min(BS, size - off)
+        return off, n, src.read(off, n), dst.read(off, n)
+    offs = iter(range(0, size, BS))
+    with ThreadPoolExecutor(workers) as ex:
+        q = deque(ex.submit(load, o) for o in islice(offs, 2 * workers))
+        while q:
+            off, n, a, b = q.popleft().result()
+            for o in islice(offs, 1):
+                q.append(ex.submit(load, o))
+            h.update(a)
+            if a == b:
+                continue
+            if not any(a):
+                dst.discard(off, n)
+                wrote += n
+                continue
+            start = None
+            for i in range(0, n + sub, sub):
+                if i < n and a[i:i + sub] != b[i:i + sub]:
+                    start = i if start is None else start
+                elif start is not None:
+                    end = min(i, n)
+                    dst.write(a[start:end], off + start)
+                    wrote += end - start
+                    start = None
+    dst.flush()
+    return h.hexdigest(), wrote
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("image")
     ap.add_argument("--hist-pool", default="b3hist")
     ap.add_argument("--keep", type=int, default=0, help="snapshots to keep (0: all)")
+    ap.add_argument("--fine", action="store_true", help="write only the 4 KiB blocks that differ (default: 4 MiB)")
     ap.add_argument("--tries", type=int, default=20)
     a = ap.parse_args()
     pool, name = a.image.split("/")
@@ -96,7 +137,7 @@ def main():
                 if before is None:
                     time.sleep(5)
                     continue
-                sha, wrote = copy(s, d)
+                sha, wrote = (copy_fine if a.fine else copy)(s, d)
                 # reopen: a fresh snapshot list
                 with rbd.Image(sio, name, read_only=True) as s2:
                     after = newest_sync(s2)
