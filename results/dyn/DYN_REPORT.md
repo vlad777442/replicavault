@@ -399,7 +399,7 @@ Ten runs per system and workload, over two legs, each leg on a fresh cluster wit
 - **It is not specific to dynamic mode.** Fixed mode in `8fa1b44` has the same cost.
 - **It should be in the evaluation's E2 figures as well,** if they were taken with the same 60 s interval and a filled vault (**inferred**). How large it is there is unknown: E2 ran on another OSD layout.
 - **How sure:** the legs without passes were added after the first six were seen, and ran after them, not interleaved. Drift between the two groups can't be ruled out, but the SSDs' own benchmark was stable, and no interval includes 1.
-- **Nothing was changed.** A pass that skips entries not yet due would avoid most of it (**inferred**), but it changes fixed mode's code, which is out of scope here, and the evaluated build.
+- **Nothing was changed.** In these legs nothing fell due, so running no pass at all would avoid it. A vault that is releasing needs more than that. Either changes fixed mode's code, which is out of scope here, and the evaluated build. Proposal: `notes/dyn/reclaimer-pass-design.md`.
 
 ### 11.3 The census
 

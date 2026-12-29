@@ -447,3 +447,9 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 - Report: §11 (overhead, passes, census, d01, limits, paper text); §8's open item 2 closed, item 3 added.
 - **For Vlad to decide:** whether the reclaimer should skip entries that are not due yet. It changes fixed mode and the evaluated build. Until then the cost is only reported.
 - Phase 5 cluster: idle, census cluster still deployed (fsid `b43a3604-5b79-44b2-bfe8-c27c1dbaa62d`). Still there: the `dyn-phase5` key on its nodes and node0's root key on node1 to node4.
+
+## 2026-12-29, afternoon — design note on the reclaimer's pass cost. STOP
+
+- `notes/dyn/reclaimer-pass-design.md`, asked for by Vlad. No code. Three faults: passes with nothing due (all that Phase 5 measured), a full rescan after every 10,000 releases, and passes back to back while single entries fall due.
+- Proposed: skip a pass when nothing can be due; finish a release list without rescanning. Cheaper scans only if a measurement asks for them.
+- Corrected: a run with passes off would not show what E2 pays, because due entries start passes whatever the interval. E2's existing OSD logs are the better source.
