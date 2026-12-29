@@ -238,15 +238,15 @@ Estimates, not measurements. They assume one cluster running around the clock wi
 
 **2026-12-29, the evaluated build changes before config B (Vlad). A deviation from `EVAL_CRITERIA.md`, change 1, which names `8fa1b44` as the system evaluated as RV.** Recorded before any config B result exists; the criteria file stays as committed and no threshold changes.
 - **Why:** each reclaimer pass reads every vault entry even when nothing is due. The dyn session measured the cost on SSD OSDs (`results/dyn/DYN_REPORT.md` 11.2 on `origin/dyn`). The need was seen in measurements of the system itself, on another cluster, and not in a comparison with a baseline.
-- **What:** the dyn session builds the fix on `3b5dd4b`, and sets the release throttle with it. Dynamic mode is off in every evaluation run. Commit, binary checksums and the throttle setting are to be entered here when the build arrives, before its first run.
-- **On the fixed build:** E1, E2 and E3 on config B, E5–E9, AB2, AB3. They wait for it. Before config B, one confirmation run each of E1 campaigns 1–3, to show that retention and restore still work.
+- **Base: `3b5dd4b` (Vlad, 2026-12-29), so that the paper has one build with the fix in both fixed and dynamic mode.** For a few hours the same day `8fa1b44` was chosen instead, on the evaluation session's recommendation; Vlad replaced that before any code was written.
+- **What differs from `8fa1b44`, two things:**
+  1. **The dynamic-window code, present but off.** `ceph-patch/dyn/0001`–`0007` on `origin/dyn` (`8fa1b44` to `3b5dd4b`). Every pool stays in fixed mode. The dyn session's evidence that fixed mode is unchanged is in `results/dyn/DYN_REPORT.md` 2 and 10 (unit tests, regression, no control objects on disk); it also reports a pass over 10,000 items as about 0.05 s slower than on `8fa1b44` (5.4). Its figures, not checked here.
+  2. **The reclaimer fix, on.** Being designed by the dyn session; no code yet. Its option is on in the config B profile.
+- **Config B profile:** `rv-full-wallep`'s settings, plus the fix's option on and the release throttle that comes with the build. The policy file has no `mode = dynamic`, so every pool is in fixed mode. Commit, binary checksums, option lines and throttle values are entered here when the build arrives, before its first run.
+- **On the fixed build:** E1, E2 and E3 on config B, E5–E9, AB2, AB3. They wait for it. Before config B, one confirmation run each of E1 campaigns 1–3, to show that retention and restore still work. They use config A's disk layout, before the SSDs are preconditioned, so they compare directly with the earlier E1 runs.
 - **On `8fa1b44`:** everything measured on config A so far, E4, AB4 and AB5 (after E4). Config A is not rerun. The report names the build of every result.
 
 **2026-12-29, what the report must say about release and overhead (Vlad).**
 - **Backlog on config A (E2, `8fa1b44`):** up to 1.09 million overdue objects on one OSD, about 11 h to drain. They are released late, never early.
 - **C3 is narrowed:** the window bounds the vault only while entries come due no faster than they are released: about 27 objects/s per OSD at the current throttle (30 objects, then 1 s).
 - **Overhead of full RV is not bounded with `rv-noow`,** whose vault is smaller. Report also `rv-nodefer` against `vanilla-nodefer`: 89 % on random write, 98 % on the mix, 91 % on deletes. That gap includes every ReplicaVault cost, not only scanning.
-
-**2026-12-29, two details of the build change (Vlad: "proceed with recommended"), replacing "on `3b5dd4b`" above.**
-- The fix is built on `8fa1b44`, without the dynamic-window code, so it is the only change from config A's build.
-- The confirmation runs of E1 campaigns 1–3 use config A's disk layout, before the SSDs are preconditioned for config B, so they compare directly with the earlier E1 runs.
