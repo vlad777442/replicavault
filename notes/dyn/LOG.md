@@ -453,3 +453,8 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 - `notes/dyn/reclaimer-pass-design.md`, asked for by Vlad. No code. Three faults: passes with nothing due (all that Phase 5 measured), a full rescan after every 10,000 releases, and passes back to back while single entries fall due.
 - Proposed: skip a pass when nothing can be due; finish a release list without rescanning. Cheaper scans only if a measurement asks for them.
 - Corrected: a run with passes off would not show what E2 pays, because due entries start passes whatever the interval. E2's existing OSD logs are the better source.
+
+## 2026-12-29 — the evaluation session's answer on passes
+
+- E2's logs show a large release backlog on config A (up to 1.09 M entries due on one OSD), set by the throttle, not by rescans. Client cost of passes there is small. Design note §8.
+- Recommendation changed: step 1 only, decided before the evaluation's config B; config A stays as measured. Waiting for Vlad.

@@ -123,3 +123,27 @@ A short criteria file of its own, frozen before the first line. Proposed content
 3. Decide on step 3 after measuring steps 1 and 2 on a vault that is releasing.
 
 **For Vlad to decide:** whether to build it at all, given what must be repeated; and whether it goes under the evaluated build (`8fa1b44`) or only under the dyn build. I recommend the evaluated build: otherwise the paper's overhead numbers don't benefit.
+
+## 8. Update, 2026-12-29: what E2's logs say
+
+Reported by the evaluation session from its existing logs (its figures, not checked by me). Config A: 8 OSDs on HDDs, 2 h windows, `8fa1b44`.
+
+| | `rv-full` | `rv-noow` |
+|---|---|---|
+| Most entries due at once, per OSD | 727,437 to 1,093,415 | 177,142 to 372,493 |
+| Passes that found more than 10,000 due | 26 to 28 of 30 to 32 | 26 or 27 of 27 to 29 |
+| Median time per pass of 10,000 | 365 to 384 s | 351 to 362 s |
+
+- **Fault B happens, but costs little there.** The throttle alone needs about 333 s per 10,000 (30 objects, then 1 s). Scan and commits are the other 20 to 50 s, at most about 13 %. So §3 was right that B occurs and step 2 would gain little on config A.
+- **The throttle is what lets the backlog grow:** about 27 objects/s per OSD. 1.09 million entries take about 11 h to drain, so entries stay hours past a 2 h window. They are late, never early.
+- **Config A shows at most a small cost:** `rv-noow` against vanilla is 1.03, 1.02 and 0.95 for random write, mix and delete. HDDs limit those runs. No step is visible when releases begin, but passes also ran before that, so the split does not isolate them.
+- **Flash is the exposed case** (**inferred**; Phase 5's cluster is config B's layout). The evaluation has not run config B yet.
+- **E4 should not build a backlog:** its trace makes 4 overwrites/s and 0.05 deletes/s per pool over 8 OSDs (`notes/eval/e4-protocol.md`, `origin/main`), about 1 entry/s per OSD (**inferred**).
+- **Repeating config A's vault legs** takes about 39 h and does not fit before those nodes expire (1 January, 10:09).
+
+**Recommendation, replacing §7:**
+1. **Keep config A as measured.** Decide before config B starts, when nothing there has to be repeated. The evaluation session suggests the same.
+2. **Build step 1 only.** It removes the whole cost Phase 5 measured. During a backlog, passes come every 6 min instead of every minute or two, so scanning takes a smaller share (13 % on config A).
+3. **Drop step 2,** unless E8 (release under load) on flash shows that rescans matter. Step 3 likewise. Step 2 is the only one that needs a new safety argument.
+4. **Look at the throttle separately.** RC design §4.5 meant 0.1 s for SSDs; the option's default is 1 s everywhere, and the evaluation's profiles set 1 s. It is a setting, not code. E8 is the place to measure it.
+5. If step 1 is not built, config B's figures must be reported with this cost and its cause.
