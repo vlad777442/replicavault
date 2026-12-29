@@ -179,7 +179,9 @@ No option and no Ceph command was added. Differences:
 
 ## 5. Report-only results, next to the simulator's predictions
 
-The simulator's figures are simulation results with 60-min epochs on Alibaba (`sim/SIM_REPORT.md` §6.2, branch `sim`). It was not rerun at 10-min epochs; decision 7 stays open (LOG 2026-12-19). The scenarios here use 8 volumes and scaled time, so every comparison below is rough.
+The simulator's figures in this section are **simulation results** on 997 Alibaba volumes, with the rule as this build runs it: 10-min epochs, each OSD judging only its own share of an image (`sim/SIM_REPORT.md` §6.4, branch `sim`, `8ce1540b`). This closes decision 7 (LOG 2026-12-19). Pairs are the simulator's two bounds, `warm` / `upper`: images as small as the trace shows, or completely full. The scenarios here use 8 volumes, six OSDs and scaled time, so every comparison below is rough.
+
+Earlier versions of this report quoted 60-min epochs and one judgment per whole image (§6.2 there). Those figures were too good for this build: splitting an image over OSDs lowers the catch rate and extends far more images that were never attacked. The dilution figures in §6 still come from there; they were not rerun.
 
 ### 5.1 False triggers on a normal workload (d03)
 
@@ -192,7 +194,7 @@ Eight Alibaba volumes were chosen before any run (LOG 2026-12-19) and replayed a
 
 - **The young images measure the rule on images in steady use.** Each one's history is its own install and replay for one L before it became eligible.
   - The one trigger at L, volume 652 at about trace hour 57, is a real burst in the trace: 40 to 90 times its median per OSD. It is the kind of false trigger the simulator counts.
-  - 1 of 8 (12 %) compares with the simulator's **8.9 % / 7.5 %** of never-attacked volumes extended.
+  - 1 of 8 (12 %) compares with the simulator's **28 % / 8.6 %** of never-attacked images extended on at least one of 8 OSDs. On 100 OSDs it is **72 % / 21 %**: the smaller an OSD's share, the more often an ordinary burst crosses the floor.
 - **Eligibility is what keeps new images quiet.** At 0, every young image triggered on its first ordinary hour after the install, against a median of 0 (design §15, `notes/dyn/design.md:417`).
 - **The idle images' 8 of 8 is a real limit.** An image that was idle for L has a median of 0, so only the floor applies: the first hour that destroys more than 3 % of it triggers. An image that returns to use after 3 idle days can do the same. The scenario made all eight idle, so 8 of 8 says nothing about how often this happens in a fleet.
 
@@ -200,7 +202,7 @@ Eight Alibaba volumes were chosen before any run (LOG 2026-12-19) and replayed a
 
 - 1.5 % and 2.7 % of the image per w, for one L: **no trigger**, as expected.
 - Under fixed windows, nothing they destroyed was recoverable after T1.
-- The simulator: drip caught **9 % / 4 %**, and only through the base window.
+- The simulator, 10 % of the image per day, found after 14 days: every object saved in **5 % / 2 %** of cases on 8 OSDs and **5 % / 1 %** on 100. Some objects, but not all, are saved in a further 28 % / 1 % and 87 % / 41 %.
 - The rule runs per OSD on that OSD's share, so the effective threshold for an image with no history is a little under 3 %: 2.5 % crossed on one OSD of six in `ramp`.
 
 ### 5.3 Baseline poisoning and floor inflation (d10)
@@ -244,7 +246,7 @@ Eight Alibaba volumes were chosen before any run (LOG 2026-12-19) and replayed a
 - **A triggered group holds what the vault still had of its destruction within L before the trigger, plus everything after, for W_inc instead of T1/T2.**
   - In d01 that is one image's 1,814 copies (4 MiB each, 7.1 GiB across its holders) for 60 min instead of 10 (scaled).
   - At the defaults, 14 days instead of hours.
-- Every false trigger costs the same for its image. Over the fleet, the simulator puts rule (b) per image at **10–12 % of a fixed 14-day window**.
+- A false trigger costs the same for the share of the image on the OSD that raised it. Over the fleet, the simulator puts the vault at **11.6 % / 9.8 % of a fixed 14-day window's** on 8 OSDs and **14.4 % / 10.1 %** on 100. Many more images are extended than with one judgment per image, but each time only one small share.
 - The cap stops further grants per OSD and pool. It does not bound the total (§4.8).
 
 ## 6. Limits
@@ -268,16 +270,16 @@ Eight Alibaba volumes were chosen before any run (LOG 2026-12-19) and replayed a
 
 > **Dynamic windows.** An opt-in mode lengthens an image's retention when its destruction jumps relative to its own recent history. Each OSD counts, per RBD image, the pre-existing bytes destroyed by deletes and overwrites. When the last hour's destruction exceeds 30 times the image's median hour over the last 3 days (with a floor of 0.1 % of its live bytes), the OSD stores a trigger durably and retains that image's entries for an incident window (14 days by default) instead of the pool's fixed windows. This covers new entries and those of the last 3 days that are still in the vault; entries already released at their fixed windows are not recovered. The trigger and every parameter live only on the OSD and in a root-owned policy file. No Ceph command sets, clears or alters them, and only root clears a trigger. The mode only adds terms to the maximum that computes an entry's expiry, so it is never weaker than fixed windows: nothing expires earlier than it would under fixed mode, after crashes, policy changes or a saturated cap. A per-OSD, per-pool cap stops further extensions once the bytes granted reach it. It is checked once per pass, so the images that trigger together can exceed it by their combined backlog, and the deletion of a whole pool is exempt. An attacker who triggers decoy images first can exhaust the cap; later targets then get the fixed windows, as they would without the mode.
 >
-> On a six-OSD prototype with time scaled down (a 6-minute rate window and a 2.4-hour history), encrypting or deleting one image among twelve triggered that image on every OSD holding it within 17 s, and no other image. The attacked image restored exactly after its fixed windows had passed. On replayed Alibaba volumes, one of eight new images triggered, on a real burst in its trace, once it had a full history; all eight images that had been idle for a full history window triggered when they became active. When all twelve images were encrypted at once, a cap above the total kept all of them fully restorable; a cap of a third of it kept 42–48 % of every image and none whole. In simulation over the Alibaba traces, the rule catches 82–98 % of full encryptions and 80–99 % of image deletions, at 10–12 % of the capacity of a fixed 14-day window, while extending 8–9 % of volumes that are never attacked (simulation, 60-minute epochs). It does not catch slow destruction, destruction diluted across many images in one group, or an attack preceded by days of comparable destruction. Those need a fixed window as long as the detection delay. It gives no protection beyond the fixed windows to images younger than its history window.
+> On a six-OSD prototype with time scaled down (a 6-minute rate window and a 2.4-hour history), encrypting or deleting one image among twelve triggered that image on every OSD holding it within 17 s, and no other image. The attacked image restored exactly after its fixed windows had passed. On replayed Alibaba volumes, one of eight new images triggered, on a real burst in its trace, once it had a full history; all eight images that had been idle for a full history window triggered when they became active. When all twelve images were encrypted at once, a cap above the total kept all of them fully restorable; a cap of a third of it kept 42–48 % of every image and none whole. In simulation over the Alibaba traces, with 10-minute epochs, no cap, and each OSD judging only its own share of an image, the rule saves every object of a fully encrypted image in 66–99 % of attacks on 8 OSDs and 45–98 % on 100, and of a deleted image in 65–99 % and 44–98 %. The ranges reflect how full the images are assumed to be. The vault stays at 10–14 % of a fixed 14-day window's. Of the images that are never attacked, 9–28 % are extended on at least one of 8 OSDs, and 21–72 % on at least one of 100: the smaller an OSD's share of an image, the more often an ordinary burst triggers it. The rule does not catch slow destruction, destruction diluted across many images in one group, or an attack preceded by days of comparable destruction. Those need a fixed window as long as the detection delay. It gives no protection beyond the fixed windows to images younger than its history window.
 
 ## 8. Recommendation
 
-**Keep dynamic mode as built: opt-in, off by default, documented with the limits of §6.** It meets every gate condition on `3b5dd4b`, which adds the one detail that was missing, the cluster-log warning for an unreadable trigger record (§10). Vlad accepted this recommendation on 2026-12-22, with the corrections made in this version. The mode cannot make any entry expire earlier than fixed mode, and when unused it leaves no state on disk (§2.2). It costs about 0.05 s more per reclaimer pass over 10,000 items, and no client latency difference larger than the test's noise (§5.4). It catches the two attacks it was built for, a fast encryption and an image deletion, on the images it can judge, and it extends the copies that matter on both holders.
+**Keep dynamic mode as built: opt-in, off by default, documented with the limits of §6.** It meets every gate condition on `3b5dd4b`, which adds the one detail that was missing, the cluster-log warning for an unreadable trigger record (§10). Vlad accepted this recommendation on 2026-12-22, with the corrections made in this version. The mode cannot make any entry expire earlier than fixed mode, and when unused it leaves no state on disk (§2.2). It costs about 0.05 s more per reclaimer pass over 10,000 items, and no client latency difference larger than the test's noise (§5.4). It catches the two attacks it was built for, a fast encryption and an image deletion, on the images it can judge, and it extends the copies that matter on both holders. That is what the scenarios here show, on six OSDs. In simulation it saves every object of a fully encrypted image in 66 % / 99 % of attacks on 8 OSDs and 45 % / 98 % on 100, so on a large cluster an image may be saved only in part (§5).
 
-For the paper, present it as a **never-weaker addition for RBD pools**, with the simulator's catch rates labelled as simulation results. Do not present it as detection of slow or diluted destruction: fixed windows remain the guarantee, and dynamic mode only shortens the fixed window an operator needs for fast attacks.
+For the paper, present it as a **never-weaker addition for RBD pools**, with the simulator's catch rates labelled as simulation results, and its false extensions next to them: 28 % / 8.6 % of never-attacked images on 8 OSDs, 72 % / 21 % on 100. Do not present it as detection of slow or diluted destruction: fixed windows remain the guarantee, and dynamic mode only shortens the fixed window an operator needs for fast attacks.
 
-Two open items, before the paper relies on the numbers:
-1. The simulator rerun at 10-min epochs (decision 7). It is not done, so the catch rates stay at 60-min epochs.
+Open items, before the paper relies on the numbers:
+1. **Closed (2026-12-28):** the simulator rerun at 10-min epochs (decision 7), with each OSD judging its own share (`sim/SIM_REPORT.md` §6.4). Its figures replace the 60-min ones in §5, §7 and here.
 2. Phase 5 on the evaluation cluster, when it is free: a release build, config B, client overhead, census time with many objects, and d01 (`notes/dyn/phase5-protocol.md`).
 
 ## 9. Addendum, 2026-12-24: d05, d06 and d07b on `1c85a27`
