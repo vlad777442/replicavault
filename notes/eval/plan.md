@@ -235,3 +235,14 @@ Estimates, not measurements. They assume one cluster running around the clock wi
 **2026-12-08, E1 run sharing (Vlad, before any counted E1 run).**
 - B0, B1 and B2 are configured on the RV cluster (rc-eval, rv-full-wallep) and attacked in the same runs as RV and B3. Their restore paths never read the vault. One confirmation run per campaign on the vanilla build shows that B0's row does not depend on the build.
 - B3's three intervals (15 min, 1 h, 24 h) run in the same runs, each mirroring its own copy of the workload (separate pools, images, CephFS directory and bucket), so one incident hits all three. The 24 h point has 1 run (D5).
+
+**2026-12-29, the evaluated build changes before config B (Vlad). A deviation from `EVAL_CRITERIA.md`, change 1, which names `8fa1b44` as the system evaluated as RV.** Recorded before any config B result exists; the criteria file stays as committed and no threshold changes.
+- **Why:** each reclaimer pass reads every vault entry even when nothing is due. The dyn session measured the cost on SSD OSDs (`results/dyn/DYN_REPORT.md` 11.2 on `origin/dyn`). The need was seen in measurements of the system itself, on another cluster, and not in a comparison with a baseline.
+- **What:** the dyn session builds the fix on `3b5dd4b`, and sets the release throttle with it. Dynamic mode is off in every evaluation run. Commit, binary checksums and the throttle setting are to be entered here when the build arrives, before its first run.
+- **On the fixed build:** E1, E2 and E3 on config B, E5–E9, AB2, AB3. They wait for it. Before config B, one confirmation run each of E1 campaigns 1–3, to show that retention and restore still work.
+- **On `8fa1b44`:** everything measured on config A so far, E4, AB4 and AB5 (after E4). Config A is not rerun. The report names the build of every result.
+
+**2026-12-29, what the report must say about release and overhead (Vlad).**
+- **Backlog on config A (E2, `8fa1b44`):** up to 1.09 million overdue objects on one OSD, about 11 h to drain. They are released late, never early.
+- **C3 is narrowed:** the window bounds the vault only while entries come due no faster than they are released: about 27 objects/s per OSD at the current throttle (30 objects, then 1 s).
+- **Overhead of full RV is not bounded with `rv-noow`,** whose vault is smaller. Report also `rv-nodefer` against `vanilla-nodefer`: 89 % on random write, 98 % on the mix, 91 % on deletes. That gap includes every ReplicaVault cost, not only scanning.
