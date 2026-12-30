@@ -484,3 +484,9 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 - Ten planted bugs, all caught. One ("memory not freed") was missed at first; the test was extended and then caught it.
 - Two things in `RP_CRITERIA.md` are not worded exactly right. (1) Three test helpers write names no build writes, not one: `make_entry`, and `entry` and `record` of the dynamic tests. With the option on all three write real names; no check changed. (2) `T1 < T2` is refused by the policy parser, so that case is tested below the parser.
 - The "not before" memory takes about 43 bytes per entry, 43 MB per million; only entries that look due and are held are in it.
+
+## 2026-12-30 17:45 — rp02 with the option off; the sweep's smoke run
+
+- vstart, option off: **rp02 PASS** (131 min; 59,325 overwrites and 59,325 deletes under kills and restarts; nothing early, everything released within the bound, fsck clean). rp03 is running.
+- Phase 5 cluster, `sweep.py a --smoke`: the driver works, but its **control runs differ from each other**: up to 1.8 times in p99 (23.7 ms, then 8.5 ms), with release frozen in both. So the noise is not caused by releasing. The smoke run uses 45 s windows and a 5 GB image; the real one 285 s and 100 GB. No smoke number is used for the selection.
+- Added `sweep.py aa`: control runs only, at the real size and with the full backlog, twelve windows of 5 min, with the slowest operation of each second. It shows whether the 10 % rule for controls can be met as designed. The criteria stay as they are.

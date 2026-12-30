@@ -193,13 +193,15 @@ def left(e):
     return {h: sum(c[i] for _, c in RUN.get("filled", [])) - e.released(h, RUN["drained"], 1e12) for i, h in enumerate(HOSTS)} if t0 else dict.fromkeys(HOSTS, 0)
 
 
-def fio(w, secs, rate=None):
+def fio(w, secs, rate=None, log=None):
     """rate: operations/s in all"""
     rw = {"write": ["--rw=randwrite"], "mix": ["--rw=randrw", "--rwmixread=70"]}[w]
     r = [] if rate is None else ["--rate_iops=%d" % rate] if w == "write" else ["--rate_iops=%d,%d" % (rate * .7, rate * .3)]
     x = ["fio", "--name=" + w, "--ioengine=rbd", "--clientname=admin", "--pool=bench-rbd", "--rbdname=bench", "--bs=4k", "--iodepth=32",
          "--numjobs=1", "--direct=1", "--time_based", "--ramp_time=15", "--runtime=%d" % (secs - 15), "--randrepeat=0", "--unified_rw_reporting=1",
          "--lat_percentiles=1", "--clat_percentiles=0", "--percentile_list=50:99:99.9", "--output-format=json"] + rw + r
+    if log:
+        x += ["--write_lat_log=" + log, "--log_avg_msec=1000", "--log_max_value=1"]        # the slowest operation of each second
     t0 = time.time()
     out = sh(x, quiet=True, timeout=secs + 300).stdout
     j = json.loads(out[out.index("{"):])["jobs"][0]["mixed"]
@@ -321,6 +323,29 @@ def cmd_a(a):
                     RUN["triples"].append(dict(r, setting=s, round=k, repeat=True))
                     save()
     select()
+
+
+def cmd_aa(a):
+    """control runs only, on the real setup: how far two of them differ, and why. Nothing here enters the selection."""
+    setup_a(a)
+    e = Ev()
+    RUN["max"], RUN["aa"] = {}, []
+    setting(0.03, SET[0.03])
+    for w in ("write", "mix"):
+        fio(w, 180)
+        RUN["max"][w] = [fio(w, 135) for _ in range(3)]
+    RUN["rate"] = {w: 0.7 * st.median(x["iops"] for x in v) for w, v in RUN["max"].items()}
+    ev("rates", **{w: round(x) for w, x in RUN["rate"].items()})
+    drain(e)
+    fill(int(sum(int(min(30 / s, 950) * 360) for s in SET) * 2 * 1.15))
+    time.sleep(330)
+    for w in ("write", "mix"):
+        for k in range(6):
+            r = fio(w, 300, RUN["rate"][w], log="%s/aa-%s-%d" % (RUN["dir"], w, k))
+            RUN["aa"].append(dict(r, workload=w))
+            ev("aa", w=w, p50=round(r["p50"], 2), p99=round(r["p99"], 2), p999=round(r["p999"], 1), iops=round(r["iops"]), phase=round(r["begin"] % 600))
+            save()
+            time.sleep(35)
 
 
 def select():
@@ -562,7 +587,7 @@ def cmd_share(a):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["a", "b", "share"])
+    ap.add_argument("cmd", choices=["a", "aa", "b", "share"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--a")
     ap.add_argument("--settings", default="1.0,0.3,0.1,0.03")
@@ -574,7 +599,7 @@ def main():
     d = os.path.abspath(a.out)
     os.makedirs(d)
     RUN.update(dir=d, experiment="P5-sweep-" + a.cmd, args=vars(a), started=time.time())
-    {"a": cmd_a, "b": cmd_b, "share": cmd_share}[a.cmd](a)
+    {"a": cmd_a, "aa": cmd_aa, "b": cmd_b, "share": cmd_share}[a.cmd](a)
     o.sampler(False)
     for h in HOSTS:
         open("%s/trace-%s.txt" % (d, h), "w").write(on(h, "cat /root/rp.out").stdout)
