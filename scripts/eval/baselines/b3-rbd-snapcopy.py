@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""B3, RBD: copy the newest complete mirror snapshot into node5's own history image.
+"""B3, RBD: copy the newest completely synced state of a mirrored image into node5's own history.
 
 Replaces b3-rbd-checkpoint.py for large images (E4, 2026-12-30). That tool reads the whole image
 head and starts over when a sync arrives meanwhile; on 25 GiB images it fell behind a 15 min
@@ -7,17 +7,20 @@ interval although rbd-mirror did not.
 
   b3-rbd-snapcopy.py <pool>/<image> --hist-pool P [--keep N] [--full] [--verify]
 
-- Source: the newest complete mirror snapshot, opened by id. It does not change while a later
-  sync writes the head. rbd-mirror removes it only when the next sync is complete; the copy
-  checks at the end that it still exists, and otherwise starts again from the newer one.
+- Source. rbd-mirror creates its snapshot N before it writes sync N's data, and on node5 reading
+  at snapshot N gives the state BEFORE sync N (checked 2026-12-30: every object written by a
+  sync differs between the head and that sync's own snapshot). So the state of a complete sync N
+  is the snapshot that follows N, if there is one (complete or not), and otherwise the head. If
+  a sync begins while the head is read, the copy is repeated from the new snapshot, which holds
+  the same state and does not change; so a short interval cannot starve the copy.
 - Incremental: only objects that may have changed since the last copy are read and compared:
   head object modified since the time recorded by the last copy, or no head object. That time is
-  "now" if no later sync had begun when the last copy began, else the creation time of the
-  snapshot copied then (earlier than any later write). Clocks: the writer (rbd-mirror), the
+  the creation of the snapshot following the state copied then, or, if there was none, the time
+  at which that was seen; every later sync writes after it. Clocks: the writer (rbd-mirror), the
   snapshot times and this tool are all on node5.
 - Only 4 KiB blocks that differ are written. The base is recorded in the history image's
   metadata and cleared before the first write, so an interrupted copy is followed by a full one.
-- --verify: afterwards read both snapshots completely and compare their sha256.
+- --verify: afterwards read source and history completely and compare their sha256.
 
 Prints one JSON line. "restarts" counts the copies started again.
 """
@@ -131,8 +134,13 @@ def main():
                 time.sleep(5)
                 continue
             snap = done[-1]
-            # every write of a later sync comes after this time
-            nxt = seen - MARGIN if snaps[-1]["id"] == snap["id"] else snap["created"] - MARGIN
+            after = next((x for x in snaps if x["id"] > snap["id"]), None)
+            nxt = (after["created"] if after else seen) - MARGIN      # later syncs write after this
+
+            def valid():
+                """does the source still hold state `snap`?"""
+                ids = [x["id"] for x in mirror_snaps(sio, name)]
+                return after["id"] in ids if after else ids and ids[-1] == snap["id"]
             src_t = source_time(a.image, seen)
             if src_t is None:
                 print(json.dumps({"image": a.image, "error": "no fresh mirror status"}))
@@ -141,7 +149,8 @@ def main():
                 continue                           # the status may describe the later one
             t0 = time.time()
             with rbd.Image(sio, name, read_only=True) as s:
-                s.set_snap_by_id(snap["id"])
+                if after:
+                    s.set_snap_by_id(after["id"])
                 size = s.size()
                 if hist not in rbd.RBD().list(dio):
                     rbd.RBD().create(dio, hist, size, old_format=False, features=rbd.RBD_FEATURE_LAYERING)
@@ -158,24 +167,23 @@ def main():
                     try:
                         wrote = copy(s, d, size, objs)
                     except (rbd.ImageNotFound, rbd.IOError):
-                        if snap["id"] in [x["id"] for x in mirror_snaps(sio, name)]:
+                        if valid():
                             raise
                         continue
-                    if snap["id"] not in [x["id"] for x in mirror_snaps(sio, name)]:
-                        continue                   # removed during the copy: its reads cannot be trusted
+                    if not valid():
+                        continue                   # a sync began (head) or the snapshot is gone
                     sn = "src-%d" % src_t
                     if sn not in [x["name"] for x in d.list_snaps()]:
                         d.create_snap(sn)
                     d.metadata_set(KEY, json.dumps({"snap": snap["id"], "since": nxt}))
                     done_t = time.time()
                     out = {"image": a.image, "checkpoint": "%s/%s@%s" % (a.hist_pool, hist, sn), "source_time": src_t,
-                           "completed": done_t, "bytes_written": wrote, "copied_snap": snap["id"], "objects_read": len(objs),
+                           "completed": done_t, "bytes_written": wrote, "copied_snap": snap["id"], "read_from": after["id"] if after else "head", "objects_read": len(objs),
                            "full": not base or a.full, "copy_s": round(done_t - t0, 1), "restarts": restarts}
                     if a.verify:
                         with rbd.Image(dio, hist, snapshot=sn, read_only=True) as v:
                             x, y = sha(s, size), sha(v, size)
-                        kept = snap["id"] in [z["id"] for z in mirror_snaps(sio, name)]
-                        out.update(sha_source=x, sha_history=y, verified=(x == y) if kept else None)
+                        out.update(sha_source=x, sha_history=y, verified=(x == y) if valid() else None)
                     if a.keep:
                         for x in sorted(d.list_snaps(), key=lambda x: x["id"])[:-a.keep]:
                             d.remove_snap(x["name"])

@@ -40,6 +40,6 @@ About 62 h. The approved draft had runs 2 and 3 on one cluster, and said they wo
 
 ## Amendment, 2026-12-30: B3's 15 min and 1 h points of the first `vanilla` run are not used
 
-The history copy on node5 (my tool, not `rbd-mirror`) could not keep a 15 min interval on a 25 GiB image and held up the other copies (evidence in `notes/log.md`, 2026-12-30). The run's files are kept. Its unprotected and B1 pools stand. Proposed, not yet decided: copy each complete mirror snapshot by its id instead of the image head, one worker per image, and repeat the B3 pools with the same trace, rates and length.
+The history copy on node5 (my tool, not `rbd-mirror`) could not keep a 15 min interval on a 25 GiB image and held up the other copies (evidence in `notes/log.md`, 2026-12-30). The run's files are kept. Its unprotected and B1 pools stand. Proposed, not yet decided: copy only what changed since the last copy, from a source a new sync cannot disturb, one worker per image, and repeat the B3 pools with the same trace, rates and length.
 
 **Decided 2026-12-30 (Vlad), before the repeat:** the fix above is made and the vanilla run is repeated after the RV runs, before AB4 and AB5. It uses the same driver, trace, seven pools and length as the first, so the load on the cluster is the same; results go to `results/eval/e4/A/vanilla-r2`. B3's points come from the repeat, whatever they show. The unprotected and B1 pools are then measured twice, and both runs are reported.
