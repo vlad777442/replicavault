@@ -37,3 +37,7 @@ About 62 h. The approved draft had runs 2 and 3 on one cluster, and said they wo
 **2026-12-29, while the vanilla run is under way; nothing in a running run changes (Vlad).**
 - **Due and overdue entries over time come from the OSD logs and the final scan, no extra sampling.** Checked on E3's `rv-full` logs: every releasing pass logs how many entries were due and how many it released, and every released entry logs its deadline (`expiry`) and the pass's vault time (`now_vt`). A backlog would show as due above released, passes cut at 10,000, and entries released long after their deadline. Limit: entries due between two passes are seen only at the next one. The final scan shows what is left. If a run's logs turn out not to settle it, that is reported and sampling is added between runs.
 - **Between runs:** a run starts only if it can end 30 min before CloudLab's expiry (allowance 10.5 h; 10 h 50 min for `rv-e1800`), and each run's results are committed and pushed when it ends. The vanilla run is not repeated before the RV runs if it is not valid.
+
+## Amendment, 2026-12-30: B3's 15 min and 1 h points of the first `vanilla` run are not used
+
+The history copy on node5 (my tool, not `rbd-mirror`) could not keep a 15 min interval on a 25 GiB image and held up the other copies (evidence in `notes/log.md`, 2026-12-30). The run's files are kept. Its unprotected and B1 pools stand. Proposed, not yet decided: copy each complete mirror snapshot by its id instead of the image head, one worker per image, and repeat the B3 pools with the same trace, rates and length.
