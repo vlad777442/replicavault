@@ -18,8 +18,9 @@ interval although rbd-mirror did not.
   the creation of the snapshot following the state copied then, or, if there was none, the time
   at which that was seen; every later sync writes after it. Clocks: the writer (rbd-mirror), the
   snapshot times and this tool are all on node5.
-- Only 4 KiB blocks that differ are written. The base is recorded in the history image's
-  metadata and cleared before the first write, so an interrupted copy is followed by a full one.
+- Only 4 KiB blocks that differ are written. The base is kept in the history image's metadata. An
+  interrupted incremental copy has touched only objects modified since that base, and the next
+  attempt reads all of those again, so the base stays good; a full copy clears it first.
 - --verify: afterwards read source and history completely and compare their sha256.
 
 Prints one JSON line. "restarts" counts the copies started again.
@@ -162,8 +163,10 @@ def main():
                     except (KeyError, ValueError):
                         base = None
                     n = (size + BS - 1) // BS
-                    objs = range(n) if a.full or not base else candidates(sio, s.block_name_prefix(), n, base["since"])
-                    d.metadata_set(KEY, "none")
+                    full = a.full or not base
+                    objs = range(n) if full else candidates(sio, s.block_name_prefix(), n, base["since"])
+                    if full:                       # an interrupted full copy leaves no usable base
+                        d.metadata_set(KEY, "none")
                     try:
                         wrote = copy(s, d, size, objs)
                     except (rbd.ImageNotFound, rbd.IOError):
@@ -179,7 +182,7 @@ def main():
                     done_t = time.time()
                     out = {"image": a.image, "checkpoint": "%s/%s@%s" % (a.hist_pool, hist, sn), "source_time": src_t,
                            "completed": done_t, "bytes_written": wrote, "copied_snap": snap["id"], "read_from": after["id"] if after else "head", "objects_read": len(objs),
-                           "full": not base or a.full, "copy_s": round(done_t - t0, 1), "restarts": restarts}
+                           "full": full, "copy_s": round(done_t - t0, 1), "restarts": restarts}
                     if a.verify:
                         with rbd.Image(dio, hist, snapshot=sn, read_only=True) as v:
                             x, y = sha(s, size), sha(v, size)
