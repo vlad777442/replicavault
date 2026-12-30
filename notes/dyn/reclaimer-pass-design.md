@@ -1,5 +1,7 @@
 # The cost of reclaimer passes: design note
 
+> **Superseded, 2026-12-29.** Vlad did not approve step 1 alone. The scan's cost was then measured, and the revised design is `names-first-design.md` (step 3 here). This note is kept for its account of the three faults.
+
 2026-12-29. **Proposal only; no code written.** Vlad asked for this note after Phase 5 (`results/dyn/DYN_REPORT.md` §11.2). Citations are `path:line` at `3b5dd4b`, marked **verified** (read in the code or a result) or **inferred**.
 
 This changes fixed mode, so it is outside the dynamic-windows phase (CLAUDE.md, rule 4 and "Out of scope"). It would be its own patch series on `8fa1b44`, not part of `ceph-patch/dyn/`.
@@ -136,7 +138,7 @@ Reported by the evaluation session from its existing logs (its figures, not chec
 
 - **Fault B happens, but costs little there.** The throttle alone needs about 333 s per 10,000 (30 objects, then 1 s). Scan and commits are the other 20 to 50 s, at most about 13 %. So §3 was right that B occurs and step 2 would gain little on config A.
 - **The throttle is what lets the backlog grow:** about 27 objects/s per OSD. 1.09 million entries take about 11 h to drain, so entries stay hours past a 2 h window. They are late, never early.
-- **Config A shows at most a small cost:** `rv-noow` against vanilla is 1.03, 1.02 and 0.95 for random write, mix and delete. HDDs limit those runs. No step is visible when releases begin, but passes also ran before that, so the split does not isolate them.
+- **Config A shows at most a small cost:** `rv-noow` against vanilla is 1.03, 1.02 and 0.95 for random write, mix and delete. HDDs limit those runs. No step is visible when releases begin, but passes also ran before that, so the split does not isolate them. **Correction, same day:** `rv-noow` also has a vault and runs passes, so its ratio to vanilla doesn't bound their cost. The fairer comparison is `rv-nodefer` against `vanilla-nodefer`: 89 % for random write, 98 % for the mix, 91 % for deletes (the evaluation session's figures). It includes everything ReplicaVault costs, passes among it.
 - **Flash is the exposed case** (**inferred**; Phase 5's cluster is config B's layout). The evaluation has not run config B yet.
 - **E4 should not build a backlog:** its trace makes 4 overwrites/s and 0.05 deletes/s per pool over 8 OSDs (`notes/eval/e4-protocol.md`, `origin/main`), about 1 entry/s per OSD (**inferred**).
 - **Repeating config A's vault legs** takes about 39 h and does not fit before those nodes expire (1 January, 10:09).

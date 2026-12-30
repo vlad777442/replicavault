@@ -462,3 +462,12 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 ## 2026-12-29 — step 1 approved by Vlad; criteria drafted. STOP for review
 
 - `notes/dyn/rp-criteria-draft.md`: a startup option, off by default, on a new branch from `8fa1b44`. To be frozen as `RP_CRITERIA.md` after Vlad's review, before any code.
+
+## 2026-12-29, 23:30 — step 1 not approved; pass cost measured, design and criteria revised. STOP
+
+- Vlad's review: measure first; reading names first is the main fix if listing is cheap; option off by default on `3b5dd4b`; throttle sweep; new gate. This replaces the entry above.
+- **Measured** (`results/dyn/phase5/passcost/`, `passcost-t1m/`; plan committed before the runs): at 1.22 M entries, listing 2.8 s of a 24.1 s scan (12 %), `getattrs` 20 s, `stat` 0.3 s; at 2.18 M, 5.0 of 62.4 s. Records of 128 or 512 extents cost the same to read as deletes. Retired objects 14 µs each, 13 s per pass at about 0.9 M per OSD. By the rule fixed before, listing is cheap. Deep fsck clean after both runs.
+- Stage T1m was run twice: the first time, part of the collections were not marked retired yet. Both results are kept.
+- `notes/dyn/names-first-design.md` (new), `notes/dyn/rp-criteria-draft.md` (draft 2, not frozen). No code.
+- **For Vlad:** approve design and criteria; "release nothing" per object or per pass; the 10 % condition with 1 M standing entries plus a 20-min stream; this node (expires 2026-12-31) or node5 for vstart.
+- Phase 5 cluster idle: fsid `0dac68ee-…`; pools `ret100k`, `ret1m` (made for this) deleted, the census cluster torn down. `bpftrace` installed on node1 to node4. Keys as before.
