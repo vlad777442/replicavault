@@ -1,0 +1,30 @@
+// one JSON line per reclaimer pass (notes/dyn/pass-cost-protocol.md). BIN and //FULL are filled in by passcost.py
+// k = name[2] (49 '1' = deleted object, 111 'o' = overwrite record) * 256 + the pool's digit
+BEGIN { printf("ready\n"); }
+uprobe:BIN:_ZN12replicavault9Reclaimer4passEPKNS_6PolicyEPNS_9PassStatsEPKSt6atomicIbE { @p=nsecs; @off=0; @offl=0; @offa=0; @offs=0; @rel=0; @nrel=0; @in=0; }
+uprobe:BIN:_ZN12replicavault9Reclaimer9scan_metaERN5boost13intrusive_ptrIN11ObjectStore14CollectionImplEEEmPSt6vectorINS_11ReclaimItemESaIS8_EE { @sm=nsecs; @ph=1; }
+uretprobe:BIN:_ZN12replicavault9Reclaimer9scan_metaERN5boost13intrusive_ptrIN11ObjectStore14CollectionImplEEEmPSt6vectorINS_11ReclaimItemESaIS8_EE /@sm/ { printf("{\"ev\":\"scan_meta\",\"s\":%llu}\n", nsecs-@sm); @ph=0; }
+uprobe:BIN:_ZN12replicavault9Reclaimer12scan_retiredEmPSt6vectorINS_11ReclaimItemESaIS2_EE { @sr=nsecs; @ph=2; }
+uretprobe:BIN:_ZN12replicavault9Reclaimer12scan_retiredEmPSt6vectorINS_11ReclaimItemESaIS2_EE /@sr/ { printf("{\"ev\":\"scan_retired\",\"s\":%llu}\n", nsecs-@sr); @ph=0; }
+uretprobe:BIN:_ZN12replicavault9Reclaimer4passEPKNS_6PolicyEPNS_9PassStatsEPKSt6atomicIbE /@p/ {
+  printf("{\"ev\":\"pass\",\"s\":%llu,\"off\":%llu,\"off_list\":%llu,\"off_getattrs\":%llu,\"off_stat\":%llu,\"release\":%llu,\"batches\":%llu,\"start\":%llu}\n", nsecs-@p, @off, @offl, @offa, @offs, @rel, @nrel, @p);
+  print(@ls); print(@ga); print(@st); print(@om); print(@ce); printf("{\"ev\":\"end\"}\n");
+  clear(@ls); clear(@ga); clear(@st); clear(@om); clear(@ce); @p=0; }
+//FULL
+uprobe:BIN:_ZN12replicavault9Reclaimer14compute_expiryERKNS_6PolicyEPSt6vectorINS_11ReclaimItemESaIS5_EE { @ce0=nsecs; }
+uretprobe:BIN:_ZN12replicavault9Reclaimer14compute_expiryERKNS_6PolicyEPSt6vectorINS_11ReclaimItemESaIS5_EE /@ce0/ { @ce[0]=stats(nsecs-@ce0); }
+uprobe:BIN:_ZN12replicavault9Reclaimer7releaseERKSt6vectorIPKNS_11ReclaimItemESaIS4_EEmPNS_9PassStatsE { @r0=nsecs; }
+uretprobe:BIN:_ZN12replicavault9Reclaimer7releaseERKSt6vectorIPKNS_11ReclaimItemESaIS4_EEmPNS_9PassStatsE /@r0/ { @rel+=nsecs-@r0; @nrel++; }
+uprobe:BIN:_ZN9BlueStore15collection_listERN5boost13intrusive_ptrIN11ObjectStore14CollectionImplEEERK10ghobject_tS8_iPSt6vectorIS6_SaIS6_EEPS6_ /comm=="rv_reclaim"/ { @t0=nsecs; @in=1; }
+uretprobe:BIN:_ZN9BlueStore15collection_listERN5boost13intrusive_ptrIN11ObjectStore14CollectionImplEEERK10ghobject_tS8_iPSt6vectorIS6_SaIS6_EEPS6_ /comm=="rv_reclaim"/ { @ls[@ph]=stats(nsecs-@t0); @in=0; }
+uprobe:BIN:_ZN9BlueStore8getattrsERN5boost13intrusive_ptrIN11ObjectStore14CollectionImplEEERK10ghobject_tRSt3mapINSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEN4ceph6buffer7v15_2_03ptrESt4lessIvESaISt4pairIKSF_SJ_EEE /comm=="rv_reclaim"/ {
+  $n=*(uint64*)(arg2+8); $c=*(uint8*)($n+2);
+  if ($c==111) { @k=(uint64)$c*256+*(uint8*)($n+15); } else { @k=(uint64)$c*256+*(uint8*)($n+4); }
+  @t0=nsecs; @in=2; }
+uretprobe:BIN:_ZN9BlueStore8getattrsERN5boost13intrusive_ptrIN11ObjectStore14CollectionImplEEERK10ghobject_tRSt3mapINSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEN4ceph6buffer7v15_2_03ptrESt4lessIvESaISt4pairIKSF_SJ_EEE /comm=="rv_reclaim"/ { @ga[@k]=stats(nsecs-@t0); @in=0; }
+uprobe:BIN:_ZN9BlueStore4statERN5boost13intrusive_ptrIN11ObjectStore14CollectionImplEEERK10ghobject_tP4statb /comm=="rv_reclaim"/ { @t0=nsecs; @in=3; if (@ph==2) { @k=2; } }
+uretprobe:BIN:_ZN9BlueStore4statERN5boost13intrusive_ptrIN11ObjectStore14CollectionImplEEERK10ghobject_tP4statb /comm=="rv_reclaim"/ { @st[@k]=stats(nsecs-@t0); @in=0; }
+uprobe:BIN:_ZN9BlueStore15omap_get_valuesERN5boost13intrusive_ptrIN11ObjectStore14CollectionImplEEERK10ghobject_tRKSt3setINSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessISF_ESaISF_EEPSt3mapISF_N4ceph6buffer7v15_2_04listESH_SaISt4pairIKSF_SQ_EEE /comm=="rv_reclaim"/ { @t0=nsecs; @in=4; }
+uretprobe:BIN:_ZN9BlueStore15omap_get_valuesERN5boost13intrusive_ptrIN11ObjectStore14CollectionImplEEERK10ghobject_tRKSt3setINSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessISF_ESaISF_EEPSt3mapISF_N4ceph6buffer7v15_2_04listESH_SaISt4pairIKSF_SQ_EEE /comm=="rv_reclaim"/ { @om[@ph]=stats(nsecs-@t0); @in=0; }
+tracepoint:sched:sched_switch /args->prev_comm=="rv_reclaim"/ { @o0=nsecs; }
+tracepoint:sched:sched_switch /args->next_comm=="rv_reclaim" && @o0 && @p/ { $d=nsecs-@o0; @off+=$d; if (@in==1) {@offl+=$d;} if (@in==2) {@offa+=$d;} if (@in==3) {@offs+=$d;} @o0=0; }
