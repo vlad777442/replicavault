@@ -471,3 +471,8 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 - `notes/dyn/names-first-design.md` (new), `notes/dyn/rp-criteria-draft.md` (draft 2, not frozen). No code.
 - **For Vlad:** approve design and criteria; "release nothing" per object or per pass; the 10 % condition with 1 M standing entries plus a 20-min stream; this node (expires 2026-12-31) or node5 for vstart.
 - Phase 5 cluster idle: fsid `0dac68ee-…`; pools `ret100k`, `ret1m` (made for this) deleted, the census cluster torn down. `bpftrace` installed on node1 to node4. Keys as before.
+
+## 2026-12-30 — design and criteria approved with eight changes; RP_CRITERIA.md frozen; code starts
+
+- The changes are in `RP_CRITERIA.md` and in §8 of `names-first-design.md`. None conflicts with the design. One gate line had to follow from change 1: `make_entry` in the existing tests writes unparsable names, so with the option on it writes real ones.
+- This node's experiment is extended to 2027-01-07 16:44 (`geni-get status`); no move to node5.

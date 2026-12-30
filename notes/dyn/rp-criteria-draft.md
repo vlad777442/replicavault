@@ -1,6 +1,6 @@
 # ReplicaVault: reading names first — criteria (DRAFT 2)
 
-**Draft for Vlad's review, 2026-12-29. Not frozen, no code written.** Replaces the first draft (step 1 alone, not approved; in git at `5c4475e6`). After approval it is committed as `RP_CRITERIA.md`, unchanged from then on, before the first line of code.
+**Superseded by `RP_CRITERIA.md` (2026-12-30).** Draft of 2026-12-29. Replaces the first draft (step 1 alone, not approved; in git at `5c4475e6`). After approval it is committed as `RP_CRITERIA.md`, unchanged from then on, before the first line of code.
 
 - **Base:** `3b5dd4b7aeeae778c7323dedda5c73beefa5e946`. New Ceph branch `replicavault-rp` from it; patches in `ceph-patch/rp/`. One build with both modes.
 - **Design:** `notes/dyn/names-first-design.md`. Measurements: `results/dyn/phase5/passcost/` and `passcost-t1m/`.

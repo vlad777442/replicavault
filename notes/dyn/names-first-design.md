@@ -1,6 +1,6 @@
 # Reading names first: revised design for the reclaimer's scan
 
-2026-12-29. **Proposal; no code written.** Replaces the proposal in `reclaimer-pass-design.md` after Vlad's review. Base `3b5dd4b`. Citations are `path:line` there, marked **verified** (read in the code, or measured) or **inferred**.
+2026-12-29, **approved by Vlad on 2026-12-30 with eight changes** (criteria: `RP_CRITERIA.md`). §8 says how the changes are built, and where it differs from the text above it. Replaces the proposal in `reclaimer-pass-design.md` after Vlad's review. Base `3b5dd4b`. Citations are `path:line` there, marked **verified** (read in the code, or measured) or **inferred**.
 
 ## 1. In short
 
@@ -130,3 +130,13 @@ No on-disk format, no Ceph command, no policy key; the release transactions and 
 - **An index of expiries on disk, or one in memory fed by commits:** as before (`reclaimer-pass-design.md` §4).
 - **Reading only the entries that look due:** the chain rule needs the older ones.
 - **Remembering every entry's expiry from the first pass:** it would save the parsing too, but at about 50 MB per million entries for all vaults, and listing is needed anyway to find new entries.
+
+## 8. Vlad's changes, and how they are built (2026-12-30, before the code)
+
+- **The unit of reading is the hash group,** not the object: every vault entry with the same 32-bit hash, in meta and in the pool's retired collections. The listing remembers only the hash and an age of each group that may have something due; the group is listed again, whole, when it is read. This makes "hold the whole hash group" and a group that crosses a listing page simple, and keeps memory small (16 bytes per group). Two objects seldom share a hash.
+- **Errors.** Unreadable attributes hold the object. A name that can't be parsed (an unknown kind of name included), or that differs from its attributes, holds the hash group in every collection. Both are tried again every 10 min and at every full pass. A failed listing ends the pass before any release. Full passes with the option on follow the same rules.
+- **The pass limit counts only what can be released.** Groups are read in order of age until the limit is filled with releasable entries. What turns out to be held gets a "not before" time and isn't read again until then; frozen pools and pools with unreadable triggers are skipped by name. A pass counts as cut only if releasable entries were left over, so held or damaged entries never cause passes back to back.
+- **A policy change starts a full pass,** instead of a names pass with an empty memory: after a change most entries may have to be read anyway, and reading them in order is cheaper.
+- **Policy file during a pass:** the tick re-validates the file every `rv_policy_check_interval` and ends the pass if it changed or is invalid.
+- **"Not before" also for entries about to fall due:** when a group is read, entries that will look due within the next hour are remembered with their exact time. Otherwise an object with 100 records would be read twice for each record, once when the name looks due and once when it is.
+- **Unit tests with the option on:** the existing helper `make_entry` uses names no build writes ("rv1_<label>"), which the error rule holds. With the option on it writes real ones; no check changes.
