@@ -11,7 +11,9 @@ Config /root/b3-schedule.json, for example:
          Every POLL seconds the scheduler looks for a newer complete mirror snapshot on node5
          and checkpoints it with b3-rbd-checkpoint.py into node5's history pool.
          Optional per image: "keep" (snapshots kept, default all), "hist_pool" (default b3hist),
-         "fine": true (write only changed 4 KiB blocks to the history).
+         "fine": true (write only changed 4 KiB blocks to the history). Since 2026-12-30 such
+         images are copied by b3-rbd-snapcopy.py, from the complete mirror snapshot instead of the
+         head, each image in its own thread, so a slow copy delays no other image.
   RGW:   b3-rgw-checkpoint.py sync <bucket>, every interval.
   RADOS: b3-rados-checkpoint.py sync <pool>, every interval. With "from_snap": true, instead
          one export of each new pool snapshot the primary takes (b1-<unix time>).
@@ -28,6 +30,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 
 CONF = "/root/b3-schedule.json"
@@ -61,7 +64,7 @@ def append(path, rec):
         os.fsync(f.fileno())
 
 
-def newest_mirror_snap(spec):
+def newest_mirror_snap(spec, complete_only=False):
     import rados
     import rbd
     pool, name = spec.split("/")
@@ -71,6 +74,8 @@ def newest_mirror_snap(spec):
                 snaps = [s for s in img.list_snaps() if s["namespace"] == rbd.RBD_SNAP_NAMESPACE_TYPE_MIRROR]
                 if not snaps:
                     return None
+                if complete_only:
+                    return max((s["id"] for s in snaps if s["mirror"].get("complete")), default=None)
                 s = max(snaps, key=lambda x: x["id"])
                 return s["id"] if s["mirror"].get("complete") else None
         except rbd.ImageNotFound:
@@ -80,19 +85,20 @@ def newest_mirror_snap(spec):
 def rbd_tick(t):
     spec = t["image"]
     done = [r for r in jsonl(RBD_LOG) if r.get("image") == spec and r.get("ok")]
-    snap = newest_mirror_snap(spec)
+    fine = bool(t.get("fine"))
+    snap = newest_mirror_snap(spec, fine)
     if snap is None or (done and done[-1].get("mirror_snap") == snap):
         return
     t0 = time.time()
-    opt = (["--keep", str(t["keep"])] if t.get("keep") else []) + (["--hist-pool", t["hist_pool"]] if t.get("hist_pool") else []) \
-        + (["--fine"] if t.get("fine") else [])
-    p = subprocess.run(["python3", "-W", "ignore", "/root/b3-rbd-checkpoint.py", spec] + opt,
+    opt = (["--keep", str(t["keep"])] if t.get("keep") else []) + (["--hist-pool", t["hist_pool"]] if t.get("hist_pool") else [])
+    tool = "/root/b3-rbd-snapcopy.py" if fine else "/root/b3-rbd-checkpoint.py"
+    p = subprocess.run(["python3", "-W", "ignore", tool, spec] + opt,
                        capture_output=True, text=True)
     try:
         rec = json.loads(p.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         rec = {"image": spec, "error": (p.stdout + p.stderr)[-300:]}
-    rec.update({"ok": p.returncode == 0 and "error" not in rec, "mirror_snap": snap,
+    rec.update({"ok": p.returncode == 0 and "error" not in rec, "mirror_snap": rec.get("copied_snap", snap),
                 "started": t0, "seconds": time.time() - t0})
     append(RBD_LOG, rec)
 
@@ -134,15 +140,23 @@ def rados_snap_tick(t, state):
                                "error": "timed out"})
 
 
+def rbd_safe(t):
+    try:
+        rbd_tick(t)
+    except Exception as e:  # keep going; the next poll retries
+        append(RBD_LOG, {"image": t["image"], "ok": False, "error": str(e)[:300], "started": time.time()})
+
+
 def run():
-    state = {}
+    state, workers = {}, {}
     while True:
         c = conf()
         for t in c.get("rbd", []):
-            try:
-                rbd_tick(t)
-            except Exception as e:  # keep going; the next poll retries
-                append(RBD_LOG, {"image": t["image"], "ok": False, "error": str(e)[:300], "started": time.time()})
+            if not t.get("fine"):
+                rbd_safe(t)
+            elif t["image"] not in workers or not workers[t["image"]].is_alive():
+                workers[t["image"]] = threading.Thread(target=rbd_safe, args=(t,), daemon=True)
+                workers[t["image"]].start()
         for kind in ("rgw", "rados", "cephfs"):
             for t in c.get(kind, []):
                 try:

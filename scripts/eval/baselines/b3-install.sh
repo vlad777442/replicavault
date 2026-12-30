@@ -9,7 +9,7 @@ set -euo pipefail
 . "$(dirname "$(readlink -f "$0")")/../deploy/env.sh"
 D=$(dirname "$(readlink -f "$0")")
 H=$SECONDARY_HOST
-scp -q "$D/b3-rbd-checkpoint.py" "$D/b3-rgw-checkpoint.py" "$D/b3-rados-checkpoint.py" "$D/b3-rados-snapexport.py" "$D/b3-cephfs-checkpoint.py" "$D/b3-scheduler.py" root@$H:/root/
+scp -q "$D/b3-rbd-checkpoint.py" "$D/b3-rbd-snapcopy.py" "$D/b3-rgw-checkpoint.py" "$D/b3-rados-checkpoint.py" "$D/b3-rados-snapexport.py" "$D/b3-cephfs-checkpoint.py" "$D/b3-scheduler.py" root@$H:/root/
 on $H "set -e
   . /usr/local/lib/rv-env
   test -s /etc/ceph/rv-eval-secondary.state
