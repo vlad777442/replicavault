@@ -23,6 +23,8 @@ PROFILE = "rv-full-wallep"
 # NP, added after the six legs: no periodic reclaimer pass within a leg (rv_reclaim_interval 1 day; a
 # pass still runs at start, on a policy change and when an entry falls due, 2 h after it is made)
 NP = "rv-full-wallep-np"
+# the rp build (RP_CRITERIA.md): what build_rp.sh made on this node
+RP_COMMIT = next((l.split("=")[1].strip()[:12] for l in open("/opt/ceph-rp/BUILDINFO") if l.startswith("commit=")), None) if os.path.exists("/opt/ceph-rp/BUILDINFO") else None
 DYN = "mode = dynamic\nw = 1h\nhistory = 3d\nk = 30\nfloor = 0.1%\nincident = 14d\ncap = 200G\n"
 
 
@@ -74,7 +76,7 @@ def fresh(build, layout=None, pools=POOLS, pg="128", profile=PROFILE):
         profile_np()
     sh(["env", "OSD_SERIAL=1", "bash", DEPLOY + "/create-cluster.sh", "B", build, profile], user=True, timeout=3600)
     ev("cluster_created", fsid=e1.state_get("fsid"), build=build, profile=profile)
-    want = {"rc-eval": "8fa1b4498c1d", "dyn": "3b5dd4b7aeea"}[build]
+    want = {"rc-eval": "8fa1b4498c1d", "dyn": "3b5dd4b7aeea", "rp": RP_COMMIT}[build]
     got = {h: on(h, "grep ^commit= /opt/ceph/BUILDINFO").stdout.strip() for h in HOSTS}
     if any(want not in v for v in got.values()):
         raise SystemExit("wrong build: %s" % got)

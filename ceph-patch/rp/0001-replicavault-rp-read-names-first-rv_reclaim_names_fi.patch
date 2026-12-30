@@ -1,0 +1,2927 @@
+From ed3af82fe077311d0d02c990d02643424418ca17 Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Wed, 30 Dec 2026 14:01:01 -0600
+Subject: [PATCH] replicavault: rp: read names first (rv_reclaim_names_first,
+ off by default)
+
+A reclaimer pass lists the names of the vault's entries and reads the
+attributes only of the hash groups that may have something due. The
+decision about a release is unchanged. Full passes at start, every 6 h,
+after a policy change and after a step of the wall clock. Read errors and
+names that are not understood hold back what they may concern; entries that
+cannot be released do not use up the pass limit; a changed policy file ends
+a running pass. Tests: RVNamesTest.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZFfg7MXJTGuKzaQLCo
+---
+ src/common/options/global.yaml.in  |   12 +
+ src/os/RVReclaim.cc                | 1046 +++++++++++++++++++--
+ src/os/RVReclaim.h                 |  167 +++-
+ src/osd/OSD.cc                     |   38 +-
+ src/test/objectstore/store_test.cc | 1350 +++++++++++++++++++++++++++-
+ 5 files changed, 2519 insertions(+), 94 deletions(-)
+
+diff --git a/src/common/options/global.yaml.in b/src/common/options/global.yaml.in
+index 870f6dd..2553469 100644
+--- a/src/common/options/global.yaml.in
++++ b/src/common/options/global.yaml.in
+@@ -5084,6 +5084,18 @@ options:
+   flags:
+   - startup
+   with_legacy: false
++- name: rv_reclaim_names_first
++  type: bool
++  level: dev
++  desc: ReplicaVault - a reclaimer pass reads names first, and only what may be due
++  long_desc: A pass lists the names of the vault's entries and reads the attributes only of objects that may have something due;
++    every 6 hours, at start, after a policy change and after a step of the wall clock it reads everything. Passes then follow
++    each other after at least ten times their scan, up to 120 s. Read once at OSD start; it changes only what is read and how
++    fast expired entries are released, never whether an entry is due.
++  default: false
++  flags:
++  - startup
++  with_legacy: false
+ - name: rv_counter_hours
+   type: uint
+   level: dev
+diff --git a/src/os/RVReclaim.cc b/src/os/RVReclaim.cc
+index dfc21bd..b8740df 100644
+--- a/src/os/RVReclaim.cc
++++ b/src/os/RVReclaim.cc
+@@ -4,15 +4,18 @@
+ #include "os/RVReclaim.h"
+ 
+ #include <algorithm>
++#include <charconv>
+ #include <chrono>
+ #include <sstream>
+ #include <thread>
+ 
++#include "common/Clock.h"
+ #include "common/Cond.h"
+ #include "common/debug.h"
+ #include "common/errno.h"
+ #include "include/Context.h"
+ #include "include/stringify.h"
++#include "os/bluestore/rv_clock.h"
+ 
+ #define dout_context cct
+ #define dout_subsys ceph_subsys_osd
+@@ -34,6 +37,15 @@ constexpr uint64_t NS = 1000000000ull;
+ /// a transaction's vault time may be this much older than its commit
+ constexpr uint64_t SCAN_MARGIN_NS = 60 * NS;
+ const string NSPACE = "replicavault";
++// rv_reclaim_names_first:
++/// everything is read again after this long,
++constexpr uint64_t FULL_EVERY_NS = 6 * 3600 * NS;
++/// or when the wall clock and the raw clock have moved apart by this much
++constexpr uint64_t CLOCK_DRIFT_NS = 30 * NS;
++/// what is damaged is looked at again after this long
++constexpr uint64_t DAMAGE_RETRY_NS = 600 * NS;
++/// the exact time is remembered of what looks due within this time
++constexpr int64_t REMEMBER_AHEAD_NS = 3600 * NS;
+ 
+ uint64_t sat_add(uint64_t a, uint64_t b)
+ {
+@@ -132,14 +144,117 @@ uint64_t item_window(const ReclaimItem &it, const Windows &w)
+   return win;
+ }
+ 
++Reclaimer::Reclaimer(CephContext *cct, ObjectStore *store, ReclaimConfig cfg)
++  : cct(cct), store(store), cfg(cfg),
++    names_first(cfg.names_first.value_or(
++      cct->_conf.get_val<bool>("rv_reclaim_names_first")))
++{
++}
++
++int Reclaimer::do_list(ObjectStore::CollectionHandle &ch,
++		       const ghobject_t &start, const ghobject_t &end, int max,
++		       vector<ghobject_t> *ls, ghobject_t *next)
++{
++  return store->collection_list(ch, start, end, max, ls, next);
++}
++
++int Reclaimer::do_getattrs(ObjectStore::CollectionHandle &ch,
++			   const ghobject_t &g,
++			   map<string, bufferlist, std::less<>> &a)
++{
++  return store->getattrs(ch, g, a);
++}
++
++int Reclaimer::do_clock(ObjectStore::rv_clock_info_t *ci, uint64_t *now)
++{
++  int r = store->rv_clock_info(ci);
++  if (r >= 0 && ci->started) {
++    *now = store->rv_vault_time();
++  }
++  return r;
++}
++
++int Reclaimer::do_marker(ObjectStore::CollectionHandle &ch,
++			 const ghobject_t &g, map<string, bufferlist> *vals)
++{
++  return store->omap_get_values(ch, g, {RECLAIM_RETIRED_KEY}, vals);
++}
++
++// one entry or record of the meta collection, from its attributes
++int Reclaimer::read_meta(ObjectStore::CollectionHandle &mch,
++			 const ghobject_t &g, uint64_t legacy_vt,
++			 ReclaimItem *out)
++{
++  const string &name = g.hobj.oid.name;
++  map<string, bufferlist, std::less<>> a;
++  int r = do_getattrs(mch, g, a);
++  if (r < 0) {
++    lderr(cct) << "reclaim: getattrs " << g << ": " << cpp_strerror(r)
++	       << dendl;
++    return r;
++  }
++  ReclaimItem &it = *out;
++  it.coll = coll_t::meta();
++  it.oid = g;
++  bool vt_found = false;
++  string vt = attr(a, "rv.vt", &vt_found);
++  it.role = attr(a, "rv.role");
++  if (name.compare(0, 6, "rvow1_") == 0) {
++    it.kind = ItemKind::RECORD;
++    it.pool = strtoll(attr(a, "rv.ow.pool").c_str(), nullptr, 10);
++    const string oid = attr(a, "rv.ow.oid");
++    it.chain = chain_key(it.pool, attr(a, "rv.ow.nspace"),
++			 attr(a, "rv.ow.key"), oid);
++    it.name_len = oid.size();
++    it.epoch = num(attr(a, "rv.ow.epoch"));
++    it.epoch_seconds = num(attr(a, "rv.ow.epoch_seconds"));
++    set_vt(&it, vt_found, vt, legacy_vt);
++    it.order = it.epoch * it.epoch_seconds * NS;
++    if (string s = attr(a, "rv.ow.start_vt"); !s.empty()) {
++      it.order = num(s);	// rv_epoch_clock=wall
++    }
++    if (it.vt != VT_NEVER && !it.epoch_seconds) {
++      it.vt = VT_NEVER;	// not a record this build understands
++    }
++  } else if (name.compare(0, 4, "rv1_") == 0) {
++    string kind = attr(a, "rv.kind");
++    string path = attr(a, "rv.path");
++    if (kind == "recovery" || (kind.empty() && path == "recovery")) {
++      it.kind = ItemKind::RECOVERY;
++    } else if (kind == "stray" || (kind.empty() && path == "pgremove")) {
++      it.kind = ItemKind::STRAY;
++    } else {
++      it.kind = ItemKind::DELETE;
++    }
++    it.pool = strtoll(attr(a, "rv.pool").c_str(), nullptr, 10);
++    const string oid = attr(a, "rv.oid");
++    it.chain = chain_key(it.pool, attr(a, "rv.nspace"), attr(a, "rv.key"),
++			 oid);
++    it.name_len = oid.size();
++    bool sl_found = false;
++    string sl = attr(a, "rv.stray_lost", &sl_found);
++    it.stray_lost = sl_found ? int(num(sl)) : -1;
++    set_vt(&it, vt_found, vt, legacy_vt);
++    it.order = it.vt;
++  } else {
++    // a vault object this build does not know: never released
++    it.vt = VT_NEVER;
++    it.chain = name;
++  }
++  struct stat st;
++  if (store->stat(mch, g, &st) == 0) {
++    it.size = st.st_size;
++  }
++  return 0;
++}
++
+ int Reclaimer::scan_meta(ObjectStore::CollectionHandle &mch,
+ 			 uint64_t legacy_vt, vector<ReclaimItem> *items)
+ {
+   ghobject_t next;
+   while (true) {
+     vector<ghobject_t> ls;
+-    int r = store->collection_list(mch, next, ghobject_t::get_max(), 1024,
+-				   &ls, &next);
++    int r = do_list(mch, next, ghobject_t::get_max(), 1024, &ls, &next);
+     if (r < 0) {
+       lderr(cct) << "reclaim: list meta: " << cpp_strerror(r) << dendl;
+       return r;
+@@ -150,65 +265,17 @@ int Reclaimer::scan_meta(ObjectStore::CollectionHandle &mch,
+       if (g.hobj.nspace != NSPACE || name.compare(0, 6, "rvctl_") == 0) {
+ 	continue;
+       }
+-      map<string, bufferlist, std::less<>> a;
+-      r = store->getattrs(mch, g, a);
++      ReclaimItem it;
++      r = read_meta(mch, g, legacy_vt, &it);
+       if (r < 0) {
+-	lderr(cct) << "reclaim: getattrs " << g << ": " << cpp_strerror(r)
+-		   << dendl;
+ 	incomplete = true;
+-	continue;
+-      }
+-      ReclaimItem it;
+-      it.coll = coll_t::meta();
+-      it.oid = g;
+-      bool vt_found = false;
+-      string vt = attr(a, "rv.vt", &vt_found);
+-      it.role = attr(a, "rv.role");
+-      if (name.compare(0, 6, "rvow1_") == 0) {
+-	it.kind = ItemKind::RECORD;
+-	it.pool = strtoll(attr(a, "rv.ow.pool").c_str(), nullptr, 10);
+-	const string oid = attr(a, "rv.ow.oid");
+-	it.chain = chain_key(it.pool, attr(a, "rv.ow.nspace"),
+-			     attr(a, "rv.ow.key"), oid);
+-	it.name_len = oid.size();
+-	it.epoch = num(attr(a, "rv.ow.epoch"));
+-	it.epoch_seconds = num(attr(a, "rv.ow.epoch_seconds"));
+-	set_vt(&it, vt_found, vt, legacy_vt);
+-	it.order = it.epoch * it.epoch_seconds * NS;
+-	if (string s = attr(a, "rv.ow.start_vt"); !s.empty()) {
+-	  it.order = num(s);	// rv_epoch_clock=wall
+-	}
+-	if (it.vt != VT_NEVER && !it.epoch_seconds) {
+-	  it.vt = VT_NEVER;	// not a record this build understands
++	if (names_first) {
++	  hold_unreadable(g, scan_now);
+ 	}
+-      } else if (name.compare(0, 4, "rv1_") == 0) {
+-	string kind = attr(a, "rv.kind");
+-	string path = attr(a, "rv.path");
+-	if (kind == "recovery" || (kind.empty() && path == "recovery")) {
+-	  it.kind = ItemKind::RECOVERY;
+-	} else if (kind == "stray" || (kind.empty() && path == "pgremove")) {
+-	  it.kind = ItemKind::STRAY;
+-	} else {
+-	  it.kind = ItemKind::DELETE;
+-	}
+-	it.pool = strtoll(attr(a, "rv.pool").c_str(), nullptr, 10);
+-	const string oid = attr(a, "rv.oid");
+-	it.chain = chain_key(it.pool, attr(a, "rv.nspace"), attr(a, "rv.key"),
+-			     oid);
+-	it.name_len = oid.size();
+-	bool sl_found = false;
+-	string sl = attr(a, "rv.stray_lost", &sl_found);
+-	it.stray_lost = sl_found ? int(num(sl)) : -1;
+-	set_vt(&it, vt_found, vt, legacy_vt);
+-	it.order = it.vt;
+-      } else {
+-	// a vault object this build does not know: never released
+-	it.vt = VT_NEVER;
+-	it.chain = name;
++	continue;
+       }
+-      struct stat st;
+-      if (store->stat(mch, g, &st) == 0) {
+-	it.size = st.st_size;
++      if (names_first && !name_agrees(it)) {
++	hold_name(g, &it, scan_now);
+       }
+       items->push_back(std::move(it));
+     }
+@@ -218,6 +285,41 @@ int Reclaimer::scan_meta(ObjectStore::CollectionHandle &mch,
+   }
+ }
+ 
++int Reclaimer::read_marker(const coll_t &c, ObjectStore::CollectionHandle &ch,
++			   uint64_t legacy_vt, ReclaimItem *out)
++{
++  spg_t pgid;
++  ceph_assert(c.is_pg(&pgid));
++  map<string, bufferlist> vals;
++  int r = do_marker(ch, pgid.make_pgmeta_oid(), &vals);
++  if (r < 0) {
++    return r == -ENOENT ? 0 : r;
++  }
++  if (r != 0 || vals.size() != 1) {
++    return 0;
++  }
++  // the marker: key=value lines (osd/ReplicaVault.cc retire_marker)
++  map<string, string> m;
++  std::istringstream in(vals.begin()->second.to_str());
++  string line;
++  while (std::getline(in, line)) {
++    auto eq = line.find('=');
++    if (eq != string::npos) {
++      m[line.substr(0, eq)] = line.substr(eq + 1);
++    }
++  }
++  ReclaimItem &base = *out;
++  base.kind = ItemKind::RETIRED;
++  base.coll = c;
++  base.pool = m.count("pool") ? strtoll(m["pool"].c_str(), nullptr, 10)
++			      : int64_t(pgid.pool());
++  base.role = "retired";
++  set_vt(&base, m.count("vt") > 0, m.count("vt") ? m["vt"] : string(),
++	 legacy_vt);
++  base.order = base.vt;
++  return 1;
++}
++
+ int Reclaimer::scan_retired(uint64_t legacy_vt, vector<ReclaimItem> *items)
+ {
+   vector<coll_t> colls;
+@@ -235,30 +337,19 @@ int Reclaimer::scan_retired(uint64_t legacy_vt, vector<ReclaimItem> *items)
+       continue;
+     }
+     const ghobject_t pgmeta = pgid.make_pgmeta_oid();
+-    map<string, bufferlist> vals;
+-    if (store->omap_get_values(ch, pgmeta, {RECLAIM_RETIRED_KEY}, &vals) != 0 ||
+-	vals.size() != 1) {
+-      continue;
++    ReclaimItem base;
++    int m = read_marker(c, ch, legacy_vt, &base);
++    if (m < 0 && names_first) {
++      // it may be retired, and hold back items of its pool
++      lderr(cct) << "reclaim: marker of " << c << ": " << cpp_strerror(m)
++		 << dendl;
++      held_pools[pgid.pool()] = Hold{scan_now + DAMAGE_RETRY_NS,
++				     int64_t(pgid.pool()), 1, pass_no};
++      incomplete = true;
+     }
+-    // the marker: key=value lines (osd/ReplicaVault.cc retire_marker)
+-    map<string, string> m;
+-    std::istringstream in(vals.begin()->second.to_str());
+-    string line;
+-    while (std::getline(in, line)) {
+-      auto eq = line.find('=');
+-      if (eq != string::npos) {
+-	m[line.substr(0, eq)] = line.substr(eq + 1);
+-      }
++    if (m <= 0) {
++      continue;
+     }
+-    ReclaimItem base;
+-    base.kind = ItemKind::RETIRED;
+-    base.coll = c;
+-    base.pool = m.count("pool") ? strtoll(m["pool"].c_str(), nullptr, 10)
+-				: int64_t(pgid.pool());
+-    base.role = "retired";
+-    set_vt(&base, m.count("vt") > 0, m.count("vt") ? m["vt"] : string(),
+-	   legacy_vt);
+-    base.order = base.vt;
+     // the collection itself, as an item without an object: removed (with
+     // pgmeta) once nothing else is left in it
+     {
+@@ -270,10 +361,12 @@ int Reclaimer::scan_retired(uint64_t legacy_vt, vector<ReclaimItem> *items)
+     ghobject_t next;
+     while (true) {
+       vector<ghobject_t> ls;
+-      r = store->collection_list(ch, next, ghobject_t::get_max(), 1024, &ls,
+-				 &next);
++      r = do_list(ch, next, ghobject_t::get_max(), 1024, &ls, &next);
+       if (r < 0) {
+ 	lderr(cct) << "reclaim: list " << c << ": " << cpp_strerror(r) << dendl;
++	if (names_first) {
++	  return r;
++	}
+ 	incomplete = true;
+ 	break;
+       }
+@@ -367,6 +460,742 @@ int Reclaimer::scan(const Policy &policy, uint64_t now_vt, uint64_t legacy_vt,
+   if (r < 0) {
+     return r;
+   }
++  if (names_first) {
++    drop_held(items);
++  }
++  compute_expiry(policy, items);
++  return 0;
++}
++
++// ---------------------------------------------------------------------------
++// rv_reclaim_names_first (notes/dyn/names-first-design.md)
++
++bool PolicyWatch::unchanged(uint64_t now)
++{
++  if (ok && now - checked >= every_ns) {
++    checked = now;
++    Policy p;
++    PolicyStamp s;
++    string err;
++    ok = load_policy(path, owner, top, &p, &s, &err) == 0 && s == stamp;
++  }
++  return ok;
++}
++
++namespace {
++
++bool to_u64(std::string_view s, uint64_t *v)
++{
++  auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), *v);
++  return !s.empty() && ec == std::errc() && p == s.data() + s.size();
++}
++
++bool is_hex(std::string_view s)
++{
++  return s.find_first_not_of("0123456789abcdef") == s.npos;
++}
++
++string unhex(std::string_view s)
++{
++  auto d = [](char c) { return c <= '9' ? c - '0' : c - 'a' + 10; };
++  string out;
++  out.reserve(s.size() / 2);
++  for (size_t i = 0; i + 1 < s.size(); i += 2) {
++    out += char(d(s[i]) << 4 | d(s[i + 1]));
++  }
++  return out;
++}
++
++string chain_of(const VaultName &n)
++{
++  return chain_key(n.pool, unhex(n.nspace), unhex(n.key), unhex(n.oid));
++}
++
++} // anonymous namespace
++
++// rv1_<pool>_<pg>_<epoch>-<version>_<sec>.<nsec>_<nspace>_<key>_<name>
++// rvow1_<epoch>_<pool>_<hash>_<nid>_<snap>_<nspace>_<key>_<name>
++bool parse_vault_name(std::string_view name, uint32_t hash, VaultName *out)
++{
++  std::string_view f[9];
++  size_t n = 0;
++  for (size_t at = 0; ; ) {
++    const size_t us = name.find('_', at);
++    if (n == 9) {
++      return false;
++    }
++    f[n++] = name.substr(at, us == name.npos ? us : us - at);
++    if (us == name.npos) {
++      break;
++    }
++    at = us + 1;
++  }
++  uint64_t pool = 0;
++  if (n == 8 && f[0] == "rv1") {
++    const size_t dot = f[4].find('.');
++    uint64_t sec = 0, nsec = 0;
++    if (dot == f[4].npos || f[4].size() - dot != 10 ||
++	!to_u64(f[4].substr(0, dot), &sec) || sec > UINT32_MAX ||
++	!to_u64(f[4].substr(dot + 1), &nsec) || !to_u64(f[1], &pool) ||
++	f[2].empty() || f[3].empty()) {
++      return false;
++    }
++    out->record = false;
++    out->when = sec * NS + nsec;
++  } else if (n == 9 && f[0] == "rvow1") {
++    uint32_t h = 0;
++    auto [p, ec] = std::from_chars(f[3].data(), f[3].data() + f[3].size(), h, 16);
++    if (f[3].size() != 8 || ec != std::errc() ||
++	p != f[3].data() + f[3].size() || h != hash ||
++	!to_u64(f[1], &out->when) || !to_u64(f[2], &pool) || f[4].empty() ||
++	f[5].empty()) {
++      return false;
++    }
++    out->record = true;
++  } else {
++    return false;
++  }
++  if (pool > uint64_t(INT64_MAX)) {
++    return false;
++  }
++  out->pool = pool;
++  out->nspace = f[n - 3];
++  out->key = f[n - 2];
++  out->oid = f[n - 1];
++  for (auto h : {out->nspace, out->key, out->oid}) {
++    if (h.size() % 2 || !is_hex(h)) {
++      return false;
++    }
++  }
++  return !out->oid.empty();
++}
++
++uint64_t Reclaimer::wall_ns() const
++{
++  return cfg.wall_ns ? cfg.wall_ns() : ceph_clock_now().to_nsec();
++}
++
++uint64_t Reclaimer::raw_ns() const
++{
++  return cfg.raw_ns ? cfg.raw_ns() : raw_clock_ns();
++}
++
++uint64_t Reclaimer::name_hash(const string &name) const
++{
++  return std::hash<string>()(name);
++}
++
++uint64_t Reclaimer::item_hash(const ReclaimItem &it) const
++{
++  if (it.kind != ItemKind::RETIRED) {
++    return name_hash(it.oid.hobj.oid.name);
++  }
++  return name_hash(stringify(it.coll) + '/' + stringify(it.oid));
++}
++
++// A full pass: the first, after a policy change, now and then, and when the
++// wall clock was set, because names carry wall time.
++bool Reclaimer::need_full(const Policy &policy) const
++{
++  if (!had_full || encode_policy(policy) != full_policy) {
++    return true;
++  }
++  const uint64_t raw = raw_ns(), wall = wall_ns();
++  if (raw - full_raw >= FULL_EVERY_NS) {
++    return true;
++  }
++  const int64_t drift = int64_t(wall - full_wall) - int64_t(raw - full_raw);
++  return uint64_t(std::abs(drift)) > CLOCK_DRIFT_NS;
++}
++
++// Vault time runs slower than the wall clock and stands still while the store
++// is down, so by its name an item looks at least as old as it is, unless the
++// wall clock was set back or the epoch length changed: late_ns, measured by
++// the last full pass, makes up for that. A time that lies ahead says nothing.
++int64_t Reclaimer::overdue(const VaultName &n, const Windows &w,
++			   const ObjectStore::rv_clock_info_t &ci,
++			   uint64_t now, uint64_t wall) const
++{
++  constexpr uint64_t FAR = 1ull << 61;
++  const uint64_t win = std::min(std::min(w.t1, w.t2), FAR / NS) * NS;
++  uint64_t ref = wall, late = late_ns, start = n.when, due = n.when + win;
++  if (n.record) {
++    const uint64_t len = std::max<uint64_t>(1, ci.epoch_seconds) * NS;
++    if (!ci.epoch_wall) {
++      ref = now;
++    } else if (ci.epoch > wall / len) {
++      late += ci.epoch * len - wall;	// numbered ahead of the wall clock
++    }
++    if (n.when > FAR / len) {
++      return 0;
++    }
++    start = n.when * len;
++    due = start + len + std::max(win, len);
++  }
++  if (start > ref) {
++    return 0;
++  }
++  return int64_t(ref + late) - int64_t(due);
++}
++
++void Reclaimer::remember(uint64_t h, uint64_t when, uint64_t now)
++{
++  auto [p, added] = not_before.emplace(h, when);
++  if (!added) {
++    // two names with one hash: the earlier time
++    p->second = p->second <= now ? when : std::min(p->second, when);
++  }
++}
++
++bool Reclaimer::name_agrees(const ReclaimItem &it) const
++{
++  VaultName n;
++  return parse_vault_name(it.oid.hobj.oid.name, it.oid.hobj.get_hash(), &n) &&
++    n.record == (it.kind == ItemKind::RECORD) &&
++    (!n.record || n.when == it.epoch) && chain_of(n) == it.chain;
++}
++
++// A name that is not understood may belong to any object of its hash.
++void Reclaimer::hold_name(const ghobject_t &g, const ReclaimItem *it,
++			  uint64_t now)
++{
++  incomplete = true;
++  auto [p, added] = held_hash.emplace(g.hobj.get_hash(), Hold());
++  Hold &h = p->second;
++  if (!added && h.pass != pass_no) {
++    return;	// known since an earlier pass, and counted
++  }
++  h.pass = pass_no;
++  h.retry = now + DAMAGE_RETRY_NS;
++  ++h.n;
++  VaultName n;
++  if (parse_vault_name(g.hobj.oid.name, g.hobj.get_hash(), &n)) {
++    h.pool = n.pool;
++  } else if (it && it->pool > 0) {
++    h.pool = it->pool;
++  }
++  lderr(cct) << "reclaim: " << g << ": the name cannot be parsed, or differs "
++	     << "from the attributes; everything of its hash is held" << dendl;
++}
++
++void Reclaimer::hold_unreadable(const ghobject_t &g, uint64_t now)
++{
++  VaultName n;
++  if (!parse_vault_name(g.hobj.oid.name, g.hobj.get_hash(), &n)) {
++    hold_name(g, nullptr, now);
++    return;
++  }
++  incomplete = true;
++  Hold &h = held_objects[chain_of(n)];
++  if (h.pass != pass_no) {
++    h = Hold{now + DAMAGE_RETRY_NS, n.pool, 0, pass_no};
++  }
++  ++h.n;
++}
++
++bool Reclaimer::held(const ReclaimItem &it) const
++{
++  return held_pools.count(it.pool) ||
++    (!(it.kind == ItemKind::RETIRED && it.oid.is_pgmeta()) &&
++     (held_hash.count(it.oid.hobj.get_hash()) || held_objects.count(it.chain)));
++}
++
++void Reclaimer::drop_held(vector<ReclaimItem> *items)
++{
++  if (held_hash.empty() && held_objects.empty() && held_pools.empty()) {
++    return;
++  }
++  incomplete = true;
++  items->erase(std::remove_if(items->begin(), items->end(),
++			      [this](auto &it) { return held(it); }),
++	       items->end());
++}
++
++uint64_t Reclaimer::note_ready(const Policy &policy,
++			       const ObjectStore::rv_clock_info_t &ci,
++			       uint64_t now, uint64_t wall,
++			       vector<ReclaimItem> *items)
++{
++  vector<ReclaimItem*> v;
++  v.reserve(items->size());
++  for (auto &it : *items) {
++    v.push_back(&it);
++  }
++  std::sort(v.begin(), v.end(), [](const ReclaimItem *a, const ReclaimItem *b) {
++    return a->chain != b->chain ? a->chain < b->chain : a->order < b->order;
++  });
++  uint64_t releasable = 0, run = 0;
++  const string *chain = nullptr;
++  for (auto *it : v) {
++    if (!chain || *chain != it->chain) {
++      chain = &it->chain;
++      run = 0;
++    }
++    if (it->vt == VT_NEVER) {
++      unknown_vt_pools.insert(it->pool);
++    }
++    if (policy.frozen(it->pool) ||
++	(cfg.triggers && !cfg.triggers->readable(it->pool))) {
++      continue;	// left out by name, until that changes
++    }
++    run = std::max(run, it->expiry);
++    if (it->kind == ItemKind::RECORD) {
++      run = std::max(run, sat_add(it->order, 2 * ci.epoch_seconds * NS + 1));
++    }
++    if (it->kind == ItemKind::RETIRED && it->oid.is_pgmeta()) {
++      continue;
++    }
++    if (run <= now) {
++      ++releasable;
++      continue;
++    }
++    // only what a names pass would take for due before that
++    if (it->kind == ItemKind::RETIRED) {
++      if (it->own_expiry <= sat_add(now, REMEMBER_AHEAD_NS)) {
++	remember(item_hash(*it), run, now);
++      }
++      continue;
++    }
++    VaultName n;
++    if (parse_vault_name(it->oid.hobj.oid.name, it->oid.hobj.get_hash(), &n) &&
++	overdue(n, policy.windows_for(n.pool), ci, now, wall) >=
++	  -REMEMBER_AHEAD_NS) {
++      remember(item_hash(*it), run, now);
++    }
++  }
++  return releasable;
++}
++
++// After a full scan: how wrong names were, and what not to read again soon.
++void Reclaimer::after_full(const Policy &policy,
++			   const ObjectStore::rv_clock_info_t &ci,
++			   uint64_t now, uint64_t wall, uint64_t raw,
++			   vector<ReclaimItem> *items)
++{
++  had_full = true;
++  full_wall = wall;
++  full_raw = raw;
++  full_policy = encode_policy(policy);
++  std::unordered_map<uint64_t, uint64_t>().swap(not_before);
++  unknown_vt_pools.clear();
++  late_ns = 0;
++  uint64_t late = 0;
++  for (auto &it : *items) {
++    VaultName n;
++    if (it.vt == VT_NEVER || it.kind == ItemKind::RETIRED ||
++	!parse_vault_name(it.oid.hobj.oid.name, it.oid.hobj.get_hash(), &n)) {
++      continue;
++    }
++    // with no window, and no wait for the epoch: the age by the name
++    uint64_t ref = wall, start = n.when, end = n.when;
++    if (n.record) {
++      const uint64_t len = std::max<uint64_t>(1, ci.epoch_seconds) * NS;
++      if (n.when > (1ull << 61) / len) {
++	continue;
++      }
++      ref = ci.epoch_wall ? wall : now;
++      start = n.when * len;
++      end = start + len;
++    }
++    if (start > ref) {
++      continue;	// always read
++    }
++    const int64_t by = (int64_t(now) - int64_t(it.vt)) -
++      (int64_t(ref) - int64_t(end));
++    if (by > 0) {
++      late = std::max(late, uint64_t(by));
++    }
++  }
++  late_ns = late;
++  note_ready(policy, ci, now, wall, items);
++}
++
++int Reclaimer::list_hash(ObjectStore::CollectionHandle &ch, int64_t pool,
++			 shard_id_t shard, uint32_t hash,
++			 vector<ghobject_t> *out)
++{
++  ghobject_t next, end = ghobject_t::get_max();
++  next.hobj.pool = pool;
++  next.hobj.set_hash(hash);
++  next.shard_id = shard;
++  if (const uint32_t k = next.hobj.get_bitwise_key_u32(); k != UINT32_MAX) {
++    end = next;
++    end.hobj.set_bitwise_key_u32(k + 1);
++  }
++  while (true) {
++    vector<ghobject_t> ls;
++    int r = do_list(ch, next, end, 1024, &ls, &next);
++    if (r < 0) {
++      lderr(cct) << "reclaim: list hash " << std::hex << hash << std::dec
++		 << " of " << ch->get_cid() << ": " << cpp_strerror(r) << dendl;
++      return r;
++    }
++    for (auto &g : ls) {
++      if (g.hobj.pool == pool && g.hobj.get_hash() == hash) {
++	out->push_back(g);
++      }
++    }
++    if (ls.empty() || next >= end) {
++      return 0;
++    }
++  }
++}
++
++int Reclaimer::load_group(Names &n, uint32_t hash, const RetiredColl *from,
++			  vector<ReclaimItem> *items, PassStats *st)
++{
++  const bool seen = !n.read.insert(hash).second;
++  if (held_hash.count(hash) ||
++      (seen && (!from || n.loaded.count({hash, from->base.pool})))) {
++    return 0;
++  }
++  vector<ReclaimItem> grp;
++  vector<std::pair<uint64_t, string>> names;	// hash of the name, chain
++  std::set<int64_t> pools;
++  vector<ghobject_t> ls;
++  auto mch = store->open_collection(coll_t::meta());
++  int r = 0;
++  if (!seen) {	// else: read already, and none was of this retired pool
++    r = list_hash(mch, hobject_t::POOL_META, shard_id_t::NO_SHARD, hash, &ls);
++    if (r < 0) {
++      return r;
++    }
++  }
++  for (auto &g : ls) {
++    tick();
++    const string &name = g.hobj.oid.name;
++    if (g.hobj.nspace != NSPACE || name.compare(0, 6, "rvctl_") == 0) {
++      continue;
++    }
++    ++st->read;
++    ReclaimItem it;
++    r = read_meta(mch, g, n.ci.legacy_vt, &it);
++    if (r < 0) {
++      hold_unreadable(g, n.now);
++    } else if (!name_agrees(it)) {
++      hold_name(g, &it, n.now);
++    }
++    VaultName vn;
++    if (parse_vault_name(name, hash, &vn)) {
++      names.emplace_back(name_hash(name), chain_of(vn));
++      pools.insert(vn.pool);
++    }
++    if (r == 0) {
++      grp.push_back(std::move(it));
++    }
++  }
++  if (held_hash.count(hash)) {
++    return 0;
++  }
++  // the same objects in retired collections, whether due or not
++  if (from) {
++    pools.insert(from->base.pool);
++  }
++  for (int64_t p : pools) {
++    n.loaded.insert({hash, p});
++  }
++  for (auto &rc : n.retired) {
++    if (!pools.count(rc.base.pool)) {
++      continue;
++    }
++    ghobject_t probe;
++    probe.hobj.pool = rc.pgid.pool();
++    probe.hobj.set_hash(hash);
++    probe.shard_id = rc.pgid.shard;
++    if (!rc.pgid.pgid.contains(rc.bits, probe)) {
++      continue;
++    }
++    ls.clear();
++    r = list_hash(rc.ch, rc.pgid.pool(), rc.pgid.shard, hash, &ls);
++    if (r < 0) {
++      return r;
++    }
++    for (auto &g : ls) {
++      tick();
++      if (g.is_pgmeta()) {
++	continue;
++      }
++      ReclaimItem it = rc.base;
++      it.oid = g;
++      it.chain = chain_key(g.hobj.pool, g.hobj.nspace, g.hobj.get_key(),
++			   g.hobj.oid.name);
++      it.name_len = g.hobj.oid.name.size();
++      struct stat sb;
++      if (store->stat(rc.ch, g, &sb) == 0) {
++	it.size = sb.st_size;
++      }
++      names.emplace_back(item_hash(it), it.chain);
++      grp.push_back(std::move(it));
++    }
++  }
++  if (!held_objects.empty()) {
++    for (auto &[h, chain] : names) {
++      if (auto p = held_objects.find(chain); p != held_objects.end()) {
++	remember(h, p->second.retry, n.now);
++      }
++    }
++  }
++  drop_held(&grp);
++  compute_expiry(n.policy, &grp);
++  if (uint64_t c = note_ready(n.policy, n.ci, n.now, n.wall, &grp); c) {
++    n.releasable += c;
++    std::move(grp.begin(), grp.end(), std::back_inserter(*items));
++  }
++  return 0;
++}
++
++int Reclaimer::scan_names(const Policy &policy,
++			  const ObjectStore::rv_clock_info_t &ci, uint64_t now,
++			  uint64_t wall, vector<ReclaimItem> *items,
++			  PassStats *st)
++{
++  auto retry = [now](auto &m) {
++    for (auto p = m.begin(); p != m.end(); ) {
++      p = p->second.retry <= now ? m.erase(p) : std::next(p);
++    }
++  };
++  retry(held_hash);
++  retry(held_objects);
++  retry(held_pools);
++  Names n{policy, ci, now, wall};
++
++  // retired collections: every marker, as in a full pass
++  vector<coll_t> colls;
++  int r = store->list_collections(colls);
++  if (r < 0) {
++    return r;
++  }
++  for (auto &c : colls) {
++    RetiredColl rc;
++    if (!c.is_pg(&rc.pgid)) {
++      continue;
++    }
++    rc.c = c;
++    rc.ch = store->open_collection(c);
++    if (!rc.ch) {
++      continue;
++    }
++    r = read_marker(c, rc.ch, ci.legacy_vt, &rc.base);
++    if (r < 0) {
++      lderr(cct) << "reclaim: marker of " << c << ": " << cpp_strerror(r)
++		 << dendl;
++      held_pools[rc.pgid.pool()] = Hold{now + DAMAGE_RETRY_NS,
++					int64_t(rc.pgid.pool()), 1, pass_no};
++    }
++    if (r > 0) {
++      rc.bits = std::max(0, store->collection_bits(rc.ch));
++      n.retired.push_back(std::move(rc));
++    }
++  }
++  vector<ReclaimItem> markers;
++  for (auto &rc : n.retired) {
++    ReclaimItem it = rc.base;
++    it.oid = rc.pgid.make_pgmeta_oid();
++    it.chain = "\x01coll\x01" + stringify(rc.c);
++    markers.push_back(std::move(it));
++  }
++  compute_expiry(policy, &markers);
++
++  struct PoolInfo {
++    bool skip = false;		///< nothing of it can be released now
++    const Windows *w = nullptr;
++    const DynamicPolicy *dyn = nullptr;
++  };
++  map<int64_t, PoolInfo> pools;
++  auto pool_info = [&](int64_t pool) -> const PoolInfo& {
++    auto [p, added] = pools.emplace(pool, PoolInfo());
++    if (added) {
++      p->second.skip = policy.frozen(pool) || held_pools.count(pool) ||
++	(cfg.triggers && !cfg.triggers->readable(pool));
++      p->second.w = &policy.windows_for(pool);
++      p->second.dyn = cfg.triggers ? policy.dynamic_for(pool) : nullptr;
++    }
++    return p->second;
++  };
++
++  // The names: which hash groups may have something due, and since when.
++  // What a group's items are is read later, all of them.
++  struct Candidate {
++    int64_t overdue;
++    uint32_t hash;
++    int retired;		///< index, or -1: a hash group
++  };
++  vector<Candidate> cands;
++  Candidate cur{-1, 0, -1};
++  auto flush = [&] {
++    if (cur.overdue >= 0 && !held_hash.count(cur.hash)) {
++      cands.push_back(cur);
++    }
++    cur.overdue = -1;
++  };
++  const PoolInfo *pi = nullptr;
++  int64_t pi_pool = -1;
++  if (auto mch = store->open_collection(coll_t::meta()); mch) {
++    ghobject_t next;
++    while (!ended) {
++      vector<ghobject_t> ls;
++      r = do_list(mch, next, ghobject_t::get_max(), 1024, &ls, &next);
++      if (r < 0) {
++	lderr(cct) << "reclaim: list meta: " << cpp_strerror(r) << dendl;
++	return r;
++      }
++      tick();
++      for (auto &g : ls) {
++	const string &name = g.hobj.oid.name;
++	if (g.hobj.nspace != NSPACE || name.compare(0, 6, "rvctl_") == 0) {
++	  continue;
++	}
++	if (g.hobj.get_hash() != cur.hash) {
++	  flush();
++	  cur.hash = g.hobj.get_hash();
++	}
++	VaultName vn;
++	if (!parse_vault_name(name, cur.hash, &vn)) {
++	  auto h = held_hash.find(cur.hash);
++	  if (h == held_hash.end() || h->second.pass == pass_no) {
++	    ReclaimItem it;	// for the pool it belongs to
++	    const bool known = read_meta(mch, g, ci.legacy_vt, &it) == 0;
++	    hold_name(g, known ? &it : nullptr, now);
++	  }
++	  continue;
++	}
++	if (!pi || vn.pool != pi_pool) {
++	  pi = &pool_info(vn.pool);
++	  pi_pool = vn.pool;
++	}
++	if (!vn.record && vn.when > n.wall) {
++	  n.wall = std::max(n.wall, wall_ns());	// vaulted during this pass
++	}
++	if (pi->dyn) {
++	  // for the cap, a time no later than the item's own
++	  uint64_t start = vn.when, ref = n.wall, from = 0;
++	  if (vn.record) {
++	    const uint64_t len = std::max<uint64_t>(1, ci.epoch_seconds) * NS;
++	    start = vn.when > (1ull << 61) / len ? VT_NEVER : vn.when * len;
++	    ref = ci.epoch_wall ? n.wall : now;
++	  }
++	  if (start <= ref && !unknown_vt_pools.count(vn.pool)) {
++	    const uint64_t age = ref - start + late_ns + CLOCK_DRIFT_NS;
++	    from = now > age ? now - age : 0;
++	  }
++	  auto l = left_from.emplace(vn.pool, VT_NEVER).first;
++	  // covered: by an interval that is still open and began before that
++	  if (from < l->second &&
++	      !cfg.triggers->window(vn.pool, unhex(vn.oid), VT_NEVER, from,
++				    pi->dyn)) {
++	    l->second = from;
++	  }
++	}
++	if (pi->skip) {
++	  continue;
++	}
++	int64_t od = overdue(vn, *pi->w, ci, now, n.wall);
++	if (od < 0 || od <= cur.overdue) {
++	  continue;
++	}
++	if (auto p = not_before.find(name_hash(name)); p != not_before.end()) {
++	  if (p->second > now) {
++	    continue;
++	  }
++	  od = now - p->second;
++	}
++	cur.overdue = std::max(cur.overdue, od);
++      }
++      if (ls.empty() || next.is_max()) {
++	break;
++      }
++    }
++    flush();
++  }
++  for (size_t i = 0; i < markers.size(); ++i) {
++    auto &m = markers[i];
++    if (cfg.triggers && policy.dynamic_for(m.pool) && m.vt != VT_NEVER &&
++	!cfg.triggers->deletion_covers(m.pool, m.vt)) {
++      auto l = left_from.emplace(m.pool, m.vt).first;
++      l->second = std::min(l->second, m.vt);
++    }
++    if (m.expiry <= now && !pool_info(m.pool).skip) {
++      cands.push_back(Candidate{int64_t(now - m.expiry), 0, int(i)});
++    }
++    if (!held_pools.count(m.pool)) {
++      items->push_back(std::move(m));
++    }
++  }
++
++  // Read the groups, the oldest first, until the pass has all it may
++  // release. What turns out to be held does not count, and is not read again
++  // before it can be released.
++  std::sort(cands.begin(), cands.end(), [](auto &a, auto &b) {
++    return a.overdue > b.overdue;
++  });
++  for (auto &c : cands) {
++    if (ended || n.releasable >= cfg.max_per_pass) {
++      more = true;
++      break;
++    }
++    if (c.retired < 0) {
++      r = load_group(n, c.hash, nullptr, items, st);
++      if (r < 0) {
++	return r;
++      }
++      continue;
++    }
++    RetiredColl &rc = n.retired[c.retired];
++    ghobject_t next;
++    while (!more) {
++      vector<ghobject_t> ls;
++      r = do_list(rc.ch, next, ghobject_t::get_max(), 1024, &ls, &next);
++      if (r < 0) {
++	lderr(cct) << "reclaim: list " << rc.c << ": " << cpp_strerror(r)
++		   << dendl;
++	return r;
++      }
++      for (auto &g : ls) {
++	tick();
++	if (g.is_pgmeta()) {
++	  continue;
++	}
++	const uint32_t hash = g.hobj.get_hash();
++	ReclaimItem it = rc.base;
++	it.oid = g;
++	if (auto p = not_before.find(item_hash(it));
++	    p != not_before.end() && p->second > now) {
++	  continue;
++	}
++	if (ended || n.releasable >= cfg.max_per_pass) {
++	  more = true;
++	  break;
++	}
++	if (g.hobj.pool == int64_t(rc.pgid.pool())) {
++	  r = load_group(n, hash, &rc, items, st);
++	  if (r < 0) {
++	    return r;
++	  }
++	  continue;
++	}
++	// a temporary object: a chain of its own
++	it.chain = chain_key(g.hobj.pool, g.hobj.nspace, g.hobj.get_key(),
++			     g.hobj.oid.name);
++	it.name_len = g.hobj.oid.name.size();
++	struct stat sb;
++	if (store->stat(rc.ch, g, &sb) == 0) {
++	  it.size = sb.st_size;
++	}
++	vector<ReclaimItem> one{std::move(it)};
++	drop_held(&one);
++	compute_expiry(policy, &one);
++	if (note_ready(policy, ci, now, n.wall, &one)) {
++	  ++n.releasable;
++	  items->push_back(std::move(one.front()));
++	}
++      }
++      if (ls.empty() || next.is_max()) {
++	break;
++      }
++    }
++  }
++  drop_held(items);
++  // decided on by the attributes of every item, as after a full scan
+   compute_expiry(policy, items);
+   return 0;
+ }
+@@ -535,11 +1364,11 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+ {
+   *st = PassStats();
+   ObjectStore::rv_clock_info_t ci;
+-  if (!policy || store->rv_clock_info(&ci) < 0 || !ci.started) {
++  uint64_t now = 0;
++  if (!policy || do_clock(&ci, &now) < 0 || !ci.started) {
+     st->failed_closed = true;
+     return 0;
+   }
+-  const uint64_t now = store->rv_vault_time();
+   if (!now) {
+     st->failed_closed = true;
+     return 0;
+@@ -547,7 +1376,39 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+   ended = false;
+   incomplete = false;
+   vector<ReclaimItem> items;
+-  int r = scan(*policy, now, ci.legacy_vt, &items);
++  int r;
++  if (names_first) {
++    scan_now = now;
++    ++pass_no;
++    more = false;
++    left_from.clear();
++    const uint64_t raw = raw_ns(), wall = wall_ns();
++    st->full = need_full(*policy);
++    if (st->full) {
++      held_hash.clear();
++      held_objects.clear();
++      held_pools.clear();
++      r = scan(*policy, now, ci.legacy_vt, &items);
++      if (r == 0) {
++	after_full(*policy, ci, now, wall, raw, &items);
++      }
++    } else {
++      r = scan_names(*policy, ci, now, wall, &items, st);
++    }
++    st->scan_ns = raw_ns() - raw;
++    for (auto &[k, h] : held_hash) {
++      st->damaged[h.pool] += h.n;
++    }
++    for (auto &[k, h] : held_objects) {
++      st->damaged[h.pool] += h.n;
++    }
++    for (auto &[k, h] : held_pools) {
++      st->damaged[h.pool] += h.n;
++    }
++    incomplete |= !st->damaged.empty();
++  } else {
++    r = scan(*policy, now, ci.legacy_vt, &items);
++  }
+   if (r < 0) {
+     return r;
+   }
+@@ -685,8 +1546,14 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+       return r;
+     }
+     done_n += batch.size();
++    if (names_first) {
++      for (auto *it : batch) {
++	not_before.erase(item_hash(*it));
++      }
++    }
+   }
+-  if (!current()) {
++  st->remembered = not_before.size();
++  if (!current() || more) {
+     st->truncated = true;
+   }
+   if (!st->truncated) {
+@@ -709,6 +1576,9 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+ 	if (auto o = oldest.find(pool); o != oldest.end()) {
+ 	  vt = std::min(vt, o->second);
+ 	}
++	if (auto l = left_from.find(pool); l != left_from.end()) {
++	  vt = std::min(vt, l->second);	// what a names pass did not read
++	}
+ 	cfg.triggers->note_released(pool, vt);
+       }
+     }
+@@ -723,6 +1593,12 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+ 		<< (st->held_triggers
+ 		    ? " held_triggers=" + std::to_string(st->held_triggers)
+ 		    : string())
++		<< (names_first
++		    ? string(st->full ? " full" : " names read=" +
++			     std::to_string(st->read)) +
++		      " scan_ms=" + std::to_string(st->scan_ns / 1000000) +
++		      " remembered=" + std::to_string(st->remembered)
++		    : string())
+ 		<< (st->truncated ? " truncated" : "") << dendl;
+   return 0;
+ }
+diff --git a/src/os/RVReclaim.h b/src/os/RVReclaim.h
+index 4b43dd7..f0512f3 100644
+--- a/src/os/RVReclaim.h
++++ b/src/os/RVReclaim.h
+@@ -20,6 +20,12 @@
+  *                                item of the same object on this OSD)
+  * grouped by object name (pool, nspace, key, name), not by nid, so that
+  * restore of any state not yet expired still finds every newer item.
++ *
++ * rv_reclaim_names_first (notes/dyn/names-first-design.md): a pass lists the
++ * names first and reads only the hash groups that may hold something due. A
++ * name only nominates: what is released is decided by the code above, from
++ * the stored attributes, on every item of the group. Now and then a full pass
++ * reads everything.
+  */
+ 
+ #pragma once
+@@ -28,8 +34,12 @@
+ #include <cstdint>
+ #include <functional>
+ #include <map>
++#include <optional>
+ #include <set>
+ #include <string>
++#include <string_view>
++#include <unordered_map>
++#include <unordered_set>
+ #include <vector>
+ 
+ #include "common/ceph_context.h"
+@@ -59,6 +69,36 @@ struct ReclaimConfig {
+   /// grant is one more term in the maximum of an item's window. Nothing of a
+   /// pool whose triggers cannot be read is released. nullptr: no triggers.
+   Triggers *triggers = nullptr;
++  /// rv_reclaim_names_first; unset: as the option says
++  std::optional<bool> names_first;
++  /// the wall clock and the raw clock, ns; unset: the system's. Only what is
++  /// read depends on them, never what is released.
++  std::function<uint64_t()> wall_ns, raw_ns;
++};
++
++/// rv_reclaim_names_first: does the policy file still say what a running pass
++/// was started with? Validated again at most every `every_ns`.
++class PolicyWatch {
++public:
++  PolicyWatch(const std::string &path, uid_t owner, const std::string &top,
++	      uint64_t every_ns)
++    : path(path), owner(owner), top(top), every_ns(every_ns) {}
++  void loaded(const PolicyStamp &s, uint64_t now) {
++    stamp = s;
++    checked = now;
++    ok = true;
++  }
++  /// `now`: monotonic, ns. False from then on if the file changed or is no
++  /// longer valid.
++  bool unchanged(uint64_t now);
++private:
++  const std::string path;
++  const uid_t owner;
++  const std::string top;
++  const uint64_t every_ns;
++  PolicyStamp stamp;
++  uint64_t checked = 0;
++  bool ok = true;
+ };
+ 
+ enum class ItemKind { DELETE, RECORD, STRAY, RECOVERY, RETIRED };
+@@ -108,6 +148,13 @@ struct PassStats {
+   bool failed_closed = false;	///< no policy, or no vault clock: nothing released
+   bool truncated = false;	///< max_per_pass reached, or stopped
+   std::set<int64_t> retired_pools;	///< pools with retired collections left
++  // rv_reclaim_names_first
++  bool full = true;		///< everything was read
++  uint64_t scan_ns = 0;		///< time the scan took
++  uint64_t read = 0;		///< names pass: entries whose attributes were read
++  uint64_t remembered = 0;	///< entries with a "not before" time
++  /// damaged entries that hold back release now, by pool (-1: not known)
++  std::map<int64_t, uint64_t> damaged;
+ };
+ 
+ /// Bytes the vault holds on this store: allocated in the meta pool (entries
+@@ -115,10 +162,21 @@ struct PassStats {
+ /// retired collections left. For the vault warning (design section 5).
+ uint64_t vault_allocated(ObjectStore *store, const std::set<int64_t> &pools);
+ 
++/// What the name of a vault entry says (osd/ReplicaVault.cc vault_name,
++/// BlueStore::_rv_record_oid).
++struct VaultName {
++  bool record = false;
++  int64_t pool = -1;
++  uint64_t when = 0;		///< entry: wall time, ns; record: epoch number
++  std::string_view nspace, key, oid;	///< hex
++};
++/// false: not a name this build writes. `hash`: of the vault object.
++bool parse_vault_name(std::string_view name, uint32_t hash, VaultName *out);
++
+ class Reclaimer {
+ public:
+-  Reclaimer(CephContext *cct, ObjectStore *store, ReclaimConfig cfg)
+-    : cct(cct), store(store), cfg(cfg) {}
++  Reclaimer(CephContext *cct, ObjectStore *store, ReclaimConfig cfg);
++  virtual ~Reclaimer() = default;
+ 
+   /// Scan every item and compute effective expiries, without releasing.
+   int scan(const Policy &policy, uint64_t now_vt, uint64_t legacy_vt,
+@@ -130,10 +188,27 @@ public:
+   int pass(const Policy *policy, PassStats *st,
+ 	   const std::atomic<bool> *stop = nullptr);
+ 
++protected:
++  // what the store is asked, and told: replaced by unit tests
++  virtual int do_list(ObjectStore::CollectionHandle &ch,
++		      const ghobject_t &start, const ghobject_t &end, int max,
++		      std::vector<ghobject_t> *ls, ghobject_t *next);
++  virtual int do_getattrs(ObjectStore::CollectionHandle &ch,
++			  const ghobject_t &g,
++			  std::map<std::string, ceph::buffer::list, std::less<>> &a);
++  virtual int do_marker(ObjectStore::CollectionHandle &ch, const ghobject_t &g,
++			std::map<std::string, ceph::buffer::list> *vals);
++  virtual int release(const std::vector<const ReclaimItem*> &batch,
++		      uint64_t now_vt, PassStats *st);
++  /// the vault clock: its state, and vault time now; < 0 if there is none
++  virtual int do_clock(ObjectStore::rv_clock_info_t *ci, uint64_t *now);
++  virtual uint64_t name_hash(const std::string &name) const;
++
+ private:
+   CephContext *cct;
+   ObjectStore *store;
+   ReclaimConfig cfg;
++  const bool names_first;	///< rv_reclaim_names_first
+   bool ended = false;		///< cfg.tick ended this pass
+   bool incomplete = false;	///< the scan could not read something
+   uint64_t generation = 0;	///< of cfg.triggers, at compute_expiry
+@@ -152,11 +227,95 @@ private:
+ 		       const std::vector<ReclaimItem> &items, bool *fired);
+   int scan_meta(ObjectStore::CollectionHandle &mch, uint64_t legacy_vt,
+ 		std::vector<ReclaimItem> *items);
++  int read_meta(ObjectStore::CollectionHandle &mch, const ghobject_t &g,
++		uint64_t legacy_vt, ReclaimItem *it);
++  /// 1: `c` is retired, and `base` says what its marker says; 0: it is not
++  int read_marker(const coll_t &c, ObjectStore::CollectionHandle &ch,
++		  uint64_t legacy_vt, ReclaimItem *base);
+   int scan_retired(uint64_t legacy_vt, std::vector<ReclaimItem> *items);
+   void compute_expiry(const Policy &policy, std::vector<ReclaimItem> *items);
+-  int release(const std::vector<const ReclaimItem*> &batch, uint64_t now_vt,
+-	      PassStats *st);
+   int finish_collection(const coll_t &c, uint64_t now_vt, PassStats *st);
++
++  // rv_reclaim_names_first. Everything below is in memory only, and says what
++  // to read, or what to hold back; nothing here releases an item.
++
++  struct RetiredColl {
++    coll_t c;
++    spg_t pgid;
++    ObjectStore::CollectionHandle ch;
++    int bits = 0;
++    ReclaimItem base;		///< of its objects
++  };
++  /// Damage that holds items back, until it is looked at again.
++  struct Hold {
++    uint64_t retry = 0;		///< vault time, ns
++    int64_t pool = -1;
++    uint64_t n = 0;		///< damaged entries
++    uint64_t pass = 0;		///< which counted them
++  };
++  /// What one names pass works with.
++  struct Names {
++    const Policy &policy;
++    const ObjectStore::rv_clock_info_t &ci;
++    uint64_t now = 0;		///< vault time
++    uint64_t wall = 0;
++    std::vector<RetiredColl> retired;
++    std::unordered_set<uint32_t> read;	///< hashes whose meta entries were read
++    std::set<std::pair<uint32_t, int64_t>> loaded;	///< and by pool, all of it
++    uint64_t releasable = 0;
++  };
++
++  uint64_t wall_ns() const;
++  uint64_t raw_ns() const;
++  bool need_full(const Policy &policy) const;
++  /// by the name alone: how long ago, ns, the entry may have become
++  /// releasable at the earliest; negative: how long until then
++  int64_t overdue(const VaultName &n, const Windows &w,
++		  const ObjectStore::rv_clock_info_t &ci, uint64_t now,
++		  uint64_t wall) const;
++  int scan_names(const Policy &policy, const ObjectStore::rv_clock_info_t &ci,
++		 uint64_t now, uint64_t wall, std::vector<ReclaimItem> *items,
++		 PassStats *st);
++  /// everything of one 32-bit hash in `ch`
++  int list_hash(ObjectStore::CollectionHandle &ch, int64_t pool,
++		shard_id_t shard, uint32_t hash, std::vector<ghobject_t> *out);
++  /// read a hash group whole; its items are added to `items` if any of them
++  /// can be released
++  int load_group(Names &n, uint32_t hash, const RetiredColl *from,
++		 std::vector<ReclaimItem> *items, PassStats *st);
++  /// remember when what cannot be released yet can be; the number of
++  /// releasable items
++  uint64_t note_ready(const Policy &policy,
++		      const ObjectStore::rv_clock_info_t &ci, uint64_t now,
++		      uint64_t wall, std::vector<ReclaimItem> *items);
++  void after_full(const Policy &policy,
++		  const ObjectStore::rv_clock_info_t &ci, uint64_t now,
++		  uint64_t wall, uint64_t raw, std::vector<ReclaimItem> *items);
++  uint64_t item_hash(const ReclaimItem &it) const;
++  void remember(uint64_t h, uint64_t when, uint64_t now);
++  void hold_name(const ghobject_t &g, const ReclaimItem *it, uint64_t now);
++  void hold_unreadable(const ghobject_t &g, uint64_t now);
++  /// `it` as read from its attributes says what its name says
++  bool name_agrees(const ReclaimItem &it) const;
++  bool held(const ReclaimItem &it) const;
++  void drop_held(std::vector<ReclaimItem> *items);
++
++  /// "not before": hash of the name -> vault time, ns, before which the item
++  /// cannot be released
++  std::unordered_map<uint64_t, uint64_t> not_before;
++  std::map<uint32_t, Hold> held_hash;	///< by hash: a name not understood
++  std::map<std::string, Hold> held_objects;	///< by chain: not readable
++  std::map<int64_t, Hold> held_pools;	///< a retired marker not readable
++  std::set<int64_t> unknown_vt_pools;	///< pools with items without a vault time
++  bool more = false;		///< the pass limit left releasable items out
++  /// for the cap: vault time before which a names pass knows of nothing left
++  std::map<int64_t, uint64_t> left_from;
++  uint64_t scan_now = 0;	///< vault time of this pass
++  uint64_t pass_no = 0;
++  bool had_full = false;
++  uint64_t full_wall = 0, full_raw = 0;	///< clocks at the last full pass
++  std::string full_policy;	///< the policy then
++  uint64_t late_ns = 0;		///< the most a name was found to look too young
+ };
+ 
+ } // namespace replicavault
+diff --git a/src/osd/OSD.cc b/src/osd/OSD.cc
+index 91be9c0..955914f 100644
+--- a/src/osd/OSD.cc
++++ b/src/osd/OSD.cc
+@@ -5600,8 +5600,15 @@ void OSD::rv_reclaim_entry()
+       policy ? &*policy : last_good ? &*last_good : nullptr,
+       store->rv_vault_time()) == 0;
+   };
++  // rv_reclaim_names_first (notes/dyn/names-first-design.md)
++  const bool names_first = cct->_conf.get_val<bool>("rv_reclaim_names_first");
++  PolicyWatch watch(policy_path(), 0, "/", check_s * NS);
+   bool evaluated_ok = false;
+   cfg.tick = [&] {
++    if (names_first && policy &&
++	!watch.unchanged(ceph::mono_clock::now().time_since_epoch().count())) {
++      return false;	// a freeze must not wait for a long pass
++    }
+     flush_groups();
+     if (auto *c = store->rv_counters(); c && c->groups().active() &&
+ 	ceph::mono_clock::now().time_since_epoch().count() - evaluated >=
+@@ -5639,6 +5646,7 @@ void OSD::rv_reclaim_entry()
+   }
+   auto mono = [] { return uint64_t(ceph::mono_clock::now().time_since_epoch().count()); };
+   uint64_t fail_logged = 0, next_pass = 0, warn_logged = 0;
++  uint64_t list_logged = 0, damage_logged = 0;
+   uint64_t flushed = mono();
+   uint64_t next_due = VT_NEVER;
+   dout(1) << "replicavault: reclaimer started, policy " << policy_path()
+@@ -5702,6 +5710,7 @@ void OSD::rv_reclaim_entry()
+       policy = np;
+       last_good = np;
+       stamp = ns;
++      watch.loaded(ns, mono());
+       fail_err.clear();
+       if (store_due) {
+ 	// retried at the next check if the write fails
+@@ -5762,15 +5771,40 @@ void OSD::rv_reclaim_entry()
+     alert();
+     const uint64_t vt = store->rv_vault_time();
+     if (evaluated_ok &&
+-	(mono() >= next_pass || changed || (vt && vt >= next_due))) {
++	(mono() >= next_pass || changed ||
++	 (!names_first && vt && vt >= next_due))) {
+       PassStats st;
+       int r = rc.pass(policy ? &*policy : nullptr, &st, &rv_reclaim_stopping);
+       if (r < 0) {
+ 	derr << "replicavault: reclaim pass: " << cpp_strerror(r) << dendl;
++	if (names_first &&
++	    (!list_logged || mono() - list_logged >= FAIL_LOG_S * NS)) {
++	  clog->warn() << "replicavault: a reclaim pass failed ("
++		       << cpp_strerror(r) << ") and released nothing more";
++	  list_logged = mono();
++	}
++      }
++      if (!st.damaged.empty() &&
++	  (!damage_logged || mono() - damage_logged >= FAIL_LOG_S * NS)) {
++	uint64_t n = 0;
++	std::ostringstream by;
++	for (auto &[pool, k] : st.damaged) {
++	  by << (n ? ", " : "") << "pool "
++	     << (pool < 0 ? string("unknown") : std::to_string(pool)) << ": " << k;
++	  n += k;
++	}
++	clog->warn() << "replicavault: " << n << " damaged vault entries hold "
++		     << "back the release of their objects (" << by.str() << ")";
++	damage_logged = mono();
+       }
+       alert();
+       next_due = st.next_due;
+       next_pass = st.truncated ? 0 : mono() + interval_s * NS;
++      if (names_first && !st.truncated) {
++	// not whenever something falls due: with steady deletes that is always
++	next_pass = mono() + std::max(std::min<uint64_t>(interval_s, 60) * NS,
++				      std::min(10 * st.scan_ns, 120 * NS));
++      }
+       // the vault warning (fail-closed (a), design section 5): Ceph's own
+       // full handling stays in charge; nothing is released early for space
+       if (policy && policy->vault_warn_ratio > 0 && !st.failed_closed) {
+@@ -5801,7 +5835,7 @@ void OSD::rv_reclaim_entry()
+     }
+     // sleep until the next check, pass or expiry, whichever comes first
+     uint64_t wait_s = std::min(check_s, interval_s);
+-    if (vt && next_due != VT_NEVER && next_due > vt) {
++    if (!names_first && vt && next_due != VT_NEVER && next_due > vt) {
+       wait_s = std::min<uint64_t>(wait_s, (next_due - vt) / NS + 1);
+     }
+     if (auto *c = store->rv_counters(); c && c->groups().active()) {
+diff --git a/src/test/objectstore/store_test.cc b/src/test/objectstore/store_test.cc
+index 955e607..9b9825e 100644
+--- a/src/test/objectstore/store_test.cc
++++ b/src/test/objectstore/store_test.cc
+@@ -24,6 +24,9 @@
+ #include <boost/random/uniform_int.hpp>
+ #include <boost/random/binomial_distribution.hpp>
+ #include <fmt/format.h>
++#include <fstream>
++#include <malloc.h>
++#include <random>
+ #include <gtest/gtest.h>
+ 
+ #include "global/global_context.h"
+@@ -8454,9 +8457,31 @@ public:
+   }
+   // a deleted-object entry as osd/ReplicaVault.cc stages it, with these
+   // rv.* attributes (and rv.pool, rv.oid, rv.nspace, rv.key for its chain)
++  // With rv_reclaim_names_first, entries need the names the build writes
++  static bool names_on() {
++    return g_conf().get_val<bool>("rv_reclaim_names_first");
++  }
++  static string hex(const string& s) {
++    string out;
++    for (unsigned char c : s) {
++      out += fmt::format("{:02x}", c);
++    }
++    return out;
++  }
++  static string entry_name(int64_t pool, const string& name, uint64_t wall_ns,
++                           int version = 1) {
++    return fmt::format("rv1_{}_{}.0_1-{}_{}.{:09}___{}", pool, pool, version,
++                       wall_ns / NS, wall_ns % NS, hex(name));
++  }
++  static string record_name(int64_t pool, const string& name, uint32_t hash,
++                            uint64_t epoch, uint64_t nid) {
++    return fmt::format("rvow1_{}_{}_{:08x}_{:x}_head___{}", epoch, pool, hash, nid,
++                       hex(name));
++  }
+   ghobject_t make_entry(const string& name, map<string, string> rv, size_t bytes,
+                         int64_t pool = 1) {
+-    ghobject_t g(hobject_t(object_t("rv1_" + name), "", CEPH_NOSNAP, 0x3000,
++    ghobject_t g(hobject_t(object_t(names_on() ? entry_name(pool, name, ceph_clock_now().to_nsec())
++                                    : "rv1_" + name), "", CEPH_NOSNAP, 0x3000,
+                            hobject_t::POOL_META, "replicavault"));
+     rv["rv.pool"] = stringify(pool);
+     rv["rv.oid"] = name;
+@@ -10379,7 +10404,8 @@ public:
+     return f;
+   }
+   ghobject_t entry(const string& name, uint64_t vt, int64_t pool = 7, int tag = 0) {
+-    ghobject_t g(hobject_t(object_t("rv1_" + stringify(tag) + name), "", CEPH_NOSNAP, 0x3000,
++    ghobject_t g(hobject_t(object_t(names_on() ? entry_name(pool, name, ceph_clock_now().to_nsec(), tag)
++                                    : "rv1_" + stringify(tag) + name), "", CEPH_NOSNAP, 0x3000,
+                            hobject_t::POOL_META, "replicavault"));
+     map<string, bufferlist, std::less<>> a;
+     for (auto& [k, v] : map<string, string>{
+@@ -10391,7 +10417,8 @@ public:
+     return g;
+   }
+   ghobject_t record(const string& name, uint64_t start, uint64_t end) {
+-    ghobject_t g(hobject_t(object_t("rvow1_" + stringify(start) + name), "", CEPH_NOSNAP,
++    ghobject_t g(hobject_t(object_t(names_on() ? record_name(7, name, 0x3000, 5, start)
++                                    : "rvow1_" + stringify(start) + name), "", CEPH_NOSNAP,
+                            0x3000, hobject_t::POOL_META, "replicavault"));
+     map<string, bufferlist, std::less<>> a;
+     for (auto& [k, v] : map<string, string>{
+@@ -11069,6 +11096,1323 @@ TEST_P(RVDynWindowTest, Alerts) {
+   deep_fsck_remount();
+ }
+ 
++// ---------------------------------------------------------------------------
++// rv_reclaim_names_first (notes/dyn/names-first-design.md, RP_CRITERIA.md):
++// passes that read the names first release what a full scan would, never more.
++
++// A reclaimer on simulated clocks, that can fail, count and only pretend.
++class NamesReclaimer : public replicavault::Reclaimer {
++public:
++  struct Clocks {
++    uint64_t v = 0, wall = 0, raw = 0;	///< ns
++    uint64_t es = 60;		///< epoch length, s
++    bool epoch_wall = true;
++    uint64_t epoch_ahead = 0;	///< epochs the numbering is ahead by
++    uint64_t legacy_vt = 0;
++    uint64_t epoch() const {
++      return (epoch_wall ? wall : v) / 1000000000ull / es + epoch_ahead;
++    }
++  };
++  NamesReclaimer(ObjectStore* store, replicavault::ReclaimConfig cfg, const Clocks* c)
++    : Reclaimer(g_ceph_context, store, with_clocks(cfg, c)), c(c) {}
++
++  std::set<ghobject_t> unreadable;	///< getattrs fails
++  std::function<int(const coll_t&, bool whole)> list_fault;
++  std::function<void(int page)> on_meta_page;	///< before a page of a whole listing
++  bool dry = false;		///< decide, but release nothing
++  bool one_hash = false;	///< every name has the same hash
++  std::vector<ghobject_t> gone;	///< released, in order; all passes
++  std::vector<ghobject_t> read;
++  uint64_t retired_whole = 0;	///< whole listings of a retired collection
++
++protected:
++  static replicavault::ReclaimConfig with_clocks(replicavault::ReclaimConfig cfg,
++                                                 const Clocks* c) {
++    cfg.wall_ns = [c] { return c->wall; };
++    cfg.raw_ns = [c] { return c->raw; };
++    return cfg;
++  }
++  int do_clock(ObjectStore::rv_clock_info_t* ci, uint64_t* now) override {
++    ci->started = true;
++    ci->v = ci->h = *now = c->v;
++    ci->legacy_vt = c->legacy_vt;
++    ci->epoch_seconds = c->es;
++    ci->epoch_wall = c->epoch_wall;
++    ci->epoch = c->epoch();
++    return 0;
++  }
++  int do_list(ObjectStore::CollectionHandle& ch, const ghobject_t& start,
++              const ghobject_t& end, int max, vector<ghobject_t>* ls,
++              ghobject_t* next) override {
++    const bool whole = end.is_max() && max == 1024 && !in_hash(start, ch);
++    if (whole && ch->get_cid() == coll_t::meta() && on_meta_page) {
++      on_meta_page(page = start == ghobject_t() ? 0 : page + 1);
++    }
++    retired_whole += whole && ch->get_cid() != coll_t::meta() && start == ghobject_t();
++    if (list_fault) {
++      if (int r = list_fault(ch->get_cid(), whole); r < 0) {
++        return r;
++      }
++    }
++    return Reclaimer::do_list(ch, start, end, max, ls, next);
++  }
++  int do_getattrs(ObjectStore::CollectionHandle& ch, const ghobject_t& g,
++                  map<string, bufferlist, std::less<>>& a) override {
++    read.push_back(g);
++    return unreadable.count(g) ? -EIO : Reclaimer::do_getattrs(ch, g, a);
++  }
++  int release(const vector<const replicavault::ReclaimItem*>& batch, uint64_t now,
++              replicavault::PassStats* st) override {
++    for (auto* i : batch) {
++      gone.push_back(i->oid);
++    }
++    if (!dry) {
++      return Reclaimer::release(batch, now, st);
++    }
++    st->released += batch.size();
++    return 0;
++  }
++  uint64_t name_hash(const string& n) const override {
++    return one_hash ? 1 : Reclaimer::name_hash(n);
++  }
++private:
++  // a listing of the last hash value has no end either
++  static bool in_hash(const ghobject_t& s, ObjectStore::CollectionHandle&) {
++    return s != ghobject_t() && s.hobj.get_bitwise_key_u32() == UINT32_MAX;
++  }
++  const Clocks* c;
++  int page = 0;
++};
++
++class RVNamesTest : public RVDynWindowTest {
++public:
++  using Policy = replicavault::Policy;
++  using PassStats = replicavault::PassStats;
++  using Names = std::set<ghobject_t>;
++  NamesReclaimer::Clocks c;
++  static constexpr uint64_t H = 3600 * NS, MIN = 60 * NS;
++  int serial = 0;
++  uint64_t last_held = 0;
++
++  void begin() {
++    ow_setup();
++    ow_begin(600);
++    while (!store->rv_vault_time()) {
++      usleep(100000);
++    }
++    c.wall = ceph_clock_now().to_nsec();
++    c.raw = 1000 * H;
++    c.v = c.wall - 500 * H;	// it has been down now and then
++    c.legacy_vt = c.v - 300 * H;
++  }
++  // time passes; vault time runs a little slower, and not while down
++  void pass_time(uint64_t ns, bool down = false) {
++    c.wall += ns;
++    c.raw += ns;
++    c.v += down ? 0 : ns / 1000 * 999;
++  }
++  std::unique_ptr<NamesReclaimer> rec_on(replicavault::ReclaimConfig cfg = fast_cfg()) {
++    cfg.names_first = true;
++    return std::make_unique<NamesReclaimer>(store.get(), cfg, &c);
++  }
++  std::unique_ptr<NamesReclaimer> rec_off(replicavault::ReclaimConfig cfg = fast_cfg()) {
++    cfg.names_first = false;
++    auto r = std::make_unique<NamesReclaimer>(store.get(), cfg, &c);
++    r->dry = true;
++    return r;
++  }
++  PassStats go(NamesReclaimer& r, const Policy& p, int want = 0) {
++    PassStats st;
++    r.gone.clear();
++    r.read.clear();
++    r.retired_whole = 0;
++    EXPECT_EQ(want, r.pass(&p, &st));
++    return st;
++  }
++  // what 3b5dd4b's pass would release at this moment
++  Names old_way(const Policy& p, replicavault::Triggers* t = nullptr) {
++    auto cfg = fast_cfg();
++    cfg.max_per_pass = UINT64_MAX;
++    cfg.triggers = t;
++    auto r = rec_off(cfg);
++    go(*r, p);
++    return Names(r->gone.begin(), r->gone.end());
++  }
++  static Names set_of(const vector<ghobject_t>& v) { return Names(v.begin(), v.end()); }
++
++  // --- what the vault holds; ages are in vault time, now
++  ObjectStore::Transaction tx;
++  int tx_n = 0;
++  void put(const ghobject_t& g, const map<string, string>& rv) {
++    map<string, bufferlist, std::less<>> a;
++    for (auto& [k, v] : rv) {
++      a[k].append(v);
++    }
++    tx.touch(meta, g);
++    tx.setattrs(meta, g, a);
++    if (++tx_n >= 200) {
++      sync();
++    }
++  }
++  void sync() {
++    if (tx_n) {
++      ASSERT_EQ(0, queue_transaction(store, mch, std::move(tx)));
++      tx = ObjectStore::Transaction();
++      tx_n = 0;
++    }
++    mch->flush();
++  }
++  static ghobject_t vault_obj(const string& name, uint32_t hash) {
++    return ghobject_t(hobject_t(object_t(name), "", CEPH_NOSNAP, hash,
++                                hobject_t::POOL_META, "replicavault"));
++  }
++  // a deleted object, vaulted `age` ago; the OSD was down for `down` since
++  ghobject_t del(int64_t pool, const string& name, uint32_t hash, uint64_t age,
++                 const string& role = "primary", uint64_t down = 0,
++                 map<string, string> more = {}) {
++    auto g = vault_obj(entry_name(pool, name, c.wall - age - down, ++serial), hash);
++    map<string, string> rv = {{"rv.pool", stringify(pool)}, {"rv.oid", name},
++                              {"rv.nspace", ""}, {"rv.key", ""}, {"rv.kind", "delete"},
++                              {"rv.role", role}, {"rv.vt", stringify(c.v - age)}};
++    for (auto& [k, v] : more) {
++      if (v == "-") {
++        rv.erase(k);
++      } else {
++        rv[k] = v;
++      }
++    }
++    put(g, rv);
++    return g;
++  }
++  // the record of the epoch `back` before the current one
++  ghobject_t rec(int64_t pool, const string& name, uint32_t hash, uint64_t back,
++                 const string& role = "primary", uint64_t down = 0) {
++    const uint64_t len = c.es * NS, e = c.epoch() - back;
++    uint64_t start = e * len;	// vault epochs
++    if (c.epoch_wall) {
++      start = c.v - (c.wall - down - (e - c.epoch_ahead) * len);
++    }
++    auto g = vault_obj(record_name(pool, name, hash, e, ++serial), hash);
++    map<string, string> rv = {
++      {"rv.ow.pool", stringify(pool)}, {"rv.ow.oid", name}, {"rv.ow.nspace", ""},
++      {"rv.ow.key", ""}, {"rv.ow.epoch", stringify(e)},
++      {"rv.ow.epoch_seconds", stringify(c.es)}, {"rv.role", role},
++      {"rv.kind", "record"}, {"rv.vt", stringify(start + len)}};
++    if (c.epoch_wall) {
++      rv["rv.ow.start_vt"] = stringify(start);
++    }
++    put(g, rv);
++    return g;
++  }
++  // a retired collection of `pool`; its objects by name and hash
++  coll_t retired(int64_t pool, const vector<std::pair<string, uint32_t>>& objs, uint64_t age) {
++    coll_t cid = make_retired(pool, 0, stringify(c.v - age));
++    auto ch = store->open_collection(cid);
++    ObjectStore::Transaction t;
++    int n = 0;
++    auto flush = [&] {
++      EXPECT_EQ(0, queue_transaction(store, ch, std::move(t)));
++      t = ObjectStore::Transaction();
++    };
++    for (auto& [name, hash] : objs) {
++      t.touch(cid, robj(pool, name, hash));
++      if (++n % 200 == 0) {
++        flush();
++      }
++    }
++    flush();
++    ch->flush();
++    return cid;
++  }
++  static ghobject_t robj(int64_t pool, const string& name, uint32_t hash) {
++    return ghobject_t(hobject_t(object_t(name), "", CEPH_NOSNAP, hash, pool, ""));
++  }
++  static uint32_t hash_of(const string& name) {
++    return std::hash<string>()(name) * 2654435761u;
++  }
++  // the entries left in meta
++  Names vault() {
++    Names out;
++    vector<ghobject_t> ls;
++    ghobject_t next;
++    EXPECT_EQ(0, store->collection_list(mch, ghobject_t(), ghobject_t::get_max(), INT_MAX,
++                                        &ls, &next));
++    for (auto& g : ls) {
++      if (g.hobj.nspace == "replicavault" && g.hobj.oid.name.compare(0, 5, "rvctl")) {
++        out.insert(g);
++      }
++    }
++    return out;
++  }
++  void clear_vault() {
++    sync();
++    ObjectStore::Transaction t;
++    for (auto& g : vault()) {
++      t.remove(meta, g);
++    }
++    ASSERT_EQ(0, queue_transaction(store, mch, std::move(t)));
++    mch->flush();
++    vector<coll_t> ls;
++    ASSERT_EQ(0, store->list_collections(ls));
++    for (auto& cid : ls) {
++      if (!cid.is_pg() || cid == pg) {
++        continue;
++      }
++      auto ch = store->open_collection(cid);
++      store->set_rv_role(ch, ObjectStore::RV_ROLE_RELEASE);
++      vector<ghobject_t> os;
++      ghobject_t next;
++      ASSERT_EQ(0, store->collection_list(ch, ghobject_t(), ghobject_t::get_max(), INT_MAX,
++                                          &os, &next));
++      ObjectStore::Transaction r;
++      for (auto& g : os) {
++        r.remove(cid, g);
++      }
++      r.remove_collection(cid);
++      ASSERT_EQ(0, queue_transaction(store, ch, std::move(r)));
++      ch->flush();
++    }
++  }
++  static Policy pol(std::initializer_list<std::tuple<int64_t, uint64_t, uint64_t>> pools,
++                    uint64_t def = 100 * 3600) {
++    Policy p;
++    p.version = 1;
++    p.def.t1 = p.def.t2 = def;
++    for (auto& [id, t1, t2] : pools) {
++      auto& pp = p.pools[id];
++      pp.has_windows = true;
++      pp.windows.t1 = t1;
++      pp.windows.t2 = t2;
++    }
++    return p;
++  }
++  // names passes from here on: the first pass is a full one
++  void prime(NamesReclaimer& r, const Policy& p) {
++    sync();
++    ASSERT_TRUE(go(r, p).full);
++  }
++};
++
++#define NAMES_BEGIN()                           \
++  OW_BLUESTORE_ONLY();                          \
++  using namespace replicavault;                 \
++  begin();
++
++TEST(RVNames, Parse) {
++  using namespace replicavault;
++  VaultName n;
++  ASSERT_TRUE(parse_vault_name("rv1_3_3.1a_12-345_1700000000.000000007_6e73__6f626a", 9, &n));
++  ASSERT_FALSE(n.record);
++  ASSERT_EQ(3, n.pool);
++  ASSERT_EQ(1700000000000000007ull, n.when);
++  ASSERT_EQ("6e73", n.nspace);
++  ASSERT_EQ("", n.key);
++  ASSERT_EQ("6f626a", n.oid);
++  ASSERT_TRUE(parse_vault_name("rvow1_2833333_4_0000beef_1f_head___6f", 0xbeef, &n));
++  ASSERT_TRUE(n.record);
++  ASSERT_EQ(4, n.pool);
++  ASSERT_EQ(2833333u, n.when);
++  ASSERT_TRUE(parse_vault_name("rvow1_2833333_4_0000beef_1f_17___6f", 0xbeef, &n));
++  for (const char* bad : {
++      "", "rv1_", "rv1_x", "rv2_3_3.1a_12-345_1700000000.000000007___6f",
++      "rv1_3_3.1a_12-345_1700000000.000000007___", "rv1_3_3.1a_12-345_1700000000.7___6f",
++      "rv1_-3_3.1a_12-345_1700000000.000000007___6f",
++      "rv1_3_3.1a_12-345_1700000000.000000007___6", "rv1_3_3.1a_12-345_1700000000.000000007___6g",
++      "rv1_3_3.1a_12-345_1700000000.000000007___6f_", "rv1_3_3.1a_12-345_17x.000000007___6f",
++      "rv1_3_3.1a_12-345_99999999999.000000007___6f",
++      "rvow1_2833333_4_0000bee0_1f_head___6f", "rvow1_x_4_0000beef_1f_head___6f",
++      "rvow1_2833333_4_beef_1f_head___6f", "rvow1_2833333_4_0000beef_1f_head__6f"}) {
++    ASSERT_FALSE(parse_vault_name(bad, 0xbeef, &n)) << bad;
++  }
++}
++
++// [same decisions] random stores, and random lives of them: at every moment a
++// pass releases nothing that a full scan by 3b5dd4b's rule would not. With an
++// undisturbed clock, and after every full pass, exactly the same.
++TEST_P(RVNamesTest, SameDecisions) {
++  NAMES_BEGIN();
++  std::mt19937_64 rng(20261230);
++  auto rnd = [&](uint64_t n) { return rng() % n; };
++  uint64_t released = 0, names_passes = 0, full_passes = 0, late = 0, held_unknown = 0,
++    retired_objects = 0, covered = 0;
++  const auto c0 = c;
++  for (int round = 0; round < 240; ++round) {
++    clear_vault();
++    trg = Triggers(g_ceph_context);
++    {
++      ObjectStore::Transaction t;
++      t.touch(meta, triggers_oid());
++      t.remove(meta, triggers_oid());
++      ASSERT_EQ(0, queue_transaction(store, mch, std::move(t)));
++    }
++    ASSERT_EQ(0, trg.load(store.get()));
++    const uint64_t up = round * 200 * H;
++    c = c0;
++    c.wall += up, c.raw += up, c.v += up, c.legacy_vt += up;
++    c.es = rnd(2) ? 60 : 600;
++    c.epoch_wall = rnd(4) != 0;
++    const bool disturbed = round % 2;
++    // T1 above, equal to and below T2; a dynamic pool; pool 5 may be frozen
++    auto p = policy("40h 20h 0", "[pool 7]\nwindows = 2h 1h 0\nmode = dynamic\ngroup = rbd\n"
++                    "w = 1h\nhistory = 24h\nincident = 9h\ncap = 1G\n");
++    for (auto& [id, t1, t2] : {std::tuple<int64_t, uint64_t, uint64_t>{1, 7200, 7200},
++                               {2, 6 * 3600, 3600}, {3, 3600, 3 * 3600}, {5, 0, 0},
++                               {107, 3 * 3600, 3600}, {108, 3600, 3600}}) {
++      auto& pp = p.pools[id];
++      pp.has_windows = true;
++      pp.windows.t1 = t1;
++      pp.windows.t2 = t2;
++    }
++    p.pools[5].freeze = rnd(2);
++    auto cfg = fast_cfg();
++    cfg.triggers = &trg;
++    auto on = rec_on(cfg);
++    Names unknown;	// hashes where a name is not understood
++    std::set<uint32_t> bad;
++    const int64_t pools[] = {1, 2, 3, 5, 7, 107};
++    auto obj_of = [&](int64_t pool, int i) {
++      return pool == 7 ? obj(i % 2 ? "aa" : "bb", i) : "o" + stringify(i);
++    };
++    // few hashes: objects of one or several pools share them
++    auto h_of = [&](int i) { return uint32_t(i * 0x10000001u + (i % 3 ? 0 : 0xf0000000u)); };
++    auto add = [&](int n, uint64_t max_age) {
++      static const char* roles[] = {"primary", "retainer", "primary,retainer", "", "unknown"};
++      for (int k = 0; k < n; ++k) {
++        const int64_t pool = pools[rnd(6)];
++        const int i = rnd(7);
++        const uint64_t age = rnd(max_age + 1), down = rnd(3) ? 0 : rnd(5 * H);
++        switch (rnd(12)) {
++        case 0:
++          del(pool, obj_of(pool, i), h_of(i), age, "stray", down,
++              {{"rv.kind", "stray"}, {"rv.stray_lost", stringify(rnd(2))}});
++          break;
++        case 1:
++          del(pool, obj_of(pool, i), h_of(i), age, "recovery", down, {{"rv.kind", "recovery"}});
++          break;
++        case 2:
++          if (rnd(4) == 0) {	// an entry from before the vault clock
++            del(pool, obj_of(pool, i), h_of(i), c.v - c.legacy_vt, "", 100 * H,
++                {{"rv.vt", "-"}, {"rv.kind", "-"}, {"rv.role", "-"}, {"rv.path", "repop"}});
++          } else if (rnd(4) == 0) {
++            del(pool, obj_of(pool, i), h_of(i), age, "retainer", down, {{"rv.vt", "unknown"}});
++          }
++          break;
++        case 3: case 4: case 5: case 6:
++          rec(pool, obj_of(pool, i), h_of(i), age / NS / c.es, roles[rnd(5)], down);
++          break;
++        default:
++          del(pool, obj_of(pool, i), h_of(i), age, roles[rnd(5)], down);
++        }
++      }
++    };
++    const uint64_t span = 9 * H;
++    if (rnd(3)) {
++      add(rnd(25), span);
++    }
++    if (rnd(4) == 0) {
++      const int i = rnd(7);
++      put(vault_obj("rvxx_later_" + stringify(round), h_of(i)), {{"rv.pool", "1"}});
++      bad.insert(h_of(i));
++    }
++    // deleted pools: 107 shares objects with entries in meta, 108 does not
++    for (int64_t rp : {107, 108}) {
++      if (rnd(2)) {
++        vector<std::pair<string, uint32_t>> os;
++        for (int i = 0; i < 7; ++i) {
++          if (rnd(2)) {
++            os.emplace_back("o" + stringify(i), h_of(i));
++          }
++        }
++        retired_objects += os.size();
++        retired(rp, os, rnd(span));
++      }
++    }
++    sync();
++    for (int step = 0; step < 14; ++step) {
++      SCOPED_TRACE("round " + stringify(round) + " step " + stringify(step));
++      if (rnd(6) == 0) {
++        ASSERT_EQ(0, trg.fire(store.get(), {firing(rnd(2) ? "aa" : "bb", c.v, 6 * 3600)}, nullptr));
++      }
++      if (rnd(25) == 0) {
++        p.pools[1].windows.t1 = p.pools[1].windows.t2 = 1800 * (1 + rnd(6));
++      }
++      if (rnd(25) == 0) {
++        p.pools[5].freeze = !p.pools[5].freeze;
++      }
++      if (rnd(12) == 0) {
++        on = rec_on(cfg);	// a restart
++        pass_time(10 * MIN, true);
++      }
++      Triggers t2(g_ceph_context);
++      ASSERT_EQ(0, t2.load(store.get()));
++      // retired pools stay: the comparison releases nothing
++      const Names want = old_way(p, &t2);
++      auto st = go(*on, p);
++      ASSERT_FALSE(st.truncated);
++      const Names got = set_of(on->gone);
++      ASSERT_EQ(on->gone.size(), got.size()) << "released twice";
++      for (auto& g : got) {
++        ASSERT_TRUE(want.count(g)) << g << " released before its time";
++      }
++      uint64_t missing = 0;
++      for (auto& g : want) {
++        if (!got.count(g)) {
++          if (bad.count(g.hobj.get_hash())) {
++            ++held_unknown;
++          } else {
++            ++missing;
++            ASSERT_TRUE(disturbed && !st.full) << g << " not released; full " << st.full;
++          }
++        }
++      }
++      late += missing;
++      released += got.size();
++      (st.full ? full_passes : names_passes) += 1;
++      for (auto& t : trg.list()) {
++        covered += t.open();
++      }
++      // time passes
++      add(rnd(6), rnd(3) ? 0 : 2 * H);
++      sync();
++      pass_time(rnd(2) ? rnd(3 * MIN) : rnd(90 * MIN));
++      if (disturbed && rnd(4) == 0) {
++        switch (rnd(4)) {
++        case 0: c.wall += rnd(2 * H); break;
++        case 1: c.wall -= rnd(2 * H); break;
++        case 2: c.wall -= rnd(29 * NS); break;	// too little to be noticed
++        case 3: c.epoch_ahead += rnd(3); break;
++        }
++      }
++    }
++  }
++  std::cout << "released " << released << " in " << names_passes << " names passes and "
++            << full_passes << " full ones; retired objects " << retired_objects
++            << "; held by unknown names " << held_unknown
++            << "; late once or more after a clock step " << late << std::endl;
++  ASSERT_GT(released, 5000u);
++  ASSERT_GT(names_passes, 1500u);
++  ASSERT_GT(held_unknown, 10u);
++  ASSERT_GT(covered, 100u);
++  deep_fsck_remount();
++}
++
++// [wrong estimates] whatever makes a name lie about its age: nothing early,
++// and all that is due is gone after the next full pass at the latest.
++TEST_P(RVNamesTest, WrongEstimates) {
++  NAMES_BEGIN();
++  const auto c0 = c;
++  struct Case {
++    const char* what;
++    std::function<void(std::unique_ptr<NamesReclaimer>&)> f;
++    bool vault_epochs = false;
++    uint64_t es = 600;
++  };
++  const vector<Case> cases = {
++    {"forward 1 h", [&](auto&) { c.wall += H; }},
++    {"back 1 h", [&](auto&) { c.wall -= H; }},
++    {"back 25 s", [&](auto&) { c.wall -= 25 * NS; }},
++    {"forward 1 h across a restart", [&](auto& r) { c.wall += H; pass_time(MIN, true); r = rec_on(); }},
++    {"back 1 h across a restart", [&](auto& r) { c.wall -= H; pass_time(MIN, true); r = rec_on(); }},
++    {"down longer than the windows", [&](auto& r) { pass_time(10 * H, true); r = rec_on(); }},
++    {"epochs 600 to 60 s", [&](auto& r) { c.es = 60; r = rec_on(); }},
++    {"epochs 60 to 600 s", [&](auto& r) { c.es = 600; r = rec_on(); }, false, 60},
++    {"numbers ahead", [&](auto&) { c.epoch_ahead = 12; }},
++    {"numbers ahead across a restart", [&](auto& r) { c.epoch_ahead = 50; r = rec_on(); }},
++    {"vault epochs", [&](auto&) {}, true},
++    {"vault epochs, down", [&](auto& r) { pass_time(10 * H, true); r = rec_on(); }, true},
++    {"vault to wall epochs", [&](auto& r) { c.epoch_wall = true; r = rec_on(); }, true},
++    {"wall to vault epochs", [&](auto& r) { c.epoch_wall = false; r = rec_on(); }},
++  };
++  int n = 0;
++  for (auto& k : cases) {
++    SCOPED_TRACE(k.what);
++    clear_vault();
++    c = c0;
++    const uint64_t up = 100 * H * ++n;
++    c.wall += up, c.raw += up, c.v += up;
++    c.es = k.es;
++    c.epoch_wall = !k.vault_epochs;
++    auto p = pol({{1, 7200, 7200}, {2, 3 * 3600, 3600}});
++    auto on = rec_on();
++    prime(*on, p);
++    auto add = [&](uint64_t back) {
++      for (int i = 0; i < 6; ++i) {
++        const string o = "o" + stringify(rand() % 40);
++        del(1 + i % 2, o, hash_of(o), rand() % (back + 1), i % 3 ? "primary" : "retainer");
++        rec(1 + i % 2, o, hash_of(o), rand() % (back / NS / c.es + 1), i % 3 ? "retainer" : "primary");
++      }
++    };
++    for (int i = 0; i < 12; ++i) {
++      add(3 * H);
++    }
++    sync();
++    uint64_t full = 0, late_since = 0;
++    for (int step = 0; step < 60; ++step) {
++      SCOPED_TRACE("step " + stringify(step));
++      if (step == 6) {
++        k.f(on);
++      }
++      const Names want = old_way(p);
++      auto st = go(*on, p);
++      const Names got = set_of(on->gone);
++      for (auto& g : got) {
++        ASSERT_TRUE(want.count(g)) << g << " released before its time";
++      }
++      if (st.full) {
++        ++full;
++        ASSERT_EQ(want, got);
++      }
++      late_since = got == want ? 0 : late_since ? late_since : c.raw;
++      ASSERT_LT(late_since ? c.raw - late_since : 0, 6 * H + 11 * MIN);
++      if (step < 20) {
++        add(0);
++        sync();
++      }
++      pass_time(10 * MIN);
++    }
++    ASSERT_GE(full, 1u);
++    ASSERT_EQ(0u, vault().size());
++  }
++  deep_fsck_remount();
++}
++
++// [same object, same epoch] a delete, then the record of the object written
++// again in the same epoch, before, during and after the scan.
++TEST_P(RVNamesTest, SameObjectSameEpoch) {
++  NAMES_BEGIN();
++  c.es = 600;
++  auto p = pol({{1, 3 * 3600, 3600}});
++  for (int when = 0; when < 3; ++when) {
++    SCOPED_TRACE(when);
++    clear_vault();
++    auto on = rec_on();
++    prime(*on, p);
++    // the delete (T1 = 3 h) is older than the record (T2 = 1 h) by order
++    const uint64_t h = 0x4321;
++    auto d = del(1, "obj", h, 2 * H, "primary");
++    auto other = del(1, "zzz", 0xffffffff, 2 * H, "retainer");
++    sync();
++    ghobject_t r;
++    auto write = [&] {
++      r = rec(1, "obj", h, 1, "retainer");
++      sync();
++    };
++    if (when == 0) {
++      write();
++    }
++    on->on_meta_page = [&](int) {
++      if (when == 1 && r == ghobject_t()) {
++        write();
++      }
++    };
++    auto st = go(*on, p);
++    ASSERT_FALSE(st.full);
++    ASSERT_EQ(vector<ghobject_t>{other}, on->gone);
++    if (when == 2) {
++      write();
++    }
++    // the record's own window has ended, the delete's has not
++    pass_time(50 * MIN);
++    pass_time(5 * MIN);
++    st = go(*on, p);
++    ASSERT_EQ(0u, on->gone.size());
++    pass_time(10 * MIN);
++    ASSERT_EQ((Names{d, r}), old_way(p));
++    st = go(*on, p);
++    ASSERT_EQ((Names{d, r}), set_of(on->gone));
++    ASSERT_EQ(0u, vault().size());
++  }
++  deep_fsck_remount();
++}
++
++// [chain] an older entry that is held longer, and does not look due, keeps the
++// younger one that does; in meta, and across meta and a retired collection.
++TEST_P(RVNamesTest, Chain) {
++  NAMES_BEGIN();
++  c.es = 600;
++  // of pool 109, T1 = 5 h, T2 = 1 h
++  auto p = pol({{1, 5 * 3600, 3600}, {109, 5 * 3600, 3600}});
++  auto on = rec_on();
++  prime(*on, p);
++  // meta: the older one was vaulted before a long downtime that its name
++  // counts; neither name matters
++  auto a_old = del(1, "a", 0x11, 4 * H, "primary");
++  auto a_new = del(1, "a", 0x11, 2 * H, "retainer");
++  // an older entry in meta, the object in a retired collection: the marker is
++  // due (T1 = 5 h), the entry is not known to a full scan's vault time
++  auto b_old = del(109, "b", 0x22, 6 * H, "primary", 0, {{"rv.vt", "unknown"}});
++  auto b_old2 = del(109, "c", 0x33, 7 * H, "primary");
++  retired(109, {{"b", 0x22}, {"c", 0x33}, {"d", 0x44}}, 6 * H);
++  sync();
++  // an unknown vault time is not older than anything: b goes by itself
++  Names want = old_way(p);
++  auto st = go(*on, p);
++  ASSERT_FALSE(st.full);
++  ASSERT_EQ(want, set_of(on->gone));
++  ASSERT_TRUE(store->exists(mch, a_old));
++  ASSERT_TRUE(store->exists(mch, a_new)) << "released before the older one";
++  ASSERT_TRUE(store->exists(mch, b_old));
++  ASSERT_FALSE(store->exists(mch, b_old2));
++
++  // the other way round: the retired object is older and not due, the entry in
++  // meta looks due by its name. (A stray found after the pool was deleted.)
++  retired(110, {{"e", 0x55}, {"f", 0x66}}, 3 * H);
++  p.pools[110] = p.pools[109];
++  ASSERT_TRUE(go(*on, p).full);
++  auto e_new = del(110, "e", 0x55, 2 * H, "stray", 0, {{"rv.kind", "stray"}, {"rv.stray_lost", "0"}});
++  auto g_new = del(110, "g", 0x77, 2 * H, "stray", 0, {{"rv.kind", "stray"}, {"rv.stray_lost", "0"}});
++  sync();
++  ASSERT_EQ(Names{g_new}, old_way(p));
++  st = go(*on, p);
++  ASSERT_FALSE(st.full);
++  ASSERT_EQ(vector<ghobject_t>{g_new}, on->gone);
++  ASSERT_TRUE(store->exists(mch, e_new)) << "released before the retired object";
++  ASSERT_EQ(0u, on->retired_whole) << "listed before its marker is due";
++
++  // an older entry in meta, held by a trigger, keeps a retired object
++  auto pd = policy("100h 100h 0", "[pool 117]\nwindows = 1h 1h 0\nmode = dynamic\ngroup = rbd\n"
++                   "w = 60s\nhistory = 24m\nincident = 50h\ncap = 1G\n");
++  ASSERT_EQ(0, trg.load(store.get()));
++  clear_vault();
++  auto cfg = fast_cfg();
++  cfg.triggers = &trg;
++  on = rec_on(cfg);
++  prime(*on, pd);
++  auto h_old = del(117, obj("hh"), 0x88, 2 * H + 10 * MIN);
++  retired(117, {{obj("hh"), 0x88}, {obj("ii"), 0x99}}, 2 * H);
++  sync();
++  // the pool's deletion extends all of it, from the oldest marker back
++  st = go(*on, pd);
++  ASSERT_EQ(0u, on->gone.size());
++  ASSERT_EQ(1u, trg.list().size());
++  ASSERT_TRUE(store->exists(mch, h_old));
++  deep_fsck_remount();
++}
++
++// [errors] in names passes and in full ones: a read error holds the object, a
++// name that says something else holds its hash, in every collection. A listing
++// that fails: nothing goes.
++TEST_P(RVNamesTest, Errors) {
++  NAMES_BEGIN();
++  auto p = pol({{1, 3600, 3600}, {2, 3600, 3600}, {109, 3600, 3600}});
++  for (bool full : {false, true}) {
++    SCOPED_TRACE(full);
++    clear_vault();
++    auto on = rec_on();
++    prime(*on, p);
++    // x: the older entry cannot be read; y has the same hash
++    auto x1 = del(1, "x", 0x11, 3 * H), x2 = del(1, "x", 0x11, 2 * H), y = del(1, "y", 0x11, 2 * H);
++    // a name that cannot be parsed, with two objects of its hash
++    auto junk = vault_obj("rv1_junk", 0x22);
++    put(junk, {{"rv.pool", "2"}, {"rv.oid", "j"}, {"rv.vt", stringify(c.v - 9 * H)}});
++    auto j1 = del(1, "j1", 0x22, 2 * H), j2 = rec(2, "j2", 0x22, 300);
++    // attributes that name another object, another pool, another epoch
++    auto m1 = del(1, "m1", 0x33, 2 * H, "primary", 0, {{"rv.oid", "other"}});
++    auto m2 = del(1, "m2", 0x33, 2 * H);
++    auto n1 = del(2, "n1", 0x44, 2 * H, "primary", 0, {{"rv.pool", "1"}});
++    auto n2 = del(2, "n2", 0x44, 2 * H);
++    auto o1 = rec(1, "o1", 0x55, 300);
++    put(o1, {{"rv.ow.epoch", "77"}});
++    auto o2 = del(1, "o2", 0x55, 2 * H);
++    // retired objects of a held object, of a held hash, and another
++    auto z1 = del(109, "z", 0x66, 4 * H);
++    retired(109, {{"z", 0x66}, {"q", 0x22}, {"r", 0x33}, {"free", 0x77}}, 2 * H);
++    auto ok = del(1, "ok", 0x88, 2 * H);
++    sync();
++    if (full) {
++      on = rec_on();
++    }
++    on->unreadable = {x1, z1};
++    auto st = go(*on, p);
++    ASSERT_EQ(full, st.full);
++    ASSERT_FALSE(st.truncated);
++    ASSERT_EQ((Names{y, ok, robj(109, "free", 0x77)}), set_of(on->gone));
++    // by pool: x1 and m1, n1's and o1's names; junk by its attribute; z1
++    ASSERT_EQ((map<int64_t, uint64_t>{{1, 3}, {2, 2}, {109, 1}}), st.damaged);
++    // nothing is read again, and it does not go away
++    for (int i = 0; i < 3; ++i) {
++      pass_time(MIN);
++      st = go(*on, p);
++      ASSERT_FALSE(st.full);
++      ASSERT_EQ(0u, on->gone.size());
++      ASSERT_EQ(6u, st.damaged[1] + st.damaged[2] + st.damaged[109]);
++      ASSERT_LE(on->read.size(), full && i == 0 ? 8u : 0u);
++      ASSERT_FALSE(st.truncated);
++    }
++    // looked at again after a while; what can be read by then goes
++    on->unreadable.clear();
++    pass_time(11 * MIN);
++    st = go(*on, p);
++    ASSERT_FALSE(st.full);
++    ASSERT_EQ((Names{x1, x2, z1, robj(109, "z", 0x66)}), set_of(on->gone));
++    for (auto& g : {junk, j1, j2, m1, m2, n1, n2, o1, o2}) {
++      ASSERT_TRUE(store->exists(mch, g)) << g;
++    }
++    // and stays held in a full pass
++    pass_time(7 * H);
++    st = go(*on, p);
++    ASSERT_TRUE(st.full);
++    ASSERT_EQ(0u, on->gone.size());
++    ASSERT_EQ((map<int64_t, uint64_t>{{1, 2}, {2, 2}}), st.damaged);
++  }
++  // a listing that fails, whole or of one hash, in meta or a retired collection
++  for (bool full : {false, true}) {
++    for (int what = 0; what < 4; ++what) {
++      if (full && what >= 2) {
++        continue;	// a full pass lists no single hash
++      }
++      SCOPED_TRACE(stringify(full) + " " + stringify(what));
++      clear_vault();
++      auto on = rec_on();
++      prime(*on, p);
++      del(1, "a", 0x1, 3 * H);
++      del(1, "b", 0x2, 2 * H);
++      retired(109, {{"c", 0x3}, {"d", 0x4}}, 2 * H);
++      sync();
++      if (full) {
++        on = rec_on();
++      }
++      on->list_fault = [&](const coll_t& cid, bool whole) {
++        return (cid == meta) == (what % 2 == 0) && whole == (what < 2) ? -EIO : 0;
++      };
++      go(*on, p, -EIO);
++      ASSERT_EQ(0u, on->gone.size());
++      ASSERT_EQ(2u, vault().size());
++      on->list_fault = nullptr;
++      go(*on, p);
++      ASSERT_EQ(4u, on->gone.size());
++    }
++  }
++  deep_fsck_remount();
++}
++
++// [no starvation] more held entries than a pass may release, older than what
++// is due in another pool: that goes in the first pass, and the held ones cause
++// no passes back to back. In names passes, and right after a full one.
++TEST_P(RVNamesTest, NoStarvation) {
++  NAMES_BEGIN();
++  const int LIMIT = 50, HELD = 170, DUE = 40;
++  auto cfg = fast_cfg();
++  cfg.max_per_pass = LIMIT;
++  auto p0 = pol({{1, 3600, 3600}, {2, 100 * 3600, 3600}, {8, 3600, 3600}, {109, 3600, 3600}});
++  auto pt = policy("100h 100h 0", "[pool 7]\nwindows = 1h 1h 0\nmode = dynamic\ngroup = rbd\n"
++                   "w = 60s\nhistory = 24m\nincident = 50h\ncap = 1G\n[pool 8]\nwindows = 1h 1h 0\n");
++  for (string what : {"unreadable triggers", "frozen", "chain", "damaged", "damaged names", "retired",
++                      "retired, damaged"}) {
++    for (bool full : {false, true}) {
++      SCOPED_TRACE(what + (full ? ", full" : ", names"));
++      clear_vault();
++      auto p = p0;
++      auto fcfg = cfg;
++      Triggers t(g_ceph_context);
++      if (what == "unreadable triggers") {
++        map<string, bufferlist> m;
++        m["t.7.zz.0000000000000001"].append("garbage");
++        ObjectStore::Transaction x;
++        x.touch(meta, triggers_oid());
++        x.omap_setkeys(meta, triggers_oid(), m);
++        ASSERT_EQ(0, queue_transaction(store, mch, std::move(x)));
++        ASSERT_EQ(0, t.load(store.get()));
++        ASSERT_FALSE(t.readable(7));
++        ASSERT_TRUE(t.readable(8));
++        p = pt;
++        fcfg.triggers = &t;
++      } else if (what == "frozen") {
++        p.pools[1].freeze = true;
++      } else if (what == "retired") {
++        // the older entries are covered by a trigger that was closed since
++        // then; the pool has left dynamic mode, so its deletion adds none
++        ObjectStore::Transaction x;
++        x.touch(meta, triggers_oid());
++        ASSERT_EQ(0, queue_transaction(store, mch, std::move(x)));
++        ASSERT_EQ(0, t.load(store.get()));
++        auto f = firing("aa", c.v - 9 * H + MIN);
++        f.pool = 109;
++        f.incident_s = 50 * 3600;
++        ASSERT_EQ(0, t.fire(store.get(), {f}, nullptr));
++        ASSERT_EQ(0, t.apply_policy(store.get(), groups(), p, c.v - 9 * H + 2 * MIN));
++        ASSERT_FALSE(t.list().at(0).open());
++        fcfg.triggers = &t;
++      }
++      auto on = rec_on(fcfg);
++      prime(*on, p);
++      const Names before = vault();
++      vector<std::pair<string, uint32_t>> os;
++      for (int i = 0; i < HELD; ++i) {
++        const string o = what == "retired" ? obj("aa", i) : "held" + stringify(i);
++        const uint32_t h = hash_of(o);
++        if (what == "unreadable triggers") {
++          del(7, obj("aa", i), h, 9 * H);
++        } else if (what == "frozen") {
++          del(1, o, h, 9 * H);
++        } else if (what == "chain") {
++          del(2, o, h, 9 * H, "primary");	// T1 = 100 h
++          del(2, o, h, 8 * H, "retainer");	// T2 = 1 h, held by it
++        } else if (what == "damaged") {
++          on->unreadable.insert(del(1, o, h, 9 * H));
++          del(1, o, h, 8 * H);
++        } else if (what == "damaged names") {
++          del(1, o, h, 9 * H, "primary", 0, {{"rv.oid", "else"}});
++          del(1, o, h, 8 * H);
++        } else {
++          del(109, o, h, 9 * H);
++          os.emplace_back(o, h);
++        }
++      }
++      if (!os.empty()) {
++        sync();
++        if (what != "retired") {
++          on->unreadable = vault();
++        }
++        retired(109, os, 8 * H);
++      }
++      Names due;
++      for (int i = 0; i < DUE; ++i) {
++        const string o = "due" + stringify(i);
++        due.insert(del(8, o, hash_of(o), 2 * H));
++      }
++      sync();
++      if (full) {
++        auto u = on->unreadable;
++        on = rec_on(fcfg);
++        on->unreadable = u;
++      }
++      auto st = go(*on, p);
++      ASSERT_EQ(full, st.full);
++      ASSERT_EQ(due, set_of(on->gone));
++      ASSERT_FALSE(st.truncated) << "the next pass would follow at once";
++      const size_t left = vault().size();
++      // from now on they cost nothing, and what falls due still goes
++      for (int i = 0; i < 3; ++i) {
++        pass_time(MIN);
++        auto d = del(8, "more", hash_of("more"), 2 * H);
++        sync();
++        st = go(*on, p);
++        ASSERT_FALSE(st.full);
++        ASSERT_EQ(vector<ghobject_t>{d}, on->gone);
++        ASSERT_FALSE(st.truncated);
++        if (i) {
++          ASSERT_LE(on->read.size(), 1u) << "held entries are read again";
++        }
++      }
++      ASSERT_EQ(left, vault().size());
++      if (what == "retired") {
++        ASSERT_EQ(size_t(HELD), left) << "the older entries are held";
++      }
++      if (what == "unreadable triggers" || what == "retired") {
++        ObjectStore::Transaction x;
++        x.remove(meta, triggers_oid());
++        ASSERT_EQ(0, queue_transaction(store, mch, std::move(x)));
++      }
++    }
++  }
++  deep_fsck_remount();
++}
++
++// [freeze in a pass] the policy file is looked at between batches; a change,
++// or a file that is not valid any more, ends the pass before the next batch.
++TEST_P(RVNamesTest, FreezeInPass) {
++  NAMES_BEGIN();
++  char tmpl[] = "/tmp/rvpolicyXXXXXX";
++  ASSERT_TRUE(mkdtemp(tmpl));
++  const string dir = tmpl, path = dir + "/policy";
++  auto write = [&](const string& extra) {
++    std::ofstream f(path + ".new");
++    f << "[global]\nversion = 1\n" << extra << "[default]\nwindows = 1h 1h 0\n";
++    f.close();
++    ASSERT_EQ(0, chmod((path + ".new").c_str(), 0644));
++    ASSERT_EQ(0, ::rename((path + ".new").c_str(), path.c_str()));
++  };
++  for (int what = 0; what < 4; ++what) {
++    SCOPED_TRACE(what);
++    clear_vault();
++    write("");
++    Policy p;
++    PolicyStamp ps;
++    string err;
++    ASSERT_EQ(0, load_policy(path, geteuid(), dir, &p, &ps, &err)) << err;
++    // batches 10 s apart, the file looked at every 30 s
++    uint64_t t = 1000 * NS;
++    PolicyWatch w(path, geteuid(), dir, 30 * NS);
++    w.loaded(ps, t);
++    auto cfg = fast_cfg();
++    cfg.batch_objects = 1;
++    NamesReclaimer* rp = nullptr;
++    size_t seen = 0;
++    cfg.tick = [&] {
++      if (rp && rp->gone.size() > seen) {	// a batch has gone
++        seen = rp->gone.size();
++        t += 10 * NS;
++        if (seen == 5) {
++          switch (what) {
++          case 0: write("freeze = true\n"); break;
++          case 1: write("nonsense\n"); break;
++          case 2: EXPECT_EQ(0, chmod(path.c_str(), 0666)); break;
++          case 3: break;
++          }
++        }
++      }
++      return w.unchanged(t);
++    };
++    auto on = rec_on(cfg);
++    prime(*on, p);
++    for (int i = 0; i < 30; ++i) {
++      del(1, "o" + stringify(i), hash_of("o" + stringify(i)), 2 * H);
++    }
++    sync();
++    rp = on.get();
++    auto st = go(*on, p);
++    if (what == 3) {
++      ASSERT_EQ(30u, on->gone.size());
++      ASSERT_FALSE(st.truncated);
++      continue;
++    }
++    ASSERT_TRUE(st.truncated);
++    ASSERT_GE(on->gone.size(), 5u);
++    ASSERT_LE(on->gone.size(), 5u + 3) << "released on after the file changed";
++    ASSERT_FALSE(w.unchanged(t)) << "it stays so until the file is loaded again";
++  }
++  ::unlink(path.c_str());
++  ::rmdir(dir.c_str());
++  deep_fsck_remount();
++}
++
++// [page boundary] an object whose entries cross a listing page (1,024 names)
++// is read whole: the first of them holds all the others.
++TEST_P(RVNamesTest, PageBoundary) {
++  NAMES_BEGIN();
++  auto p = pol({{1, 50 * 3600, 3600}});
++  auto hash_at = [](uint32_t key) {
++    hobject_t h;
++    h.set_bitwise_key_u32(key);
++    return h.get_hash();
++  };
++  auto on = rec_on();
++  prime(*on, p);
++  // filler up to a little before the page's end; then 40 entries of an object
++  const int before = 1024 - 20;
++  int others = 0;
++  {
++    vector<ghobject_t> ls;
++    ghobject_t next;
++    ASSERT_EQ(0, store->collection_list(mch, ghobject_t(), ghobject_t::get_max(), INT_MAX, &ls, &next));
++    others = ls.size();
++  }
++  ASSERT_LT(others, 100);
++  for (int i = 0; i < before; ++i) {
++    del(1, "f" + stringify(i), hash_at(0x1000 + i), MIN);
++  }
++  const uint32_t h = hash_at(0x100000);
++  vector<ghobject_t> es;
++  // by name order the oldest is the last in the listing (its time is not in
++  // the first field): make it the primary's, held for 50 h
++  for (int i = 0; i < 40; ++i) {
++    es.push_back(del(1, "big", h, 3 * H - i * MIN, i == 0 ? "primary" : "retainer"));
++  }
++  auto due = del(1, "due", hash_at(0x200000), 3 * H, "retainer");
++  sync();
++  int pages = 0;
++  on->on_meta_page = [&](int n) { pages = std::max(pages, n + 1); };
++  auto st = go(*on, p);
++  ASSERT_FALSE(st.full);
++  ASSERT_GE(pages, 2);
++  ASSERT_EQ(vector<ghobject_t>{due}, on->gone);
++  ASSERT_EQ(41u, st.read);
++  for (auto& g : es) {
++    ASSERT_TRUE(store->exists(mch, g));
++  }
++  // more entries than a page in one group, too
++  for (int i = 0; i < 1500; ++i) {
++    del(1, "big", h, 2 * H - i * NS, "retainer");
++  }
++  sync();
++  st = go(*on, p);
++  ASSERT_EQ(0u, on->gone.size());
++  ASSERT_EQ(1540u, st.read);
++  pass_time(52 * H);
++  ASSERT_EQ(1540u + before, old_way(p).size());
++  go(*on, p);
++  ASSERT_EQ(1540u + before, on->gone.size());
++  deep_fsck_remount();
++}
++
++// [not before] what looks due and is held is read once; root's changes take
++// effect at once; two names with one hash go late at worst; the memory is
++// given back as entries are released.
++TEST_P(RVNamesTest, NotBefore) {
++  NAMES_BEGIN();
++  auto p = policy("100h 100h 0", "[pool 1]\nwindows = 10h 1h 0\n[pool 2]\nwindows = 10h 1h 0\n"
++                  "[pool 7]\nwindows = 1h 1h 0\nmode = dynamic\ngroup = rbd\n"
++                  "w = 60s\nhistory = 24m\nincident = 8h\ncap = 1G\n");
++  ASSERT_EQ(0, trg.load(store.get()));
++  auto cfg = fast_cfg();
++  cfg.triggers = &trg;
++  auto on = rec_on(cfg);
++  prime(*on, p);
++  ASSERT_EQ(0, trg.fire(store.get(), {firing("aa", c.v, 6 * 3600)}, nullptr));
++  Names t1s, trigd;
++  for (int i = 0; i < 30; ++i) {
++    t1s.insert(del(1, "a" + stringify(i), hash_of("a" + stringify(i)), 2 * H));
++    trigd.insert(del(7, obj("aa", i), hash_of(obj("aa", i)), 2 * H));
++  }
++  sync();
++  auto st = go(*on, p);
++  ASSERT_FALSE(st.full);
++  ASSERT_EQ(60u, st.read);
++  ASSERT_EQ(60u, st.remembered);
++  ASSERT_EQ(0u, on->gone.size());
++  for (int i = 0; i < 5; ++i) {
++    pass_time(5 * MIN);
++    st = go(*on, p);
++    ASSERT_FALSE(st.full);
++    ASSERT_EQ(0u, st.read);
++  }
++  // memory goes with the entries, in a names pass too
++  Names soon;
++  for (int i = 0; i < 30; ++i) {
++    soon.insert(del(2, "s" + stringify(i), hash_of("s" + stringify(i)), 9 * H + 50 * MIN));
++  }
++  sync();
++  st = go(*on, p);
++  ASSERT_EQ(90u, st.remembered);
++  ASSERT_EQ(0u, on->gone.size());
++  pass_time(12 * MIN);
++  st = go(*on, p);
++  ASSERT_FALSE(st.full);
++  ASSERT_EQ(soon, set_of(on->gone));
++  ASSERT_EQ(60u, st.remembered) << "kept after the entries were released";
++  // when it is time: read once more, released, forgotten
++  pass_time(5 * H + 40 * MIN);
++  st = go(*on, p);
++  if (st.full) {	// six hours have passed
++    st = go(*on, p);
++  }
++  pass_time(5 * MIN);
++  st = go(*on, p);
++  Names left = vault();
++  for (auto& g : trigd) {
++    ASSERT_FALSE(left.count(g));
++  }
++  ASSERT_EQ(t1s, left);
++  ASSERT_EQ(30u, st.remembered);
++  // root shortens the window
++  auto p2 = p;
++  p2.pools[1].windows.t1 = 3600;
++  st = go(*on, p2);
++  ASSERT_EQ(t1s, set_of(on->gone));
++  ASSERT_EQ(0u, st.remembered);
++
++  // a freeze, and its end
++  auto pf = p2;
++  pf.pools[2].freeze = true;
++  go(*on, pf);
++  auto z = del(2, "z", 0x99, 2 * H, "retainer");
++  sync();
++  st = go(*on, pf);
++  ASSERT_FALSE(st.full);
++  ASSERT_EQ(0u, on->gone.size());
++  ASSERT_EQ(0u, st.read);
++  go(*on, p2);
++  ASSERT_EQ(vector<ghobject_t>{z}, on->gone);
++
++  // a trigger reset closes intervals; what was granted stays, what comes later
++  // is not granted: the memory must not keep it
++  const uint64_t w0 = c.v;
++  auto pr = p2;
++  pr.pools[7].dyn.trigger_reset = 1;
++  auto old = del(7, obj("aa", 500), hash_of("r1"), 90 * MIN);
++  sync();
++  go(*on, p2);
++  ASSERT_EQ(0u, on->gone.size());
++  ASSERT_EQ(0, groups().configure(store.get(), pr.group_configs(), w0));
++  ASSERT_EQ(0, trg.apply_policy(store.get(), groups(), pr, w0));
++  pass_time(2 * MIN);
++  auto fresh = del(7, obj("aa", 501), hash_of("r2"), 0);
++  sync();
++  pass_time(65 * MIN);
++  Triggers t2(g_ceph_context);
++  ASSERT_EQ(0, t2.load(store.get()));
++  ASSERT_EQ(Names{fresh}, old_way(pr, &t2));
++  go(*on, pr);
++  ASSERT_EQ(vector<ghobject_t>{fresh}, on->gone);
++  ASSERT_TRUE(store->exists(mch, old));
++
++  // one hash for all names: late at worst, and gone in the end
++  clear_vault();
++  on = rec_on(cfg);
++  on->one_hash = true;
++  prime(*on, p2);
++  for (int i = 0; i < 20; ++i) {
++    del(2, "c" + stringify(i), hash_of("c" + stringify(i)), 2 * H + i * MIN,
++        i % 2 ? "primary" : "retainer");
++  }
++  sync();
++  for (int i = 0; i < 80; ++i) {
++    Names want = old_way(p2, &t2);
++    go(*on, p2);
++    for (auto& g : on->gone) {
++      ASSERT_TRUE(want.count(g));
++    }
++    pass_time(7 * MIN);
++  }
++  ASSERT_EQ(0u, vault().size());
++
++  // the size of the memory
++  std::unordered_map<uint64_t, uint64_t> m;
++  const size_t n = 1000000;
++  struct mallinfo2 a = mallinfo2();
++  for (size_t i = 0; i < n; ++i) {
++    m.emplace(i * 0x9e3779b97f4a7c15ull, i);
++  }
++  struct mallinfo2 b = mallinfo2();
++  std::cout << "not before: about " << (b.uordblks + b.hblkhd - a.uordblks - a.hblkhd) / n
++            << " bytes per entry (0: the allocator does not say); buckets "
++            << m.bucket_count() * sizeof(void*) / n << ", node 24" << std::endl;
++  deep_fsck_remount();
++}
++
++// [limit] more due than a pass may release, false candidates among them: the
++// oldest first, all in the end, and passes follow at once only while something
++// can be released.
++TEST_P(RVNamesTest, Limit) {
++  NAMES_BEGIN();
++  auto p = pol({{1, 3600, 3600}, {2, 50 * 3600, 3600}, {109, 3600, 3600}});
++  auto cfg = fast_cfg();
++  cfg.max_per_pass = 40;
++  cfg.batch_objects = 7;
++  auto on = rec_on(cfg);
++  prime(*on, p);
++  vector<std::pair<uint64_t, ghobject_t>> due;	// by age, oldest first
++  for (int i = 0; i < 150; ++i) {
++    const uint64_t age = 20 * H - i * 5 * MIN;
++    const string o = "o" + stringify(i);
++    due.emplace_back(age, del(1, o, hash_of(o), age));
++    del(2, "f" + stringify(i), hash_of("f" + stringify(i)), age + MIN);	// T1
++  }
++  vector<std::pair<string, uint32_t>> os;
++  for (int i = 0; i < 90; ++i) {
++    os.emplace_back("r" + stringify(i), hash_of("r" + stringify(i)));
++  }
++  coll_t rc = retired(109, os, 21 * H);
++  sync();
++  // the retired collection is the oldest: 90 objects in 40, 40 and 10
++  size_t done = 0, passes = 0;
++  vector<ghobject_t> order;
++  while (true) {
++    auto st = go(*on, p);
++    ASSERT_FALSE(st.full);
++    ++passes;
++    done += on->gone.size();
++    order.insert(order.end(), on->gone.begin(), on->gone.end());
++    if (!st.truncated) {
++      break;
++    }
++    ASSERT_EQ(40u, on->gone.size());
++    ASSERT_LT(passes, 10u);
++  }
++  ASSERT_EQ(240u, done);
++  ASSERT_EQ(6u, passes);
++  ASSERT_FALSE(coll_exists(rc));
++  size_t k = 0;
++  for (auto& g : order) {
++    if (g.hobj.pool == hobject_t::POOL_META) {
++      ASSERT_EQ(due[k++].second, g) << "not the oldest first";
++    }
++  }
++  ASSERT_EQ(150u, k);
++  ASSERT_EQ(150u, vault().size());
++  deep_fsck_remount();
++}
++
++// [cap] what a names pass reports as gone (note_released) is never more than
++// what a full scan reports: a trigger that fires then counts at least as much.
++TEST_P(RVNamesTest, Cap) {
++  NAMES_BEGIN();
++  std::mt19937_64 rng(7);
++  auto p = policy("100h 100h 0", "[pool 7]\nwindows = 2h 1h 0\nmode = dynamic\ngroup = rbd\n"
++                  "w = 60s\nhistory = 24m\nincident = 6h\ncap = 1G\n");
++  uint64_t names = 0, same = 0;
++  for (int round = 0; round < 40; ++round) {
++    clear_vault();
++    {
++      ObjectStore::Transaction t;
++      t.touch(meta, triggers_oid());
++      t.remove(meta, triggers_oid());
++      ASSERT_EQ(0, queue_transaction(store, mch, std::move(t)));
++    }
++    c.es = 600;
++    pass_time(100 * H);
++    Triggers a(g_ceph_context);
++    ASSERT_EQ(0, a.load(store.get()));
++    auto cfg = fast_cfg();
++    cfg.triggers = &a;
++    auto on = rec_on(cfg);
++    uint64_t since = 3 * H;	// what is vaulted now is younger than the last pass
++    for (int step = 0; step < 12; ++step) {
++      SCOPED_TRACE(stringify(round) + " " + stringify(step));
++      for (int i = rng() % 8; i > 0; --i) {
++        const string id = rng() % 2 ? "aa" : "bb";
++        const int k = rng() % 6;
++        if (rng() % 2) {
++          del(7, obj(id, k), hash_of(obj(id, k)), rng() % since, rng() % 2 ? "primary" : "retainer",
++              step || rng() % 3 ? 0 : rng() % H);
++        } else {
++          rec(7, obj(id, k), hash_of(obj(id, k)), rng() % (since / NS / c.es + 1), rng() % 2 ? "primary" : "retainer");
++        }
++      }
++      // without a vault time: only from before the vault clock ran at a mount,
++      // so before the first pass
++      if (step == 0 && rng() % 4 == 0) {
++        del(7, obj("cc"), 5, rng() % since, "primary", 0, {{"rv.vt", "unknown"}});
++      }
++      sync();
++      if (rng() % 4 == 0) {
++        c.wall -= rng() % (25 * NS);
++      }
++      // both see the same vault; b is 3b5dd4b's pass
++      Triggers b(g_ceph_context);
++      ASSERT_EQ(0, b.load(store.get()));
++      old_way(p, &b);
++      auto st = go(*on, p);
++      names += !st.full;
++      // the same firing on both, one after the other: `held` is what each
++      // was told to be gone. Not kept.
++      auto held = [&](Triggers& t) {
++        vector<Trigger> f;
++        EXPECT_EQ(0, t.fire(store.get(), {firing("probe", c.v, 24 * 3600)}, &f));
++        EXPECT_EQ(1u, f.size());
++        ObjectStore::Transaction x;
++        x.omap_rmkeys(meta, triggers_oid(), std::set<string>{trigger_key(f.at(0))});
++        EXPECT_EQ(0, queue_transaction(store, mch, std::move(x)));
++        return f.at(0).held;
++      };
++      Triggers a2 = a;
++      const uint64_t ha = held(a2), hb = held(b);
++      ASSERT_LE(ha, std::max(hb, last_held)) << "more reported as gone than is";
++      last_held = std::max(last_held, hb);
++      same += ha + 5 * MIN >= hb;
++      if (rng() % 6 == 0) {
++        ASSERT_EQ(0, a.fire(store.get(), {firing("aa", c.v, 1800)}, nullptr));
++      }
++      since = MIN + rng() % (40 * MIN);
++      pass_time(since);
++    }
++    last_held = 0;
++  }
++  std::cout << names << " names passes; within 5 min of the full scan's: " << same << std::endl;
++  ASSERT_GT(names, 200u);
++  deep_fsck_remount();
++}
++
++INSTANTIATE_TEST_SUITE_P(
++  ObjectStore,
++  RVNamesTest,
++  ::testing::Values(
++#if defined(WITH_BLUESTORE)
++    "bluestore"
++#endif
++  ));
++
+ INSTANTIATE_TEST_SUITE_P(
+   ObjectStore,
+   RVDynWindowTest,
+-- 
+2.43.0
+

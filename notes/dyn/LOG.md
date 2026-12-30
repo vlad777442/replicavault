@@ -476,3 +476,11 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 
 - The changes are in `RP_CRITERIA.md` and in §8 of `names-first-design.md`. None conflicts with the design. One gate line had to follow from change 1: `make_entry` in the existing tests writes unparsable names, so with the option on it writes real ones.
 - This node's experiment is extended to 2027-01-07 16:44 (`geni-get status`); no move to node5.
+
+## 2026-12-30, 14:00 — the code is written, unit tests pass; vstart scenarios running
+
+- Ceph `replicavault-rp`, `ed3af82` on `3b5dd4b` (`ceph-patch/rp/`). Changed: `RVReclaim.{h,cc}`, the reclaimer loop in `OSD.cc`, one option, tests. Nothing else.
+- The 68 existing tests pass with the option off and on. 12 new tests pass (`results/dyn/rp/unit/`), each with a deep fsck. 240 random stores, 2,501 names passes: nothing that `3b5dd4b`'s pass would not have released.
+- Ten planted bugs, all caught. One ("memory not freed") was missed at first; the test was extended and then caught it.
+- Two things in `RP_CRITERIA.md` are not worded exactly right. (1) Three test helpers write names no build writes, not one: `make_entry`, and `entry` and `record` of the dynamic tests. With the option on all three write real names; no check changed. (2) `T1 < T2` is refused by the policy parser, so that case is tested below the parser.
+- The "not before" memory takes about 43 bytes per entry, 43 MB per million; only entries that look due and are held are in it.
