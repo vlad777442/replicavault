@@ -634,9 +634,30 @@ def retired_whole(s, tag, pool, names):
             all_retired=all(len(at.get(n, [])) == 3 and len(set(at[n])) == 3 for n in names) and set(other) <= {"rbd_info", "rbd_trash"})
 
 
-def rp06(base):
+def retention(on):
+    """a startup option: every OSD restarts"""
+    t, n = re.subn(r"rv_overwrite_retention = \w+", "rv_overwrite_retention = %s" % ("true" if on else "false"), open(CONF).read())
+    assert n >= 1
+    open(CONF + ".new", "w").write(t)
+    os.rename(CONF + ".new", CONF)
+    run([HERE + "/use-build.sh", "dyn"])
+    v = {ceph("tell", "osd.%d" % o, "config", "get", "rv_overwrite_retention", "-f", "json").strip() for o in osds()}
+    assert len(v) == 1 and ("true" in v.copy().pop()) == on, v
+
+
+def rp06n(base):
+    """rp06 once more without creation records: they fall due before the markers, and releasing one reads the retired
+    copy in its hash group, which `not_listed_before_due` took for a listing of the collection"""
+    retention(False)
+    try:
+        return rp06(base, "rp06n")
+    finally:
+        retention(True)
+
+
+def rp06(base, name="rp06"):
     """a dropped pool with at least 20,000 retired objects per OSD"""
-    s = S(base, "rp06")
+    s = S(base, name)
     N = 52000
     s.pool("a", "20m 20m 0", 64)
     s.policy()
@@ -652,6 +673,8 @@ def rp06(base):
     p2o.update(pids())
     s.res["entries"] = {o: len(x) for o, x in s.items("s0").items()}
     retired_whole(s, "s0", s.ids["a"], s.names("d", N))
+    if name == "rp06n":
+        s.check(no_records=sum(s.res["entries"].values()) == sum(s.res["retired"].values()))
     vt = {}
     for o in osds():
         m = [int(x["marker"]["vt"]) / NS for x in lines(s.d, "s0", o) if x.get("kind") == "retired_collection" and int(x["pgid"].split(".")[0]) == s.ids["a"]]

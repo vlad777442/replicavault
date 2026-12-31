@@ -574,3 +574,9 @@ sample says 20: `rcexpiry.py` prints at most 20). Everything else passed: 0 earl
 - **For sweep A:** its ratio takes the listing-only state as the reference and hides both the listing and part of the cost of releasing. Against no pass, 0.1 s costs 2.8 times the write p99.
 - **Where writes wait** (`results/dyn/rp/lockwait/`): practically every wait of 2 ms and more for an exclusive rwlock is on one lock per OSD; median 6 to 8 ms during a listing, 2.3 ms at other times. Inferred, not shown by the trace: it is the meta collection's lock, taken shared for each page of 1,024 names (`BlueStore.cc:13484`, `RVReclaim.cc:1035-1042`, verified) and exclusively by writes that touch an overwrite record (`BlueStore.cc:18929`, `19046`, `19290`, `19359`, verified). The driver's own "on_that_lock" figure is 0 because it picked the lock the reclaimer takes most often; `by-lock.txt` has the comparison by address.
 - **Running:** a prototype, not committed to any Ceph branch, with smaller pages and pauses between them (`listpause.py`).
+
+## 2026-12-31 08:45 — rp06 with the option on: release right, one check failed
+
+- 0 early, 0 late, all released at most 1,486 s after the first marker fell due (bound 3,000 s), fscks clean. **Verdict FAIL: `not_listed_before_due`.**
+- The four reads that failed it (2 to 5 getattrs, 3 to 6 stats, on OSDs that released one item each) belong to creation records, which fall due about 250 s before the markers: releasing one reads its whole hash group, the retired copy included, as the design wants. Passes that released nothing before then read nothing. The check took any `stat` for a listing of a retired collection.
+- Not judged again from the same data. `rp06n` repeats the scenario with the option on and without creation records; queued after the dynamic scenarios.
