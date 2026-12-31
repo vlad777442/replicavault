@@ -558,3 +558,19 @@ sample says 20: `rcexpiry.py` prints at most 20). Everything else passed: 0 earl
   1. *The controls contain about five listings of 1.6 M names per OSD (5 to 9 % of the time); the release run starts right after a full pass and then has almost none.* The control-only run shows the slowest operation of each second going from about 15 ms to 100 to 200 ms in recurring blocks of 8 to 9 s. So listing may cost clients latency, and the ratio would then hide the cost of releasing. Not shown yet: `listcost.py` compares no pass, listing only and releasing.
   2. A race in the driver: it took the time of a policy change after the last host had the file, so a pass that the first host began meanwhile didn't count; it would have failed after 30 min. Fixed.
 - A first idea, that the epoch change fell into the controls only, is refuted by the start times.
+
+## 2026-12-31 07:50 — listing the vault slows clients; rp05 with the option on passes
+
+- **rp05 (on): PASS**, 59 min.
+- **Cost of a listing** (`results/dyn/rp/listcost/`; Phase 5 cluster, 1.2 to 1.5 M held entries per OSD, 5-min runs at 70 % of the highest rate, two runs per state in the order none, listing, release, listing, release, none). p99 in ms, both runs:
+
+  | | write | mix |
+  |---|---|---|
+  | no pass (option off, interval a day) | 9.6, 9.0 | 10.0, 9.5 |
+  | listing only (the sweep's control) | 52.7, 46.9 | 32.4, 33.2 |
+  | releasing at 0.1 s | 27.7, 25.0 | 14.2, 13.7 |
+
+  Operations/s are within 3 % throughout. The slowest operation of each second is 118 to 134 ms in seconds with a listing, 12 to 18 ms in the others. Listing took 6 to 7 % of the time, so the 10 % limit on the scanning share doesn't bound what clients see.
+- **For sweep A:** its ratio takes the listing-only state as the reference and hides both the listing and part of the cost of releasing. Against no pass, 0.1 s costs 2.8 times the write p99.
+- **Where writes wait** (`results/dyn/rp/lockwait/`): practically every wait of 2 ms and more for an exclusive rwlock is on one lock per OSD; median 6 to 8 ms during a listing, 2.3 ms at other times. Inferred, not shown by the trace: it is the meta collection's lock, taken shared for each page of 1,024 names (`BlueStore.cc:13484`, `RVReclaim.cc:1035-1042`, verified) and exclusively by writes that touch an overwrite record (`BlueStore.cc:18929`, `19046`, `19290`, `19359`, verified). The driver's own "on_that_lock" figure is 0 because it picked the lock the reclaimer takes most often; `by-lock.txt` has the comparison by address.
+- **Running:** a prototype, not committed to any Ceph branch, with smaller pages and pauses between them (`listpause.py`).
