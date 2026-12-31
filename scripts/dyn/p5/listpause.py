@@ -47,7 +47,7 @@ def main():
             for w in ("write", "mix"):
                 l.leg(e, "page%d-pause%d" % (page, pause), w)
                 r = RUN["legs"][-1]
-                ev("scan_s", median={h: round(st.median([y - x for x, y, _ in e.S[h] if x > t]), 1) for h in HOSTS})
+                ev("scan_s", median={h: round(st.median([y - x for x, y, _, _ in e.S[h] if x > t]), 1) for h in HOSTS})
     finally:
         install("/root/ceph-osd.rp")
         for h in HOSTS:

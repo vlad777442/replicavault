@@ -24,7 +24,7 @@ def leg(e, state, w):
     time.sleep(8)               # a scan that began in the window ends
     e.poll()
     a, b = r["begin"], r["end"]
-    sc = [(x, y) for h in HOSTS for x, y, _ in e.S[h] if y > a and x < b]
+    sc = [(x, y) for h in HOSTS for x, y, _, _ in e.S[h] if y > a and x < b]
     sec = {}
     for l in open(log + "_lat.1.log"):
         f = l.split(",")
@@ -32,12 +32,12 @@ def leg(e, state, w):
         sec[k] = max(sec.get(k, 0), int(f[1]) / 1e6)
     inside = [v for k, v in sec.items() if any(x < k + 1 and y > k for x, y in sc)]
     outside = [v for k, v in sec.items() if not any(x < k + 2 and y > k - 1 for x, y in sc)]
-    r.update(state=state, workload=w, scans=sc, scanning={h: e.scanning(h, a, b) for h in HOSTS}, released_s={h: e.released(h, a, b) / (b - a) for h in HOSTS},
+    r.update(state=state, workload=w, scans=sc, scanning={h: e.scanning(h, a, b) for h in HOSTS}, elapsed={h: e.elapsed(h, a, b) for h in HOSTS}, released_s={h: e.released(h, a, b) / (b - a) for h in HOSTS},
              worst_in_scan=inside and st.median(inside), worst_outside=outside and st.median(outside), seconds=[len(inside), len(outside)])
     RUN["legs"].append(r)
     s.save()
     ev("leg", state=state, w=w, p50=round(r["p50"], 2), p99=round(r["p99"], 1), p999=round(r["p999"], 1), iops=round(r["iops"]),
-       scanning=round(st.mean(r["scanning"].values()), 3), released=round(st.mean(r["released_s"].values())),
+       scanning=round(st.mean(r["scanning"].values()), 3), elapsed=round(st.mean(r["elapsed"].values()), 3), released=round(st.mean(r["released_s"].values())),
        worst_in_scan=inside and round(st.median(inside)), worst_outside=outside and round(st.median(outside)), seconds=r["seconds"])
 
 

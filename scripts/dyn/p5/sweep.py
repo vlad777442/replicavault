@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The throttle sweep and the scanning share (RP_CRITERIA.md). On node0, through run.sh:
-  run.sh sweep.py a --out DIR [--smoke]       cost to the client, four settings, three rounds
+  run.sh sweep.py a --out DIR [--smoke]       cost to the client, four settings, five rounds; the bound at the largest vault
   run.sh sweep.py b --out DIR --a DIR_OF_A    the highest destruction rate with a bounded backlog
   run.sh sweep.py share --out DIR --setting 0.1 --rate N [--off]    1 M standing entries and a 20-min stream
-The build rp with rv_reclaim_names_first on (share --off: off). Released objects and scan times come from uprobes
+Amended by notes/dyn/rp-criteria-amendment-1.md and -2.md. The build rp with rv_reclaim_names_first on (share --off: off). Released objects and scan times come from uprobes
 in the OSDs, not from log lines; probes sit only on calls the reclaimer alone makes, a few dozen a second."""
 import argparse, bisect, json, multiprocessing as mp, os, random, re, statistics as st, subprocess, sys, threading, time
 import overhead as o
@@ -80,17 +80,23 @@ def tracer(start):
     if SYMS is None:
         t = sh(["nm", BIN], quiet=True).stdout
         SYMS = {k: re.search(r" [TtWw] (_ZN12replicavault9Reclaimer%sE\S*)$" % k, t, re.M)[1] for k in ("4pass", "4scan", "10scan_names", "7release")}
-    P, S, N, R = ("%s:%s" % (BIN, SYMS[k]) for k in ("4pass", "4scan", "10scan_names", "7release"))
+        z = re.search(r" [TtWw] (_ZN12replicavault9Reclaimer8do_pauseE\S*)$", t, re.M)
+        SYMS["8do_pause"] = z and z[1]          # none: a build that doesn't pace its listing
+    P, S, N, R, Z = ("%s:%s" % (BIN, SYMS[k]) for k in ("4pass", "4scan", "10scan_names", "7release", "8do_pause"))
     t = """
 uprobe:%s { @b = nsecs; @f = (uint64)0; @c = (uint64)0; @sb = (uint64)0; }
-uprobe:%s { @sb = nsecs; @f = (uint64)1; }
-uprobe:%s { @sb = nsecs; }
-uretprobe:%s, uretprobe:%s { @c = nsecs - @sb; printf("S %%llu %%llu %%llu\\n", @sb, nsecs, @f); }
+uprobe:%s { @sb = nsecs; @f = (uint64)1; @z = (uint64)0; }
+uprobe:%s { @sb = nsecs; @z = (uint64)0; }
+uprobe:%s { @zb = nsecs; }
+uretprobe:%s { @z = @z + (nsecs - @zb); }
+uretprobe:%s, uretprobe:%s { @c = nsecs - @sb; printf("S %%llu %%llu %%llu %%llu\\n", @sb, nsecs, @f, @z); }
 uprobe:%s { @n = (*(uint64 *)(arg1 + 8) - *(uint64 *)arg1) / 8; }
 uretprobe:%s { printf("R %%llu %%llu\\n", nsecs, @n); }
 uretprobe:%s /@b/ { printf("P %%llu %%llu %%llu %%llu\\n", @b, nsecs, @f, @c); }
 BEGIN { printf("ready\\n"); }
-""" % (P, S, N, S, N, R, R, P)
+""" % (P, S, N, Z, Z, S, N, R, R, P)
+    if not SYMS["8do_pause"]:
+        t = "\n".join(l for l in t.split("\n") if ":None" not in l)
     for h in HOSTS:
         on(h, "systemctl stop p5rp 2>/dev/null; true")
         if start:
@@ -126,8 +132,8 @@ class Ev:
                 f = l.split()
                 if len(f) == 5 and f[0] == "P":
                     self.P[h].append((int(f[1]) / NS + self.off[h], int(f[2]) / NS + self.off[h], int(f[3]), int(f[4]) / NS))
-                elif len(f) == 4 and f[0] == "S":
-                    self.S[h].append((int(f[1]) / NS + self.off[h], int(f[2]) / NS + self.off[h], int(f[3])))
+                elif len(f) == 5 and f[0] == "S":
+                    self.S[h].append((int(f[1]) / NS + self.off[h], int(f[2]) / NS + self.off[h], int(f[3]), int(f[4]) / NS))
                 elif len(f) == 3 and f[0] == "R":
                     self.R[h].append((int(f[1]) / NS + self.off[h], int(f[2])))
         ts = [threading.Thread(target=one, args=(h,)) for h in HOSTS]
@@ -139,7 +145,12 @@ class Ev:
         return sum(n for t, n in self.R[h] if a <= t < b)
 
     def scanning(self, h, a, b):
-        return sum(max(0, min(y, b) - max(x, a)) for x, y, _ in self.S[h]) / (b - a)
+        """share of the time, without the pauses (amendment 2); a scan partly in the window counts in proportion"""
+        return sum(max(0, min(y, b) - max(x, a)) * (1 - z / (y - x)) for x, y, _, z in self.S[h]) / (b - a)
+
+    def elapsed(self, h, a, b):
+        """the same with the pauses"""
+        return sum(max(0, min(y, b) - max(x, a)) for x, y, _, _ in self.S[h]) / (b - a)
 
     def wait(self, what, f, limit=1800):
         t = time.time()
@@ -262,20 +273,89 @@ def triple(e, w, rate, secs, need):
         a, b = r[k]["begin"], r[k]["end"]
         r[k]["released_s"] = {h: e.released(h, a, b) / (b - a) for h in HOSTS}
         r[k]["scanning"] = {h: e.scanning(h, a, b) for h in HOSTS}
+        r[k]["elapsed"] = {h: e.elapsed(h, a, b) for h in HOSTS}
     c = [r["c1"]["p99"], r["c2"]["p99"]]
     r["p99_ratio"] = r["r"]["p99"] / st.mean(c)
     r["iops_ratio"] = r["r"]["iops"] / st.mean([r["c1"]["iops"], r["c2"]["iops"]])
     r["controls_differ"] = max(c) / min(c) - 1
     ev("triple", w=w, p99=[round(r[k]["p99"], 2) for k in ("c1", "r", "c2")], ratio=round(r["p99_ratio"], 3), iops=round(r["iops_ratio"], 3),
-       controls=round(r["controls_differ"], 3), released=round(st.mean(r["r"]["released_s"].values())), scanning=round(max(r["r"]["scanning"].values()), 3))
+       controls=round(r["controls_differ"], 3), released=round(st.mean(r["r"]["released_s"].values())), scanning=round(max(r["r"]["scanning"].values()), 3), elapsed=[round(max(r[k]["elapsed"].values()), 2) for k in ("c1", "r", "c2")])
     return r
 
 
+def passes(on_):
+    """off: no pass at all (option off, an interval of a day), but the one at start. For the next restart."""
+    for h in HOSTS:
+        on(h, "sed -i 's/^rv_reclaim_interval = .*/rv_reclaim_interval = %d/; s/^rv_reclaim_names_first = .*/rv_reclaim_names_first = %s/' /etc/ceph/ceph.conf"
+           % ((60, "true") if on_ else (86400, "false")))
+
+
+def nopass(e, rate, secs, k):
+    """one run per workload without passes: reported, not judged"""
+    passes(False)
+    # with the option off a pass also starts when something falls due: the last run's records must not, frozen or not
+    policy(bench_rbd=("3650d 3650d 0", True))
+    t = time.time()
+    setting(1.0, SET[1.0])
+    e.off = {h: mono(h) for h in HOSTS}
+    e.wait("the pass at start", lambda h: any(x[1] > t for x in e.P[h]))
+    time.sleep(30)
+    for w in ("write", "mix"):
+        r = fio(w, secs, rate[w])
+        e.poll()
+        busy = max(e.elapsed(h, r["begin"], r["end"]) for h in HOSTS)
+        assert busy == 0, busy
+        RUN["nopass"].append(dict(r, workload=w, round=k))
+        ev("nopass", w=w, p50=round(r["p50"], 2), p99=round(r["p99"], 2), p999=round(r["p999"], 1), iops=round(r["iops"]), round=k)
+        save()
+    passes(True)
+    policy(bench_rbd=("5m 5m 0", True))
+
+
+def bound(e, s, n=20000):
+    """n/2 entries per OSD fall due together, next to the frozen backlog, just after a listing has begun: all are released within
+    two listings + the longest gap + the time to release them (0.02 s a batch for the transaction itself), and none early"""
+    setting(s, SET[s])
+    e.off = {h: mono(h) for h in HOSTS}
+    t = time.time()
+    e.wait("a full and two names passes", lambda h: len([x for x in e.S[h] if x[1] > t and not x[2]]) >= 2, 3600)
+    names = {h: [x for x in e.S[h] if x[1] > t and not x[2]][-2:] for h in HOSTS}
+    every = st.mean(v[1][0] - v[0][0] for v in names.values())
+    # they fall due 10 s after node1 begins a listing: the other OSDs are wherever they are
+    nxt = names["node1"][1][0] + every
+    while nxt + 10 - 300 - 15 < time.time():
+        nxt += every
+    time.sleep(nxt + 10 - 300 - 15 - time.time())
+    a = SEQ.get("due", 0)
+    SEQ["due"] = a + n
+    assert a + n <= MADE["due"]
+    t0 = time.time()
+    p.bulk("due", a, a + n, ("delete",))
+    t1 = time.time()
+    c = count("due", [nm(i) for i in range(a, a + n)])
+    e.wait("the release", lambda h: e.released(h, t0, 1e12) >= c[HOSTS.index(h)], 3600)
+    time.sleep(20)
+    e.poll()
+    r = {"setting": s, "vault": left(e), "entries": c, "deletes_s": t1 - t0, "osd": {}}
+    for i, h in enumerate(HOSTS):
+        R = [(u, k) for u, k in e.R[h] if u > t0]
+        L = max(y - x for x, y, f, _ in e.S[h] if y > t and not f)      # the full pass after the restart is over
+        gap = max(60, min(10 * L, 120))
+        lim = 2 * L + gap + c[i] / 30 * (s + 0.02)
+        r["osd"][h] = {"listing_s": L, "gap_s": gap, "limit_s": lim, "first_after_s": R[0][0] - (t0 + 300), "last_after_s": R[-1][0] - (t0 + 300),
+                       "released": sum(k for _, k in R), "within": R[-1][0] - (t0 + 300) <= lim, "not_early": R[0][0] >= t0 + 300, "exact": sum(k for _, k in R) == c[i]}
+    r["pass"] = all(v["within"] and v["not_early"] and v["exact"] for v in r["osd"].values())
+    RUN.setdefault("bound", []).append(r)
+    save()
+    ev("bound", setting=s, passed=r["pass"], vault=list(r["vault"].values()), listing=[round(v["listing_s"]) for v in r["osd"].values()],
+       last=[round(v["last_after_s"]) for v in r["osd"].values()], limit=[round(v["limit_s"]) for v in r["osd"].values()])
+
+
 def setup_a(a):
-    o.PGS.update({"bk": "128"})
+    o.PGS.update({"bk": "128", "due": "64"})
     profile()
-    RUN["ids"] = o.fresh("rp", None, pools=[("bench-rbd", "rbd"), ("bk", "rados")], profile=PROF)
-    policy(bench_rbd=("5m 5m 0", True), bk=("5m 5m 0", True))
+    RUN["ids"] = o.fresh("rp", None, pools=[("bench-rbd", "rbd"), ("bk", "rados"), ("due", "rados")], profile=PROF)
+    policy(bench_rbd=("5m 5m 0", True), bk=("5m 5m 0", True), due=("5m 5m 0", False))
     for h in HOSTS:
         on(h, "rm -f /root/rp.out")
     o.sampler(True)
@@ -307,7 +387,7 @@ def cmd_a(a):
     secs = 60 if a.smoke else 300
     setup_a(a)
     e = Ev()
-    RUN["triples"], RUN["max"] = [], {}
+    RUN["triples"], RUN["max"], RUN["nopass"] = [], {}, []
     setting(1.0, SET[1.0])
     for w in ("write", "mix"):
         fio(w, 60 if a.smoke else 180)                          # the image's first overwrites
@@ -323,11 +403,20 @@ def cmd_a(a):
     need = {s: int(min(30 / s, 950) * (secs + 60)) for s in SET}
     one = int(sum(need.values()) * 2 * (1.2 if a.smoke else 1.6))
     for k, settings in enumerate(order):
+        if not k:
+            make("due", 80000, 4096)
         make("bk", one + (300000 if a.smoke else 400000), 32768)        # what repeats don't use is left for the next round
         drain(e)
         fill(one)
-        for s in settings:
+        if not k:                                               # the largest vault of all, and the slowest setting
+            for _ in range(1 if a.smoke else 2):
+                bound(e, 1.0)
+        free = rng.randrange(5)                                 # where in the round the runs without passes go
+        for j, s in enumerate(settings):
+            if j == free:
+                nopass(e, rate, secs, k)
             setting(s, SET[s])
+            e.off = {h: mono(h) for h in HOSTS}
             time.sleep(30)
             e.wait("the first pass", lambda h: e.P[h] and e.P[h][-1][1] > time.time() - 90)
             for w in ("write", "mix"):
@@ -338,7 +427,16 @@ def cmd_a(a):
                     r = triple(e, w, rate[w], secs, need[s])
                     RUN["triples"].append(dict(r, setting=s, round=k, repeat=True))
                     save()
+        if free == 4:
+            nopass(e, rate, secs, k)
     select()
+    if RUN["result"]["selected"] != 1.0:
+        x = max(0, one - min(left(e).values()))
+        if x > 0.1 * one:
+            make("bk", x, 32768)
+            fill(x)
+        for _ in range(2):
+            bound(e, RUN["result"]["selected"])
 
 
 def cmd_aa(a):
@@ -372,6 +470,10 @@ def select():
     RUN["result_frozen_rule"] = judge(min(n, 3), 0)
     for k in ("result", "result_frozen_rule"):
         x = RUN[k]
+        if k == "result":
+            for s, y in x["settings"].items():
+                ev("setting_result", setting=s, acceptable=y["acceptable"], ratio={w: round(y[w]["p99_ratio"], 3) for w in ("write", "mix")},
+                   total={w: round(y[w].get("p99_total", 0), 2) for w in ("write", "mix")}, controls_total={w: round(y[w].get("p99_total_controls", 0), 2) for w in ("write", "mix")})
         ev("selected" if k == "result" else "frozen_rule", setting=x["selected"], none_acceptable=x["none_acceptable"],
            acceptable=[s for s in x["settings"] if x["settings"][s]["acceptable"]], unresolved=[s for s in x["settings"] if x["settings"][s]["unresolved"]])
 
@@ -395,6 +497,14 @@ def judge(rounds, may_drop):
                     "p50_controls": st.median(t[c]["p50"] for t in v for c in ("c1", "c2")), "rounds": len(v)}
         x["unresolved"] = any(len(x[w]["dropped_rounds"]) > may_drop for w in ("write", "mix"))
         x["acceptable"] = not x["unresolved"] and all(x[w]["p99_ratio"] <= 1.10 and x[w]["iops_ratio"] >= 0.98 and x[w]["scanning"] < 0.10 for w in ("write", "mix"))
+        for w in ("write", "mix"):
+            free = {t["round"]: t["p99"] for t in RUN.get("nopass", []) if t["workload"] == w}
+            v = [t for t in RUN["triples"] if t["setting"] == s and t["workload"] == w and t["round"] < rounds and t["round"] in free and t["round"] not in x[w]["dropped_rounds"]]
+            v = list({t["round"]: t for t in v}.values())       # the repeat replaces the first
+            if v:
+                x[w]["p99_total"] = st.median(t["r"]["p99"] / free[t["round"]] for t in v)      # against no pass: what the paper quotes
+                x[w]["p99_total_controls"] = st.median(st.mean([t["c1"]["p99"], t["c2"]["p99"]]) / free[t["round"]] for t in v)
+                x[w]["p99_totals"] = [round(t["r"]["p99"] / free[t["round"]], 3) for t in v]
         res[s] = x
     ok = [s for s in res if res[s]["acceptable"]]
     return {"settings": res, "selected": min(ok) if ok else 1.0, "none_acceptable": not ok, "rounds": rounds, "may_drop": may_drop}
@@ -485,7 +595,7 @@ def level(e, pool, per_osd, window, windows=WINDOWS):
             t += 5
         rate = len(acks[i]) / (s.t1 - s.t0)
         x["osd"][h] = {"destroyed_s": rate, "slope": slope(pts), "due_first": pts[0][1], "due_last": pts[-1][1], "due_max": max(y for _, y in pts),
-                       "released_s": e.released(h, s.t1 - half, s.t1) / half, "scanning": e.scanning(h, s.t1 - half, s.t1),
+                       "released_s": e.released(h, s.t1 - half, s.t1) / half, "scanning": e.scanning(h, s.t1 - half, s.t1), "elapsed": e.elapsed(h, s.t1 - half, s.t1),
                        "slope_frozen": slope([q for q in pts if q[0] >= s.t1 - 2 * window]), "due": pts}
         x["osd"][h]["bounded"] = slope(pts) < 0.05 * rate
         x["osd"][h]["frozen_rule"] = x["osd"][h]["slope_frozen"] < 0.01 * rate
@@ -548,7 +658,9 @@ def cmd_b(a):
         empty(e, W)
         ev("bounded", setting=s, per_osd=best.get(s))
     sel = A["selected"]
-    if not a.smoke and best.get(sel):
+    if a.after:
+        best.update({float(k): v for k, v in json.load(open(a.after + "/run.json"))["bounded"].items() if v})
+    if not a.smoke and best.get(sel) and not a.no20:
         make("st20", int(best[sel] * 2 * 1200 * 5) + 100, 4096)
         setting(sel, SET[sel])
         e.off = {h: mono(h) for h in HOSTS}
@@ -618,11 +730,11 @@ def cmd_share(a):
         rec_due = lambda t: sum(1 for q in made if (q // 60 + 1) * 60 + hold <= t) * RUN["per_osd"]["rec_objects"][i]
         rel = lambda t: sum(k for u, k in e.R[h] if u < t)
         pts = [(t, bisect.bisect_right(acks[i], t - W) + rec_due(t) - rel(t)) for t in [m0 + k * (m1 - m0) / 40 for k in range(41)]]
-        r["osd"][h] = {"scanning": e.scanning(h, m0, m1), "passes": len(pas), "full": sum(q[2] for q in pas), "scan_s": [round(q[3], 2) for q in pas],
+        r["osd"][h] = {"scanning": e.scanning(h, m0, m1), "elapsed": e.elapsed(h, m0, m1), "passes": len(pas), "full": sum(q[2] for q in pas), "scan_s": [round(q[3], 2) for q in pas],
                        "released_s": e.released(h, m0, m1) / (m1 - m0), "due": [y for _, y in pts], "due_slope": slope(pts), "destroyed_s": len(acks[i]) / (x.t1 - x.t0)}
     RUN["share"] = r
     r["max"] = max(v["scanning"] for v in r["osd"].values())
-    ev("share", names=not a.off, max=round(r["max"], 4), all=[round(v["scanning"], 4) for v in r["osd"].values()], released=[round(v["released_s"]) for v in r["osd"].values()],
+    ev("share", names=not a.off, max=round(r["max"], 4), elapsed=[round(v["elapsed"], 3) for v in r["osd"].values()], all=[round(v["scanning"], 4) for v in r["osd"].values()], released=[round(v["released_s"]) for v in r["osd"].values()],
        slope=[round(v["due_slope"], 2) for v in r["osd"].values()], scans=r["osd"]["node1"]["scan_s"])
     save()
 
@@ -636,6 +748,8 @@ def main():
     ap.add_argument("--setting", type=float, default=0.1)
     ap.add_argument("--rate", type=float, default=100)
     ap.add_argument("--off", action="store_true")
+    ap.add_argument("--no20", action="store_true", help="b: without the level with 20-min windows")
+    ap.add_argument("--after", help="b: an earlier run of b, for the selected setting's rate")
     ap.add_argument("--smoke", action="store_true")
     a = ap.parse_args()
     d = os.path.abspath(a.out)

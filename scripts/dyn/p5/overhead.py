@@ -195,6 +195,7 @@ def main():
     ap.add_argument("--smoke", action="store_true")
     ap.add_argument("--setting", type=float, default=1.0)
     ap.add_argument("--limit", type=int, default=10000)
+    ap.add_argument("--only", choices=["idle", "rel"], help="legsrp: half of the legs")
     a = ap.parse_args()
     a.out = os.path.abspath(a.out)
     os.makedirs(a.out, exist_ok=True)
@@ -202,6 +203,8 @@ def main():
         return leg(a)
     if a.cmd == "legsrp":
         for a.leg, a.system in enumerate(["rpOffIdle", "rpOnIdle", "rpOnIdle", "rpOffIdle", "rpOffRel", "rpOnRel", "rpOnRel", "rpOffRel"], 1):
+            if a.only and not a.system.lower().endswith(a.only):
+                continue
             leg(a)
         return print("RPLEGSDONE", flush=True)
     six = ["rc", "dynF", "dynD", "dynD", "dynF", "rc"]
