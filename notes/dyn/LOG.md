@@ -594,3 +594,4 @@ sample says 20: `rcexpiry.py` prints at most 20). Everything else passed: 0 earl
 
 - `listpause2/`, 128 names, 5 ms: writes **13.3 and 14.5 ms** (limit 14.0), mix 9.6 and 11.3 ms (limit 14.7). The second write run is 1.56 times no-pass. Amendment 2's condition is not met: stopped, and shown to Vlad.
 - Not clear that listing is the reason: in the 13.3 ms run the seconds without any listing were the slower ones (median worst operation 21 ms, against 12 to 16 ms with one). The no-pass runs are three hours older. `listpair.py` now interleaves no pass and paced listing on writes, with 5 and 10 ms.
+- **Option off, repeated:** 36.4 ms write, 16.3 ms mix (first run 35.4, 16.3). Summary for the evaluation: `results/dyn/rp/listcost-off2/README.md`. The scan shares of these runs are lower bounds: a scan is recorded only when it ends. The scanning-share driver now waits for the scans that run at the end of its window.

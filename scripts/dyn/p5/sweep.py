@@ -716,7 +716,8 @@ def cmd_share(a):
     m0 = time.time()
     time.sleep(W)
     m1 = time.time()
-    e.poll()
+    # a scan is known only when it ends: one that runs at m1 counts too
+    e.wait("the scans that ran at the end", lambda h: any(x[1] > m1 for x in e.S[h]), 1800)
     stop.set()
     th.join()
     acks, got = x.result()
