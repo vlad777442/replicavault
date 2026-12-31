@@ -513,3 +513,8 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
   - Two controls one window apart, as in a round, differ by more than 10 % in **3 of 8 pairs** (23, 12, 18 %). If that held, 14 % of the rounds would stay over after the repeat, and a setting would have all six of its rounds resolved with a chance of about **40 %**. (From 8 overlapping pairs: a rough estimate.)
   - Taking the middle window as if it were a release run gives "ratios" of 0.85 to 1.14 **with nothing released**; 3 of 8 are above 1.10.
   - So the frozen rule tends to leave settings unresolved, or to reject them for noise. The noise works both ways: it could also hide a real cost slightly above 1.10. RP_CRITERIA.md is unchanged; put to Vlad before any data: five rounds, and one dropped round per workload allowed.
+
+## 2026-12-30 21:35 — amendment 1 approved; rp01 with the option on passes
+
+- Vlad approved five rounds in part A, one dropped round per workload allowed: `notes/dyn/rp-criteria-amendment-1.md`. The driver does it, and also reports the frozen rule's verdict on the first three rounds.
+- **rp01, option on: PASS** (70 min; 88,006 released, 0 early, 0 late; names passes read no attributes before anything was due; rv-early ok; fsck clean).

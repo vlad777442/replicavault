@@ -315,14 +315,14 @@ def cmd_a(a):
     RUN["rate"] = rate
     ev("rates", **{w: round(x) for w, x in rate.items()})
     rng = random.Random(20261230)
-    rounds = 1 if a.smoke else 3
+    rounds = 1 if a.smoke else 5
     order = [rng.sample(sorted(SET), 4) for _ in range(rounds)]
     RUN["order"] = order
     # per OSD, for two workloads each: the run, the seconds around it, and a margin for repeats
     need = {s: int(min(30 / s, 950) * (secs + 60)) for s in SET}
     one = int(sum(need.values()) * 2 * (1.2 if a.smoke else 1.6))
-    make("bk", one * rounds + (300000 if a.smoke else 2000000), 32768)
     for k, settings in enumerate(order):
+        make("bk", one + (300000 if a.smoke else 400000), 32768)        # what repeats don't use is left for the next round
         drain(e)
         fill(one)
         for s in settings:
@@ -365,27 +365,38 @@ def cmd_aa(a):
 
 
 def select():
-    """RP_CRITERIA.md, the selection rule. A repeated round replaces the first; if its controls differ too: unresolved."""
+    """the selection as amended (notes/dyn/rp-criteria-amendment-1.md), and by the frozen rule on the first three rounds"""
+    n = 1 + max(t["round"] for t in RUN["triples"])
+    RUN["result"] = judge(n, 1 if n > 3 else 0)
+    RUN["result_frozen_rule"] = judge(min(n, 3), 0)
+    for k in ("result", "result_frozen_rule"):
+        x = RUN[k]
+        ev("selected" if k == "result" else "frozen_rule", setting=x["selected"], none_acceptable=x["none_acceptable"],
+           acceptable=[s for s in x["settings"] if x["settings"][s]["acceptable"]], unresolved=[s for s in x["settings"] if x["settings"][s]["unresolved"]])
+
+
+def judge(rounds, may_drop):
+    """A repeated round replaces the first; if its controls differ too, it is dropped. Unresolved: more than may_drop dropped."""
     res = {}
     for s in sorted(SET):
         x = {}
         for w in ("write", "mix"):
             by = {}
             for t in RUN["triples"]:
-                if t["setting"] == s and t["workload"] == w:
+                if t["setting"] == s and t["workload"] == w and t["round"] < rounds:
                     by[t["round"]] = t
-            v = list(by.values())
-            x[w] = {"p99_ratio": st.median(t["p99_ratio"] for t in v), "iops_ratio": st.median(t["iops_ratio"] for t in v),
-                    "scanning": max(max(t["r"]["scanning"].values()) for t in v), "unresolved_rounds": [t["round"] for t in v if t["controls_differ"] > 0.10],
+            dropped = [k for k, t in by.items() if t["controls_differ"] > 0.10]
+            v = [t for k, t in by.items() if k not in dropped] if len(dropped) <= may_drop else list(by.values())
+            x[w] = {"p99_ratio": st.median(t["p99_ratio"] for t in v), "p99_ratios": [round(t["p99_ratio"], 3) for t in v], "iops_ratio": st.median(t["iops_ratio"] for t in v),
+                    "scanning": max(max(t["r"]["scanning"].values()) for t in by.values()), "dropped_rounds": dropped,
                     "released_s": st.median(y for t in v for y in t["r"]["released_s"].values()), "p99": st.median(t["r"]["p99"] for t in v),
                     "p50": st.median(t["r"]["p50"] for t in v), "p99_controls": st.median(t[c]["p99"] for t in v for c in ("c1", "c2")),
                     "p50_controls": st.median(t[c]["p50"] for t in v for c in ("c1", "c2")), "rounds": len(v)}
-        x["unresolved"] = any(x[w]["unresolved_rounds"] for w in ("write", "mix"))
+        x["unresolved"] = any(len(x[w]["dropped_rounds"]) > may_drop for w in ("write", "mix"))
         x["acceptable"] = not x["unresolved"] and all(x[w]["p99_ratio"] <= 1.10 and x[w]["iops_ratio"] >= 0.98 and x[w]["scanning"] < 0.10 for w in ("write", "mix"))
         res[s] = x
     ok = [s for s in res if res[s]["acceptable"]]
-    RUN["result"] = {"settings": res, "selected": min(ok) if ok else 1.0, "none_acceptable": not ok}
-    ev("selected", setting=RUN["result"]["selected"], none_acceptable=not ok, acceptable=ok, unresolved=[s for s in res if res[s]["unresolved"]])
+    return {"settings": res, "selected": min(ok) if ok else 1.0, "none_acceptable": not ok, "rounds": rounds, "may_drop": may_drop}
 
 
 # ------------------------------------------------------------------ B
