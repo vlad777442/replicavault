@@ -2,10 +2,11 @@
 """Phase 5, client overhead on config B (notes/dyn/phase5-protocol.md). On node0, through run.sh:
   run.sh overhead.py legs --out DIR      the six legs: rc dynF dynD, then dynD dynF rc
   run.sh overhead.py leg --system S --leg N --out DIR [--smoke]
+  run.sh overhead.py legsrp --setting S --limit N --out DIR    RP_CRITERIA.md: off on on off, idle then releasing
 Systems: rc (8fa1b44), dynF (dyn build, pools fixed), dynD (dyn build, pools dynamic).
 One leg: a new cluster (E2's way: OSD_SERIAL=1, the first leg's PG layout), a 100 GiB image, five
 rounds of the three workloads with E2's bench.py, then a deep fsck of every OSD."""
-import argparse, json, os, sys, time
+import argparse, json, os, re, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 EV = os.path.abspath(os.path.join(HERE, "..", "..", "eval"))
 assert open("/var/emulab/boot/nickname").read().strip() == "node0.vlad777-332410.scidm-PG0"
@@ -13,7 +14,8 @@ sys.path[:0] = [EV, EV + "/bench"]
 import e1, e2  # noqa: E402
 from e1 import RUN, CEPH, DEPLOY, ev, sh, cj, on  # noqa: E402
 HOSTS = ["node1", "node2", "node3", "node4"]
-BUILD = {"rc": "rc-eval", "dynF": "dyn", "dynD": "dyn", "rcNP": "rc-eval", "dynDNP": "dyn"}
+BUILD = {"rc": "rc-eval", "dynF": "dyn", "dynD": "dyn", "rcNP": "rc-eval", "dynDNP": "dyn",
+         "rpOffIdle": "rp", "rpOnIdle": "rp", "rpOffRel": "rp", "rpOnRel": "rp"}
 # three pools of 128 PGs exceed mon_max_pg_per_osd on config B's four OSDs; no workload here uses
 # bench-rados, but bench.py insists that it exists: idle, 32 PGs
 POOLS = (("bench-rbd", "rbd"), ("bench-del", "rados"), ("bench-rados", "rados"))
@@ -23,6 +25,7 @@ PROFILE = "rv-full-wallep"
 # NP, added after the six legs: no periodic reclaimer pass within a leg (rv_reclaim_interval 1 day; a
 # pass still runs at start, on a policy change and when an entry falls due, 2 h after it is made)
 NP = "rv-full-wallep-np"
+RPPROF = "rv-rp-legs"
 # the rp build (RP_CRITERIA.md): what build_rp.sh made on this node
 RP_COMMIT = next((l.split("=")[1].strip()[:12] for l in open("/opt/ceph-rp/BUILDINFO") if l.startswith("commit=")), None) if os.path.exists("/opt/ceph-rp/BUILDINFO") else None
 DYN = "mode = dynamic\nw = 1h\nhistory = 3d\nk = 30\nfloor = 0.1%\nincident = 14d\ncap = 200G\n"
@@ -59,6 +62,16 @@ def profile_np():
     t = open(d + PROFILE + ".conf").read()
     assert t.count("rv_reclaim_interval = 60\n") == 1
     open(d + NP + ".conf", "w").write(t.replace("rv_reclaim_interval = 60\n", "rv_reclaim_interval = 86400\n"))
+
+
+def profile_rp(names, sleep, limit):
+    """the setting the sweep selected, the same in both modes: only the option differs"""
+    d = DEPLOY + "/profiles/"
+    t = open(d + PROFILE + ".conf").read()
+    for k, v in (("rv_reclaim_sleep", sleep), ("rv_reclaim_max_per_pass", limit)):
+        t, n = re.subn(r"(?m)^%s = .*$" % k, "%s = %s" % (k, v), t)
+        assert n == 1, k
+    open(d + RPPROF + ".conf", "w").write(t + "rv_reclaim_names_first = %s\n" % ("true" if names else "false"))
 
 
 def fresh(build, layout=None, pools=POOLS, pg="128", profile=PROFILE):
@@ -129,12 +142,22 @@ def leg(a):
     os.makedirs(d)
     RUN.clear()
     RUN.update(dir=d, experiment="P5-overhead", system=a.system, leg=a.leg, smoke=a.smoke, started=time.time())
-    ids = fresh(BUILD[a.system], a.out + "/layout.json", profile=NP if a.system.endswith("NP") else PROFILE)
+    rp = a.system.startswith("rp")
+    if rp:
+        profile_rp(a.system.startswith("rpOn"), a.setting, a.limit)
+        RUN["setting"] = {"sleep": a.setting, "limit": a.limit}
+    ids = fresh(BUILD[a.system], a.out + "/layout.json", profile=RPPROF if rp else NP if a.system.endswith("NP") else PROFILE)
     sec = {}
     if a.system.startswith("dynD"):
         sec = {ids["bench-rbd"]: "windows = 2h 2h 0\ngroup = rbd\n" + DYN, ids["bench-del"]: "windows = 2h 2h 0\ngroup = pool\n" + DYN}
-    policy(sec)
+    # idle: nothing falls due within a leg. Releasing: windows of 20 min, a leg is about 48
+    policy(sec, *(["20m 20m 0"] if a.system.endswith("Rel") else []))
     time.sleep(45)
+    if rp:
+        for i in range(4):
+            for k, v in (("rv_reclaim_names_first", "true" if a.system.startswith("rpOn") else "false"), ("rv_reclaim_sleep", a.setting), ("rv_reclaim_max_per_pass", a.limit)):
+                got = json.loads(sh([CEPH, "tell", "osd.%d" % i, "config", "get", k, "-f", "json"], quiet=True).stdout)[k]
+                assert got == v if isinstance(v, str) else abs(float(got) - v) < 1e-9, (i, k, got, v)
     sampler(True)
     e2.bench("prep", "--workload", "rbd-randwrite-4k", "--image-size", "2G" if a.smoke else "100G")
     ev("image_filled")
@@ -148,6 +171,9 @@ def leg(a):
     sampler(False)
     RUN["counters"] = {str(o): sh([CEPH, "tell", "osd.%d" % o, "rv", "counters", "dump"], check=False, quiet=True).stdout for o in cj("osd", "ls")}
     RUN["rv_log"] = osd_log("replicavault|census")
+    if rp:
+        # one log line per item released; shows that the leg was idle, or releasing, as intended. No check rests on it
+        RUN["released_lines"] = {h: sum(map(int, on(h, "grep -ahc 'released path=release_' /var/log/ceph/ceph-osd.*.log", check=False).stdout.split())) for h in HOSTS}
     n = sum("census of pool" in l for v in RUN["rv_log"].values() for l in v)
     if (n > 0) != a.system.startswith("dynD"):
         raise RuntimeError("%d census lines on %s: not the mode intended" % (n, a.system))
@@ -162,16 +188,22 @@ def leg(a):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["legs", "legsnp", "leg"])
+    ap.add_argument("cmd", choices=["legs", "legsnp", "legsrp", "leg"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--system", choices=sorted(BUILD))
     ap.add_argument("--leg", type=int, default=0)
     ap.add_argument("--smoke", action="store_true")
+    ap.add_argument("--setting", type=float, default=1.0)
+    ap.add_argument("--limit", type=int, default=10000)
     a = ap.parse_args()
     a.out = os.path.abspath(a.out)
     os.makedirs(a.out, exist_ok=True)
     if a.cmd == "leg":
         return leg(a)
+    if a.cmd == "legsrp":
+        for a.leg, a.system in enumerate(["rpOffIdle", "rpOnIdle", "rpOnIdle", "rpOffIdle", "rpOffRel", "rpOnRel", "rpOnRel", "rpOffRel"], 1):
+            leg(a)
+        return print("RPLEGSDONE", flush=True)
     six = ["rc", "dynF", "dynD", "dynD", "dynF", "rc"]
     for a.leg, a.system in (enumerate(six, 1) if a.cmd == "legs" else enumerate(["rcNP", "dynDNP", "dynDNP", "rcNP"], 7)):
         leg(a)
