@@ -31,13 +31,17 @@ def save():
     json.dump(RUN, open(RUN["dir"] + "/run.json", "w"), indent=1)
 
 
+UP = {}         # host: when its OSD last started
+TRACING = [False]
 def setting(sleep, limit):
-    """startup options: every OSD restarts, and begins with a full pass"""
+    """startup options: every OSD restarts, and begins with a full pass. The tracer keeps running meanwhile: attached
+    afterwards it would miss passes that have begun (listpair.py's first run waited an hour for one)."""
     for h in HOSTS:
         on(h, r"sed -i 's/^rv_reclaim_sleep = .*/rv_reclaim_sleep = %s/; s/^rv_reclaim_max_per_pass = .*/rv_reclaim_max_per_pass = %d/' /etc/ceph/ceph.conf" % (sleep, limit))
-    tracer(False)
+    if not TRACING[0]:
+        tracer(True)
     p.restart(HOSTS, drop=False)
-    tracer(True)
+    UP.update({h: float(on(h, "stat -c %Y /proc/$(pgrep -x ceph-osd)").stdout) for h in HOSTS})
     for i in range(4):
         got = json.loads(sh([CEPH, "tell", "osd.%d" % i, "config", "get", "rv_reclaim_sleep", "-f", "json"], quiet=True).stdout)
         assert abs(float(got["rv_reclaim_sleep"]) - sleep) < 1e-9, got
@@ -77,6 +81,7 @@ def policy(**kw):
 SYMS = None
 def tracer(start):
     global SYMS
+    TRACING[0] = start
     if SYMS is None:
         t = sh(["nm", BIN], quiet=True).stdout
         SYMS = {k: re.search(r" [TtWw] (_ZN12replicavault9Reclaimer%sE\S*)$" % k, t, re.M)[1] for k in ("4pass", "4scan", "10scan_names", "7release")}
@@ -290,15 +295,19 @@ def passes(on_):
            % ((60, "true") if on_ else (86400, "false")))
 
 
+def started(h, x):
+    """a pass or scan that began after the last restart of its OSD (the start time is in whole seconds)"""
+    return x[0] > UP[h] - 1
+
+
 def nopass(e, rate, secs, k):
     """one run per workload without passes: reported, not judged"""
     passes(False)
     # with the option off a pass also starts when something falls due: the last run's records must not, frozen or not
     policy(bench_rbd=("3650d 3650d 0", True))
-    t = time.time()
     setting(1.0, SET[1.0])
     e.off = {h: mono(h) for h in HOSTS}
-    e.wait("the pass at start", lambda h: any(x[1] > t for x in e.P[h]))
+    e.wait("the pass at start", lambda h: any(started(h, x) for x in e.P[h]))
     time.sleep(30)
     for w in ("write", "mix"):
         r = fio(w, secs, rate[w])
@@ -317,9 +326,8 @@ def bound(e, s, n=20000):
     two listings + the longest gap + the time to release them (0.02 s a batch for the transaction itself), and none early"""
     setting(s, SET[s])
     e.off = {h: mono(h) for h in HOSTS}
-    t = time.time()
-    e.wait("a full and two names passes", lambda h: len([x for x in e.S[h] if x[1] > t and not x[2]]) >= 2, 3600)
-    names = {h: [x for x in e.S[h] if x[1] > t and not x[2]][-2:] for h in HOSTS}
+    e.wait("a full and two names passes", lambda h: len([x for x in e.S[h] if started(h, x) and not x[2]]) >= 2, 3600)
+    names = {h: [x for x in e.S[h] if started(h, x) and not x[2]][-2:] for h in HOSTS}
     every = st.mean(v[1][0] - v[0][0] for v in names.values())
     # they fall due 10 s after node1 begins a listing: the other OSDs are wherever they are
     nxt = names["node1"][1][0] + every
@@ -339,7 +347,7 @@ def bound(e, s, n=20000):
     r = {"setting": s, "vault": left(e), "entries": c, "deletes_s": t1 - t0, "osd": {}}
     for i, h in enumerate(HOSTS):
         R = [(u, k) for u, k in e.R[h] if u > t0]
-        L = max(y - x for x, y, f, _ in e.S[h] if y > t and not f)      # the full pass after the restart is over
+        L = max(y - x for x, y, f, _ in e.S[h] if x > UP[h] - 1 and not f)      # the full pass after the restart is over
         gap = max(60, min(10 * L, 120))
         lim = 2 * L + gap + c[i] / 30 * (s + 0.02)
         r["osd"][h] = {"listing_s": L, "gap_s": gap, "limit_s": lim, "first_after_s": R[0][0] - (t0 + 300), "last_after_s": R[-1][0] - (t0 + 300),
@@ -418,7 +426,7 @@ def cmd_a(a):
             setting(s, SET[s])
             e.off = {h: mono(h) for h in HOSTS}
             time.sleep(30)
-            e.wait("the first pass", lambda h: e.P[h] and e.P[h][-1][1] > time.time() - 90)
+            e.wait("the first pass", lambda h: any(started(h, x) for x in e.P[h]))
             for w in ("write", "mix"):
                 r = triple(e, w, rate[w], secs, need[s])
                 RUN["triples"].append(dict(r, setting=s, round=k, repeat=False))

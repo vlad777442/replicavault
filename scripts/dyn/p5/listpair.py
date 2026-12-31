@@ -4,7 +4,7 @@
 Blocks none, paced, paced, none, each after a restart. none: two runs. paced: 128 names with 5, 10, 5 ms (then 5, 10, 5)."""
 import argparse, json, os, statistics as st, time
 import sweep as s, listcost as l, listpause as lp
-from sweep import RUN, HOSTS, ev, on, sh
+from sweep import RUN, HOSTS, ev, on, p, sh
 
 
 def main():
@@ -27,15 +27,16 @@ def main():
             l.conf(block != "none")
             for h in HOSTS:
                 on(h, "echo 128 5000 > /run/rv-list")
-            t = time.time()
             if first:
                 lp.install("/root/ceph-osd.proto")
                 s.tracer(True)
                 e, first = s.Ev(), False
-            else:
-                s.setting(0.1, s.SET[0.1])
-                e.off = {h: s.mono(h) for h in HOSTS}
-            e.wait("the pass at start", lambda h: any(x[1] > t for x in e.P[h]), 3600)
+            # A pass runs at every start, with the option off too. The tracer keeps running over the restart: attached
+            # afterwards it would miss a pass that has begun, and that pass could reach into the first run.
+            p.restart(HOSTS, drop=False)
+            up = {h: float(on(h, "stat -c %Y /proc/$(pgrep -x ceph-osd)").stdout) for h in HOSTS}
+            e.wait("the pass at start", lambda h: any(x[0] > up[h] - 1 for x in e.P[h]), 3600)
+            ev("start passes", s={h: [round(x[1] - x[0]) for x in e.P[h] if x[0] > up[h] - 1] for h in HOSTS})
             time.sleep(45)
             for pause in (0, 0) if block == "none" else (5000, 10000, 5000):
                 if pause:
