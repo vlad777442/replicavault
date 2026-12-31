@@ -532,3 +532,20 @@ sample says 20: `rcexpiry.py` prints at most 20). Everything else passed: 0 earl
   late check. `rcexpiry.py` and the early check are unchanged. It still catches lateness: with the bound set to 285 s it reports 14 items, to 200 s 877.
 - **Longest overdue** at any scan of rp02: 317 s with the option on, 91 s with it off (bound: 600 s). Passes are further apart with the option on,
   and the OSDs are restarted during the run; how much each adds was not separated.
+
+## 2026-12-31 02:57 — rp01 to rp04 pass with the option on; the sweep has started
+
+| | option off | option on |
+|---|---|---|
+| rp01 | pass, 88,004 released | pass, 88,006 released |
+| rp02 | pass, 234,709 | pass on the second verdict, 241,794 |
+| rp03 | pass on the second verdict, 116,018 | pass, 116,016 |
+| rp04 | pass, 15,611 | pass, 14,107 |
+
+0 early and 0 late in all eight; every deep fsck clean. Both second verdicts are on the same scans as the first, whose result is in
+`result-first.json`; the check was wrong each time (entries of 2026-12-30 18:51 and 23:53). "Released" counts what one scan has and the next has not.
+
+- **Freeze during a drain (rp03):** the last release came at most 27.9 s after the freeze with the option on (limit 33 s), and 2,820 more items went
+  on six OSDs. With the option off: 274 to 290 s, 50,550 items.
+- **Smoke runs** of the amended drivers (a, b, share) and of two new overhead legs: all finished, fsck clean. They test the drivers only.
+- **Started 02:57:** `sweep.py a`, then `sweep.py b` on the Phase 5 cluster; rp05 and rp06 on vstart, option off, then on.

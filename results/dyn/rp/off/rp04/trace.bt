@@ -1,0 +1,11 @@
+
+uprobe:/data/dyn/bin/ceph-osd:_ZN12replicavault9Reclaimer4passEPKNS_6PolicyEPNS_9PassStatsEPKSt6atomicIbE { @b[pid] = nsecs; @g[pid] = (uint64)0; @s[pid] = (uint64)0; @f[pid] = (uint64)0; @c[pid] = (uint64)0; }
+uprobe:/data/dyn/bin/ceph-osd:_ZN12replicavault9Reclaimer4scanERKNS_6PolicyEmmPSt6vectorINS_11ReclaimItemESaIS5_EE /@b[pid]/ { @sb[pid] = nsecs; @f[pid] = (uint64)1; }
+uprobe:/data/dyn/bin/ceph-osd:_ZN12replicavault9Reclaimer10scan_namesERKNS_6PolicyERKN11ObjectStore15rv_clock_info_tEmmPSt6vectorINS_11ReclaimItemESaIS9_EEPNS_9PassStatsE /@b[pid]/ { @sb[pid] = nsecs; }
+uretprobe:/data/dyn/bin/ceph-osd:_ZN12replicavault9Reclaimer4scanERKNS_6PolicyEmmPSt6vectorINS_11ReclaimItemESaIS5_EE, uretprobe:/data/dyn/bin/ceph-osd:_ZN12replicavault9Reclaimer10scan_namesERKNS_6PolicyERKN11ObjectStore15rv_clock_info_tEmmPSt6vectorINS_11ReclaimItemESaIS9_EEPNS_9PassStatsE /@sb[pid]/ { @c[pid] = nsecs - @sb[pid]; }
+uprobe:/data/dyn/bin/ceph-osd:_ZN9BlueStore8getattrsERN5boost13intrusive_ptrIN11ObjectStore14CollectionImplEEERK10ghobject_tRSt3mapINSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEN4ceph6buffer7v15_2_03ptrESt4lessIvESaISt4pairIKSF_SJ_EEE /comm == "rv_reclaim"/ { @g[pid] = @g[pid] + 1; }
+uprobe:/data/dyn/bin/ceph-osd:_ZN9BlueStore4statERN5boost13intrusive_ptrIN11ObjectStore14CollectionImplEEERK10ghobject_tP4statb /comm == "rv_reclaim"/ { @s[pid] = @s[pid] + 1; }
+uprobe:/data/dyn/bin/ceph-osd:_ZN12replicavault9Reclaimer7releaseERKSt6vectorIPKNS_11ReclaimItemESaIS4_EEmPNS_9PassStatsE { @n[pid] = (*(uint64 *)(arg1 + 8) - *(uint64 *)arg1) / 8; }
+uretprobe:/data/dyn/bin/ceph-osd:_ZN12replicavault9Reclaimer7releaseERKSt6vectorIPKNS_11ReclaimItemESaIS4_EEmPNS_9PassStatsE { printf("R %d %llu %llu\n", pid, nsecs, @n[pid]); }
+uretprobe:/data/dyn/bin/ceph-osd:_ZN12replicavault9Reclaimer4passEPKNS_6PolicyEPNS_9PassStatsEPKSt6atomicIbE /@b[pid]/ { printf("P %d %llu %llu %llu %llu %llu %llu\n", pid, @b[pid], nsecs, @f[pid], @c[pid], @g[pid], @s[pid]); delete(@b[pid]); }
+BEGIN { printf("ready\n"); }
