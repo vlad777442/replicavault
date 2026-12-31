@@ -580,3 +580,11 @@ sample says 20: `rcexpiry.py` prints at most 20). Everything else passed: 0 earl
 - 0 early, 0 late, all released at most 1,486 s after the first marker fell due (bound 3,000 s), fscks clean. **Verdict FAIL: `not_listed_before_due`.**
 - The four reads that failed it (2 to 5 getattrs, 3 to 6 stats, on OSDs that released one item each) belong to creation records, which fall due about 250 s before the markers: releasing one reads its whole hash group, the retired copy included, as the design wants. Passes that released nothing before then read nothing. The check took any `stat` for a listing of a retired collection.
 - Not judged again from the same data. `rp06n` repeats the scenario with the option on and without creation records; queued after the dynamic scenarios.
+
+## 2026-12-31 10:00 — amendment 2 approved; paced listing built and tested
+
+- Vlad approved the four points of `rp-listing-proposal.md` with nine conditions: `rp-criteria-amendment-2.md`, committed before any new sweep data. The three stopped triples are evidence only.
+- `replicavault-rp` `6ab339f` (on `ed3af82`), not pushed. 83 unit tests pass with the option off and on; 15 of 15 planted bugs caught, five of them new (`results/dyn/rp/unit2/`). The pacing test found that group reads could list another page before the pause; fixed.
+- **Prototype repeated** (`listpause2/`, 128 names, 5 ms): first repeat 13.3 ms write, 9.6 ms mix; limits 14.0 and 14.7. A second repeat is running.
+- **Option off, first run** (`listcost-off/`): 35.4 ms write, 16.3 ms mix, scans of 66 to 286 s.
+- The dynamic scenarios on `ed3af82` were stopped at 09:42, during the images' aging, without a result. rp01 to rp03 run on the new build. The cluster has room for no more pools after these (750 to 810 placement groups per OSD of 1,000).

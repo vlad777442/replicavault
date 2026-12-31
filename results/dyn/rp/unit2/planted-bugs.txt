@@ -1,0 +1,18 @@
+Each bug is a change to RVReclaim.cc (mutants.py) of 180869e, built and run alone against RVNamesTest: test:line of its first failure.
+The final commit, 6ab339f, differs by one attribute (do_pause is not inlined).
+
+split-group (reads only the entries that look due) -> SameDecisions:11578
+split-group (stops at the listing page) -> WrongEstimates:11682, PageB:12418, RecordsAcross:12339
+retired counterpart skipped -> SameDecisions:11587, Chain:11774, Errors:11862, NoStarv:12018
+meta counterpart of a retired object skipped -> SameDecisions:11587, Errors:11870
+read error ignored -> Errors:11852, NoStarv:12005
+estimate decides -> SameDecisions:11578, WrongEstimates:11682, NotBefore:12541
+held entries count toward the limit -> NoStarv:12005, Limit:12597
+memory not freed -> NotBefore:12470
+name mismatch ignored -> Errors:11852, NoStarv:12005
+lateness not corrected -> Cap:12678
+pause skipped -> Pacing:12247, RecordsAcross:12340
+no pause in a group -> Pacing:12264, RecordsAcross:12340
+policy not checked before the first release -> PolicyInListing:12169
+a full listing that was ended counts -> PolicyInListing:12193, Pacing:12304
+an ended listing goes on -> PolicyInListing:12174, Pacing:12299

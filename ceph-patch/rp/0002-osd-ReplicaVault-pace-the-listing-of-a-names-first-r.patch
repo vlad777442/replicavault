@@ -1,0 +1,771 @@
+From 6ab339f3943f7d18a8bd47a903fd36e1674dfd6e Mon Sep 17 00:00:00 2001
+From: vlad777442 <vefirst@gmail.com>
+Date: Thu, 31 Dec 2026 09:20:32 -0600
+Subject: [PATCH 2/2] osd: ReplicaVault - pace the listing of a names-first
+ reclaimer
+
+With rv_reclaim_names_first only: names are listed 128 at a time, with 5 ms
+between pages (rv_reclaim_list_page, rv_reclaim_list_pause), in names passes,
+full passes, retired collections and hash groups. A page is read under the
+meta collection's lock, which client writes that touch an overwrite record
+need too; back to back pages raised their p99 three to six times.
+
+A changed or invalid policy file, or a shutdown, ends a listing and the whole
+pass with it, and the file is checked again right before the first release.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01X5kSZFfg7MXJTGuKzaQLCo
+---
+ src/common/options/global.yaml.in  |  25 +++
+ src/os/RVReclaim.cc                |  78 ++++++--
+ src/os/RVReclaim.h                 |  31 ++-
+ src/osd/OSD.cc                     |   8 +
+ src/test/objectstore/store_test.cc | 311 +++++++++++++++++++++++++++--
+ 5 files changed, 424 insertions(+), 29 deletions(-)
+
+diff --git a/src/common/options/global.yaml.in b/src/common/options/global.yaml.in
+index 2553469..4741c22 100644
+--- a/src/common/options/global.yaml.in
++++ b/src/common/options/global.yaml.in
+@@ -5096,6 +5096,31 @@ options:
+   flags:
+   - startup
+   with_legacy: false
++- name: rv_reclaim_list_page
++  type: uint
++  level: dev
++  desc: ReplicaVault - names a reclaimer pass lists at a time
++  long_desc: With rv_reclaim_names_first only. A page is listed under the lock of the meta collection, which client writes that
++    touch an overwrite record need too. Read once at OSD start; it changes only how fast expired entries are released, never
++    whether an entry is due.
++  default: 128
++  min: 1
++  max: 1024
++  flags:
++  - startup
++  with_legacy: false
++- name: rv_reclaim_list_pause
++  type: float
++  level: dev
++  desc: ReplicaVault - seconds a reclaimer pass waits between pages of names
++  long_desc: With rv_reclaim_names_first only. Without it client writes wait for most of a listing. Read once at OSD start; it
++    changes only how fast expired entries are released, never whether an entry is due.
++  default: 0.005
++  min: 0
++  max: 1
++  flags:
++  - startup
++  with_legacy: false
+ - name: rv_counter_hours
+   type: uint
+   level: dev
+diff --git a/src/os/RVReclaim.cc b/src/os/RVReclaim.cc
+index b8740df..5ce138e 100644
+--- a/src/os/RVReclaim.cc
++++ b/src/os/RVReclaim.cc
+@@ -151,6 +151,31 @@ Reclaimer::Reclaimer(CephContext *cct, ObjectStore *store, ReclaimConfig cfg)
+ {
+ }
+ 
++// not inlined: measurements take the pauses out of a scan by a probe here
++[[gnu::noinline]] void Reclaimer::do_pause(uint64_t ns)
++{
++  std::this_thread::sleep_for(std::chrono::nanoseconds(ns));
++}
++
++void Reclaimer::pace(size_t n)
++{
++  listed += n;
++  if (!names_first || ended || listed < cfg.list_page) {
++    return;
++  }
++  listed = 0;
++  if (stopping && stopping->load()) {
++    ended = true;
++    return;
++  }
++  if (cfg.list_pause_ns) {
++    const uint64_t t = raw_ns();
++    do_pause(cfg.list_pause_ns);
++    paused_ns += raw_ns() - t;
++  }
++  tick();
++}
++
+ int Reclaimer::do_list(ObjectStore::CollectionHandle &ch,
+ 		       const ghobject_t &start, const ghobject_t &end, int max,
+ 		       vector<ghobject_t> *ls, ghobject_t *next)
+@@ -254,7 +279,7 @@ int Reclaimer::scan_meta(ObjectStore::CollectionHandle &mch,
+   ghobject_t next;
+   while (true) {
+     vector<ghobject_t> ls;
+-    int r = do_list(mch, next, ghobject_t::get_max(), 1024, &ls, &next);
++    int r = do_list(mch, next, ghobject_t::get_max(), page(), &ls, &next);
+     if (r < 0) {
+       lderr(cct) << "reclaim: list meta: " << cpp_strerror(r) << dendl;
+       return r;
+@@ -279,7 +304,8 @@ int Reclaimer::scan_meta(ObjectStore::CollectionHandle &mch,
+       }
+       items->push_back(std::move(it));
+     }
+-    if (ls.empty() || next.is_max()) {
++    pace(ls.size());
++    if (ls.empty() || next.is_max() || (names_first && ended)) {
+       return 0;
+     }
+   }
+@@ -361,7 +387,7 @@ int Reclaimer::scan_retired(uint64_t legacy_vt, vector<ReclaimItem> *items)
+     ghobject_t next;
+     while (true) {
+       vector<ghobject_t> ls;
+-      r = do_list(ch, next, ghobject_t::get_max(), 1024, &ls, &next);
++      r = do_list(ch, next, ghobject_t::get_max(), page(), &ls, &next);
+       if (r < 0) {
+ 	lderr(cct) << "reclaim: list " << c << ": " << cpp_strerror(r) << dendl;
+ 	if (names_first) {
+@@ -386,6 +412,10 @@ int Reclaimer::scan_retired(uint64_t legacy_vt, vector<ReclaimItem> *items)
+ 	}
+ 	items->push_back(std::move(it));
+       }
++      pace(ls.size());
++      if (names_first && ended) {
++	return 0;
++      }
+       if (ls.empty() || next.is_max()) {
+ 	break;
+       }
+@@ -452,7 +482,7 @@ int Reclaimer::scan(const Policy &policy, uint64_t now_vt, uint64_t legacy_vt,
+   auto mch = store->open_collection(coll_t::meta());
+   if (mch) {
+     int r = scan_meta(mch, legacy_vt, items);
+-    if (r < 0) {
++    if (r < 0 || (names_first && ended)) {
+       return r;
+     }
+   }
+@@ -470,9 +500,9 @@ int Reclaimer::scan(const Policy &policy, uint64_t now_vt, uint64_t legacy_vt,
+ // ---------------------------------------------------------------------------
+ // rv_reclaim_names_first (notes/dyn/names-first-design.md)
+ 
+-bool PolicyWatch::unchanged(uint64_t now)
++bool PolicyWatch::unchanged(uint64_t now, bool always)
+ {
+-  if (ok && now - checked >= every_ns) {
++  if (ok && (always || now - checked >= every_ns)) {
+     checked = now;
+     Policy p;
+     PolicyStamp s;
+@@ -824,7 +854,7 @@ int Reclaimer::list_hash(ObjectStore::CollectionHandle &ch, int64_t pool,
+   }
+   while (true) {
+     vector<ghobject_t> ls;
+-    int r = do_list(ch, next, end, 1024, &ls, &next);
++    int r = do_list(ch, next, end, page(), &ls, &next);
+     if (r < 0) {
+       lderr(cct) << "reclaim: list hash " << std::hex << hash << std::dec
+ 		 << " of " << ch->get_cid() << ": " << cpp_strerror(r) << dendl;
+@@ -835,6 +865,7 @@ int Reclaimer::list_hash(ObjectStore::CollectionHandle &ch, int64_t pool,
+ 	out->push_back(g);
+       }
+     }
++    pace(ls.size());	// the group is still read whole if that ends the pass
+     if (ls.empty() || next >= end) {
+       return 0;
+     }
+@@ -1034,7 +1065,7 @@ int Reclaimer::scan_names(const Policy &policy,
+     ghobject_t next;
+     while (!ended) {
+       vector<ghobject_t> ls;
+-      r = do_list(mch, next, ghobject_t::get_max(), 1024, &ls, &next);
++      r = do_list(mch, next, ghobject_t::get_max(), page(), &ls, &next);
+       if (r < 0) {
+ 	lderr(cct) << "reclaim: list meta: " << cpp_strerror(r) << dendl;
+ 	return r;
+@@ -1101,6 +1132,7 @@ int Reclaimer::scan_names(const Policy &policy,
+ 	}
+ 	cur.overdue = std::max(cur.overdue, od);
+       }
++      pace(ls.size());
+       if (ls.empty() || next.is_max()) {
+ 	break;
+       }
+@@ -1144,12 +1176,13 @@ int Reclaimer::scan_names(const Policy &policy,
+     ghobject_t next;
+     while (!more) {
+       vector<ghobject_t> ls;
+-      r = do_list(rc.ch, next, ghobject_t::get_max(), 1024, &ls, &next);
++      r = do_list(rc.ch, next, ghobject_t::get_max(), page(), &ls, &next);
+       if (r < 0) {
+ 	lderr(cct) << "reclaim: list " << rc.c << ": " << cpp_strerror(r)
+ 		   << dendl;
+ 	return r;
+       }
++      pace(ls.size());	// now: reading the groups below lists more
+       for (auto &g : ls) {
+ 	tick();
+ 	if (g.is_pgmeta()) {
+@@ -1375,6 +1408,9 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+   }
+   ended = false;
+   incomplete = false;
++  stopping = stop;
++  listed = 0;
++  paused_ns = 0;
+   vector<ReclaimItem> items;
+   int r;
+   if (names_first) {
+@@ -1389,13 +1425,20 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+       held_objects.clear();
+       held_pools.clear();
+       r = scan(*policy, now, ci.legacy_vt, &items);
+-      if (r == 0) {
++      if (r == 0 && !ended) {
+ 	after_full(*policy, ci, now, wall, raw, &items);
+       }
+     } else {
+       r = scan_names(*policy, ci, now, wall, &items, st);
+     }
+     st->scan_ns = raw_ns() - raw;
++    st->paused_ns = paused_ns;
++    if (r == 0 && ended) {
++      // Part of the vault is no ground to decide on. If this was to be a full
++      // pass, the reason for it stands, and the next one is.
++      st->truncated = true;
++      return 0;
++    }
+     for (auto &[k, h] : held_hash) {
+       st->damaged[h.pool] += h.n;
+     }
+@@ -1511,6 +1554,16 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+   std::sort(go.begin(), go.end(), [](const ReclaimItem *a, const ReclaimItem *b) {
+     return a->coll != b->coll ? a->coll < b->coll : a->order < b->order;
+   });
++  bool asked = false;
++  auto still_valid = [&] {
++    if (names_first && !asked) {
++      asked = true;
++      if (cfg.policy_current && !cfg.policy_current()) {
++	ended = true;
++      }
++    }
++    return current();
++  };
+   size_t i = 0;
+   uint64_t done_n = 0;
+   bool first = true;
+@@ -1537,7 +1590,7 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+     }
+     first = false;
+     tick();
+-    if (!current()) {
++    if (!still_valid()) {
+       st->truncated = true;	// the next pass starts with the new windows
+       break;
+     }
+@@ -1553,7 +1606,7 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+     }
+   }
+   st->remembered = not_before.size();
+-  if (!current() || more) {
++  if (!(coll_due.empty() ? current() : still_valid()) || more) {
+     st->truncated = true;
+   }
+   if (!st->truncated) {
+@@ -1597,6 +1650,7 @@ int Reclaimer::pass(const Policy *policy, PassStats *st,
+ 		    ? string(st->full ? " full" : " names read=" +
+ 			     std::to_string(st->read)) +
+ 		      " scan_ms=" + std::to_string(st->scan_ns / 1000000) +
++		      " paused_ms=" + std::to_string(st->paused_ns / 1000000) +
+ 		      " remembered=" + std::to_string(st->remembered)
+ 		    : string())
+ 		<< (st->truncated ? " truncated" : "") << dendl;
+diff --git a/src/os/RVReclaim.h b/src/os/RVReclaim.h
+index f0512f3..1f1a6db 100644
+--- a/src/os/RVReclaim.h
++++ b/src/os/RVReclaim.h
+@@ -25,7 +25,8 @@
+  * names first and reads only the hash groups that may hold something due. A
+  * name only nominates: what is released is decided by the code above, from
+  * the stored attributes, on every item of the group. Now and then a full pass
+- * reads everything.
++ * reads everything. All listing is paced, so that client writes get at the
++ * meta collection's lock; what changes meanwhile ends the pass.
+  */
+ 
+ #pragma once
+@@ -71,6 +72,14 @@ struct ReclaimConfig {
+   Triggers *triggers = nullptr;
+   /// rv_reclaim_names_first; unset: as the option says
+   std::optional<bool> names_first;
++  /// rv_reclaim_names_first: names listed at a time, and the pause before the
++  /// next ones. A page is read under the meta collection's lock, which client
++  /// writes need too; without pauses they wait for most of a listing.
++  uint64_t list_page = 128, list_pause_ns = 5000000;
++  /// rv_reclaim_names_first: asked once a pass, right before it releases
++  /// anything: does the policy file still say what the pass was started with?
++  /// false ends the pass.
++  std::function<bool()> policy_current;
+   /// the wall clock and the raw clock, ns; unset: the system's. Only what is
+   /// read depends on them, never what is released.
+   std::function<uint64_t()> wall_ns, raw_ns;
+@@ -89,8 +98,8 @@ public:
+     ok = true;
+   }
+   /// `now`: monotonic, ns. False from then on if the file changed or is no
+-  /// longer valid.
+-  bool unchanged(uint64_t now);
++  /// longer valid. `always`: look at the file however recent the last look is.
++  bool unchanged(uint64_t now, bool always = false);
+ private:
+   const std::string path;
+   const uid_t owner;
+@@ -150,7 +159,8 @@ struct PassStats {
+   std::set<int64_t> retired_pools;	///< pools with retired collections left
+   // rv_reclaim_names_first
+   bool full = true;		///< everything was read
+-  uint64_t scan_ns = 0;		///< time the scan took
++  uint64_t scan_ns = 0;		///< time the scan took, with its pauses
++  uint64_t paused_ns = 0;	///< of which it paused
+   uint64_t read = 0;		///< names pass: entries whose attributes were read
+   uint64_t remembered = 0;	///< entries with a "not before" time
+   /// damaged entries that hold back release now, by pool (-1: not known)
+@@ -203,13 +213,17 @@ protected:
+   /// the vault clock: its state, and vault time now; < 0 if there is none
+   virtual int do_clock(ObjectStore::rv_clock_info_t *ci, uint64_t *now);
+   virtual uint64_t name_hash(const std::string &name) const;
++  virtual void do_pause(uint64_t ns);
+ 
+ private:
+   CephContext *cct;
+   ObjectStore *store;
+   ReclaimConfig cfg;
+   const bool names_first;	///< rv_reclaim_names_first
+-  bool ended = false;		///< cfg.tick ended this pass
++  bool ended = false;		///< this pass is to release nothing more
++  const std::atomic<bool> *stopping = nullptr;
++  uint64_t listed = 0;		///< names, since the last pause
++  uint64_t paused_ns = 0;	///< in this pass
+   bool incomplete = false;	///< the scan could not read something
+   uint64_t generation = 0;	///< of cfg.triggers, at compute_expiry
+ 
+@@ -218,6 +232,13 @@ private:
+       ended = true;
+     }
+   }
++  /// how many names to list now: what is left until the next pause
++  int page() const {
++    return !names_first ? 1024
++      : int(listed < cfg.list_page ? cfg.list_page - listed : cfg.list_page);
++  }
++  /// `n` more names were listed: a pause whenever that makes a page
++  void pace(size_t n);
+   /// what the pass decided still holds
+   bool current() const {
+     return !ended &&
+diff --git a/src/osd/OSD.cc b/src/osd/OSD.cc
+index 955914f..07d3c13 100644
+--- a/src/osd/OSD.cc
++++ b/src/osd/OSD.cc
+@@ -5619,6 +5619,14 @@ void OSD::rv_reclaim_entry()
+     return evaluated_ok;
+   };
+   cfg.triggers = &triggers;
++  cfg.list_page = cct->_conf.get_val<uint64_t>("rv_reclaim_list_page");
++  cfg.list_pause_ns = uint64_t(cct->_conf.get_val<double>("rv_reclaim_list_pause") * 1e9);
++  if (names_first) {
++    cfg.policy_current = [&] {
++      return policy &&
++	watch.unchanged(ceph::mono_clock::now().time_since_epoch().count(), true);
++    };
++  }
+   Reclaimer rc(cct, store.get(), cfg);
+   PolicyStamp stamp;
+   string fail_err;
+diff --git a/src/test/objectstore/store_test.cc b/src/test/objectstore/store_test.cc
+index 9b9825e..d629039 100644
+--- a/src/test/objectstore/store_test.cc
++++ b/src/test/objectstore/store_test.cc
+@@ -9315,6 +9315,7 @@ TEST_P(RVReclaimTest, LockedOptionsAndGuard) {
+     conf.set_safe_to_start_threads();
+     // runtime: config set, injectargs, config rm
+     for (const char* k : {"rv_overwrite_retention", "rv_epoch_seconds", "rv_reclaim_sleep",
++                          "rv_reclaim_list_page", "rv_reclaim_list_pause",
+                           "bluestore_debug_omit_kv_commit", "bluestore_debug_freelist",
+                           "bluestore_fsck_quick_fix_on_mount", "debug_asok_assert_abort",
+                           "log_file", "osd_class_dir", "osd_class_load_list",
+@@ -9323,7 +9324,8 @@ TEST_P(RVReclaimTest, LockedOptionsAndGuard) {
+       const Option* o = conf.find_option(k);
+       ASSERT_TRUE(o) << k;
+       string val = o->type == Option::TYPE_BOOL ? "true"
+-        : (o->type == Option::TYPE_STR ? "/tmp/rv-attack" : "7");
++        : (o->type == Option::TYPE_STR ? "/tmp/rv-attack"
++           : k == string("rv_reclaim_list_pause") ? "1" : "7");	// 0 to 1 s
+       int r = conf.set_val(values, tracker, k, val);
+       if (locked) {
+         ASSERT_EQ(-EPERM, r) << k << " changed at runtime";
+@@ -11124,6 +11126,11 @@ public:
+   std::vector<ghobject_t> gone;	///< released, in order; all passes
+   std::vector<ghobject_t> read;
+   uint64_t retired_whole = 0;	///< whole listings of a retired collection
++  std::function<void()> on_pause;
++  uint64_t pauses = 0, longest = 0;	///< the most names listed without a pause
++  int largest = 0;		///< page asked for
++  uint64_t run = 0;		///< names since the last pause
++  std::vector<ghobject_t> page_ends;	///< the last name of each page of meta
+ 
+ protected:
+   static replicavault::ReclaimConfig with_clocks(replicavault::ReclaimConfig cfg,
+@@ -11144,7 +11151,8 @@ protected:
+   int do_list(ObjectStore::CollectionHandle& ch, const ghobject_t& start,
+               const ghobject_t& end, int max, vector<ghobject_t>* ls,
+               ghobject_t* next) override {
+-    const bool whole = end.is_max() && max == 1024 && !in_hash(start, ch);
++    const bool whole = end.is_max() && !in_hash(start, ch);
++    largest = std::max(largest, max);
+     if (whole && ch->get_cid() == coll_t::meta() && on_meta_page) {
+       on_meta_page(page = start == ghobject_t() ? 0 : page + 1);
+     }
+@@ -11154,7 +11162,20 @@ protected:
+         return r;
+       }
+     }
+-    return Reclaimer::do_list(ch, start, end, max, ls, next);
++    int r = Reclaimer::do_list(ch, start, end, max, ls, next);
++    run += ls->size();
++    longest = std::max(longest, run);
++    if (whole && ch->get_cid() == coll_t::meta() && !ls->empty()) {
++      page_ends.push_back(ls->back());
++    }
++    return r;
++  }
++  void do_pause(uint64_t) override {
++    ++pauses;
++    run = 0;
++    if (on_pause) {
++      on_pause();
++    }
+   }
+   int do_getattrs(ObjectStore::CollectionHandle& ch, const ghobject_t& g,
+                   map<string, bufferlist, std::less<>>& a) override {
+@@ -11226,6 +11247,8 @@ public:
+     r.gone.clear();
+     r.read.clear();
+     r.retired_whole = 0;
++    r.pauses = r.longest = r.largest = r.run = 0;
++    r.page_ends.clear();
+     EXPECT_EQ(want, r.pass(&p, &st));
+     return st;
+   }
+@@ -12077,7 +12100,270 @@ TEST_P(RVNamesTest, FreezeInPass) {
+   deep_fsck_remount();
+ }
+ 
+-// [page boundary] an object whose entries cross a listing page (1,024 names)
++// [policy during a listing] a freeze or an invalid file that arrives between
++// two pages: nothing it forbids is released after that, whether the periodic
++// look at the file comes in time or not; nor is a retired collection removed.
++TEST_P(RVNamesTest, PolicyInListing) {
++  NAMES_BEGIN();
++  char tmpl[] = "/tmp/rvpolicyXXXXXX";
++  ASSERT_TRUE(mkdtemp(tmpl));
++  const string dir = tmpl, path = dir + "/policy";
++  auto write = [&](const string& extra) {
++    std::ofstream f(path + ".new");
++    f << "[global]\nversion = 1\n[default]\nwindows = 1h 1h 0\n" << extra;
++    f.close();
++    ASSERT_EQ(0, chmod((path + ".new").c_str(), 0644));
++    ASSERT_EQ(0, ::rename((path + ".new").c_str(), path.c_str()));
++  };
++  int ended_early = 0;
++  for (int k = 0; k < 24; ++k) {
++    const bool full = k & 1, invalid = k & 2, looks = k & 4;
++    const int what = k / 8;	// entries; a collection to remove; no change
++    SCOPED_TRACE("full " + stringify(full) + " invalid " + stringify(invalid) +
++		 " looks " + stringify(looks) + " what " + stringify(what));
++    clear_vault();
++    write("");
++    Policy p;
++    PolicyStamp ps;
++    string err;
++    ASSERT_EQ(0, load_policy(path, geteuid(), dir, &p, &ps, &err)) << err;
++    uint64_t t = 1000 * NS;
++    PolicyWatch w(path, geteuid(), dir, 30 * NS);
++    w.loaded(ps, t);
++    auto cfg = fast_cfg();
++    cfg.tick = [&] { return w.unchanged(t); };
++    cfg.policy_current = [&] { return w.unchanged(t, true); };
++    auto on = rec_on(cfg);
++    if (!full) {
++      prime(*on, p);
++    }
++    const int young = 600;
++    for (int i = 0; i < young; ++i) {
++      del(1, "y" + stringify(i), hash_of("y" + stringify(i)), MIN);
++    }
++    coll_t cid;
++    if (what == 1) {
++      cid = retired(1, {}, 2 * H);
++    } else {
++      for (int i = 0; i < 20; ++i) {
++        del(1, "o" + stringify(i), hash_of("o" + stringify(i)), 2 * H);
++        del(2, "o" + stringify(i), hash_of("p" + stringify(i)), 2 * H);
++      }
++    }
++    sync();
++    int pages = 0;
++    on->on_meta_page = [&](int n) {
++      pages = n + 1;
++      if (n == 2 && what != 2) {
++        write(invalid ? "nonsense\n" : "[pool 1]\nfreeze = true\n");
++        t += (looks ? 31 : 1) * NS;
++      }
++    };
++    auto st = go(*on, p);
++    ASSERT_EQ(full, st.full);
++    if (what == 2) {
++      ASSERT_EQ(40u, on->gone.size());
++      ASSERT_FALSE(st.truncated);
++      continue;
++    }
++    ASSERT_EQ(0u, on->gone.size()) << "released after the file changed";
++    ASSERT_EQ(0u, st.collections_removed);
++    ASSERT_TRUE(st.truncated);
++    ASSERT_FALSE(w.unchanged(t));
++    if (looks) {
++      ASSERT_LE(pages, 3) << "the listing went on";
++      ++ended_early;
++    } else {
++      ASSERT_GE(pages, 5);
++    }
++    // the next pass, with what the file says now
++    on->on_meta_page = nullptr;
++    if (invalid) {
++      ASSERT_NE(0, load_policy(path, geteuid(), dir, &p, &ps, &err));
++      PassStats none;
++      ASSERT_EQ(0, on->pass(nullptr, &none));
++      ASSERT_TRUE(none.failed_closed);
++      ASSERT_EQ(0u, on->gone.size());
++      write("");
++    }
++    ASSERT_EQ(0, load_policy(path, geteuid(), dir, &p, &ps, &err)) << err;
++    w.loaded(ps, t);
++    st = go(*on, p);
++    ASSERT_TRUE(st.full || invalid);	// or: the same policy as before
++    ASSERT_TRUE(st.full || !full || !looks) << "a full listing that was cut short counted";
++    if (what == 1) {
++      ASSERT_EQ(invalid ? 1u : 0u, st.collections_removed);
++      ASSERT_EQ(!invalid, store->collection_exists(cid));
++    } else {
++      ASSERT_EQ(invalid ? 40u : 20u, on->gone.size());
++      ASSERT_EQ(invalid ? 0u : 20u, st.held_frozen);
++    }
++  }
++  ASSERT_EQ(8, ended_early);
++  ::unlink(path.c_str());
++  ::rmdir(dir.c_str());
++  deep_fsck_remount();
++}
++
++// [pacing] with the option on nothing lists more names than a page without a
++// pause: meta, retired collections and hash groups, in full and names passes.
++// With the option off nothing changes.
++TEST_P(RVNamesTest, Pacing) {
++  NAMES_BEGIN();
++  auto p = pol({{1, 3600, 3600}, {22, 3600, 3600}});
++  int total = 0;
++  for (int i = 0; i < 700; ++i, ++total) {
++    del(1, "y" + stringify(i), hash_of("y" + stringify(i)), MIN);
++  }
++  vector<std::pair<string, uint32_t>> many, few;
++  for (int i = 0; i < 300; ++i, ++total) {
++    many.emplace_back("m" + stringify(i), hash_of("m" + stringify(i)));
++  }
++  retired(22, many, MIN);
++  for (int64_t pool = 23; pool < 29; ++pool) {	// none of them is a page
++    few.clear();
++    for (int i = 0; i < 100; ++i, ++total) {
++      few.emplace_back("f" + stringify(i), hash_of("f" + stringify(i)));
++    }
++    retired(pool, few, MIN);
++  }
++  sync();
++  auto off = rec_off();
++  auto st = go(*off, p);
++  ASSERT_EQ(0u, off->pauses);
++  ASSERT_EQ(1024, off->largest);
++  ASSERT_EQ(0u, st.paused_ns);
++  for (uint64_t page : {128, 7}) {
++    SCOPED_TRACE(page);
++    auto cfg = fast_cfg();
++    ASSERT_EQ(128u, cfg.list_page);
++    ASSERT_EQ(5000000u, cfg.list_pause_ns);
++    cfg.list_page = page;
++    auto on = rec_on(cfg);
++    on->dry = true;
++    on->on_pause = [&] { c.raw += 5000000; };
++    st = go(*on, p);
++    ASSERT_TRUE(st.full);
++    ASSERT_LE(on->longest, page);
++    ASSERT_EQ(int(page), on->largest);
++    ASSERT_GE(on->pauses, total / page);
++    ASSERT_LE(on->pauses, total / page + 10);
++    ASSERT_EQ(on->pauses * 5000000, st.paused_ns);
++    ASSERT_EQ(st.paused_ns, st.scan_ns);	// simulated clocks: only pauses
++    // nothing is due: the names of meta only
++    st = go(*on, p);
++    ASSERT_FALSE(st.full);
++    ASSERT_LE(on->longest, page);
++    ASSERT_GE(on->pauses, 700 / page);
++    ASSERT_LE(on->pauses, 710 / page + 10);
++    // all of it is due: the groups and the retired collection too
++    pass_time(2 * H);
++    st = go(*on, p);
++    ASSERT_FALSE(st.full);
++    ASSERT_EQ(1000u, on->gone.size());
++    ASSERT_LE(on->longest, page);
++    ASSERT_GE(on->pauses, (700 + 700 + 300) / page);
++    c.wall -= 2 * H;
++    c.raw -= 2 * H;
++    c.v -= 2 * H / 1000 * 999;
++  }
++  // no pause asked for: still the smaller pages
++  auto cfg = fast_cfg();
++  cfg.list_pause_ns = 0;
++  auto on = rec_on(cfg);
++  on->dry = true;
++  st = go(*on, p);
++  ASSERT_EQ(0u, on->pauses);
++  ASSERT_EQ(128, on->largest);
++  // shutdown: a page later the listing is over, and nothing goes
++  for (bool full : {true, false}) {
++    SCOPED_TRACE(full);
++    auto r = rec_on();
++    r->dry = true;
++    if (!full) {
++      go(*r, p);
++    }
++    std::atomic<bool> stop{false};
++    int after = 0;
++    pass_time(2 * H);
++    r->on_meta_page = [&](int n) {
++      after += stop.load();
++      if (n == 2) {
++        stop = true;
++      }
++    };
++    r->gone.clear();
++    PassStats s;
++    ASSERT_EQ(0, r->pass(&p, &s, &stop));
++    ASSERT_EQ(full, s.full);
++    ASSERT_EQ(0, after);
++    ASSERT_EQ(0u, r->gone.size());
++    ASSERT_TRUE(s.truncated);
++    r->on_meta_page = nullptr;
++    s = go(*r, p);
++    ASSERT_EQ(full, s.full);
++    ASSERT_EQ(1000u, r->gone.size());
++    c.wall -= 2 * H;
++    c.raw -= 2 * H;
++    c.v -= 2 * H / 1000 * 999;
++  }
++  deep_fsck_remount();
++}
++
++// [page boundary] objects with 100 records and more, some across one page's
++// end and some across several: each is read whole, and goes oldest first.
++TEST_P(RVNamesTest, RecordsAcrossPages) {
++  NAMES_BEGIN();
++  auto p = pol({{1, 3600, 3600}});
++  auto on = rec_on();
++  prime(*on, p);
++  std::map<uint32_t, vector<ghobject_t>> objs;	// oldest first
++  size_t total = 0;
++  for (int i = 0; i < 12; ++i) {
++    hobject_t h;
++    h.set_bitwise_key_u32(0x1000000 * (i + 1));
++    const int n = i % 4 == 3 ? 300 : 100 + i;
++    auto& v = objs[h.get_hash()];
++    for (int j = 0; j < n; ++j) {
++      v.push_back(rec(1, "r" + stringify(i), h.get_hash(), n + 3 - j));
++    }
++    total += n;
++  }
++  sync();
++  size_t gone = 0, crossed = 0, twice = 0, passes = 0;
++  std::map<uint32_t, size_t> at;
++  while (gone < total) {
++    ASSERT_LT(passes, 40u);
++    auto want = old_way(p);
++    auto st = go(*on, p);
++    ASSERT_EQ(want, set_of(on->gone));
++    ASSERT_LE(on->longest, 128u);
++    if (!passes) {
++      std::map<uint32_t, int> ends;
++      for (auto& g : on->page_ends) {
++        ++ends[g.hobj.get_hash()];
++      }
++      for (auto& [h, v] : objs) {
++        crossed += ends[h] > 0;
++        twice += ends[h] > 1;
++      }
++    }
++    for (auto& g : on->gone) {
++      const uint32_t h = g.hobj.get_hash();
++      ASSERT_EQ(objs[h][at[h]++], g) << "not the oldest one left";
++    }
++    gone += on->gone.size();
++    ++passes;
++    pass_time(10 * MIN);
++  }
++  ASSERT_GE(passes, 5u);
++  ASSERT_GE(crossed, 9u);
++  ASSERT_GE(twice, 3u);
++  ASSERT_TRUE(vault().empty());
++  deep_fsck_remount();
++}
++
++// [page boundary] an object whose entries cross a listing page (128 names)
+ // is read whole: the first of them holds all the others.
+ TEST_P(RVNamesTest, PageBoundary) {
+   NAMES_BEGIN();
+@@ -12089,16 +12375,17 @@ TEST_P(RVNamesTest, PageBoundary) {
+   };
+   auto on = rec_on();
+   prime(*on, p);
+-  // filler up to a little before the page's end; then 40 entries of an object
+-  const int before = 1024 - 20;
+-  int others = 0;
++  // filler up to a little before a page's end; then 40 entries of an object
++  int others = 0;	// listed before the filler
+   {
+     vector<ghobject_t> ls;
+     ghobject_t next;
+     ASSERT_EQ(0, store->collection_list(mch, ghobject_t(), ghobject_t::get_max(), INT_MAX, &ls, &next));
+-    others = ls.size();
++    for (auto& g : ls) {
++      others += g < ghobject_t(hobject_t(object_t(), "", 0, hash_at(0x1000), hobject_t::POOL_META, ""));
++    }
+   }
+-  ASSERT_LT(others, 100);
++  const int before = 8 * 128 - 20 - others;
+   for (int i = 0; i < before; ++i) {
+     del(1, "f" + stringify(i), hash_at(0x1000 + i), MIN);
+   }
+@@ -12111,11 +12398,11 @@ TEST_P(RVNamesTest, PageBoundary) {
+   }
+   auto due = del(1, "due", hash_at(0x200000), 3 * H, "retainer");
+   sync();
+-  int pages = 0;
+-  on->on_meta_page = [&](int n) { pages = std::max(pages, n + 1); };
+   auto st = go(*on, p);
+   ASSERT_FALSE(st.full);
+-  ASSERT_GE(pages, 2);
++  ASSERT_GE(on->page_ends.size(), 8u);
++  ASSERT_EQ(h, on->page_ends[7].hobj.get_hash()) << "no page ends within the object";
++  ASSERT_NE(es.end(), std::find(es.begin(), es.end(), on->page_ends[7]));
+   ASSERT_EQ(vector<ghobject_t>{due}, on->gone);
+   ASSERT_EQ(41u, st.read);
+   for (auto& g : es) {
+-- 
+2.43.0
+
