@@ -2460,3 +2460,9 @@ torn down (whose is it?); SSH access to the others; the baselines research note.
   - Vault level about 3.39 GB once the windows are full (peak 3.55 GB; busiest OSD peak 0.66 GB), against about 5.42 GB with symmetric windows: 62.5 %, which is what the window lengths predict, (2 h + 0.5 h) / (2 h + 2 h). The price is one copy only from T2 to T1; AB4 tests that.
   - No release backlog (OSD logs): 118,828 entries released, half per role; every pass released all that was due (at most 1,035 per OSD); 0 before expiry; lateness median 0.7-1.1 s, p99 at most 9.5 s, max 35.0 s.
   - The launcher's push ran into its 120 s limit; repeated by hand, 86 s, done. `rv-e300` started 01:15:59.
+- **2026-12-31, E4 `rv-e300` done, valid** (`8fa1b44`, T1 = T2 = 2 h, 5 min epochs; `results/eval/e4/A/rv-e300/`).
+  - 7 h of trace, 0 errors, worst lateness 0.385 s; 561 samples, 0 errors; 8 OSDs up throughout; no crash; deep fsck clean on all 8; 0 vault entries left on every OSD.
+  - Vault level (median of the samples from minute 150 to 420): 5.52 GB (5.45-5.61), against 5.39 GB (5.26-5.55) at 10 min epochs: 2.5 % more for half the epoch length. Busiest OSD peak 0.90 GB. One run each, and the two ranges overlap.
+  - No release backlog (OSD logs): 135,502 entries released (13.5 % more than at 10 min); every pass released all that was due (at most 1,531 per OSD); 0 before expiry; lateness median 0.4-0.7 s, p99 at most 1.2 s, max 45.8 s.
+  - `rv-e1800` started 10:48:01.
+- 2026-12-31, **correction to the `rv-asym` entry:** its 62.5 % came from hand-picked half-hourly rows. By the median over minutes 150-420 the levels are 3.42 GB (3.30-3.55) and 5.39 GB: **63.4 %**, close to the 62.5 % the window lengths predict, not equal to it. E4's analysis uses the medians.
