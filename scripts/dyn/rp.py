@@ -185,6 +185,7 @@ class S:
         self.name, self.d = name, os.path.join(base, name)
         os.makedirs(self.d)
         self.t0, self.tags, self.pol, self.sec, self.ids = time.time(), [], {}, {}, {}
+        self.drained_under = {}        # scan -> the policy that releases before it are judged by, if not the scan's own
         self.on = names_on()
         self.res = {"scenario": name, "option": self.on, **require("dyn"), "checks": {}, "events": []}
         self.c = Client()
@@ -268,6 +269,11 @@ class S:
             for o in osds():
                 r = rcexpiry(self.pol[b], a and "%s/probe-%s-%d.jsonl" % (self.d, a, o), "%s/probe-%s-%d.jsonl" % (self.d, b, o),
                              self.d, "%s-%d" % (b, o), bound=bound)
+                if b in self.drained_under:
+                    # frozen again since: rcexpiry would call every release of the drain early
+                    x = rcexpiry(self.drained_under[b], "%s/probe-%s-%d.jsonl" % (self.d, a, o), "%s/probe-%s-%d.jsonl" % (self.d, b, o),
+                                 self.d, "%s-%d-drain" % (b, o), bound=bound)
+                    r.update(early=x["early"], early_sample=x["early_sample"], early_judged_under=os.path.basename(self.drained_under[b]))
                 early_n += r["early"]
                 late_n += r["late"]
                 rel += sum(r["released"].values())
@@ -456,6 +462,7 @@ def rp03(base):
     time.sleep(90)
     s.sec["d"].pop("freeze")
     u = s.policy()
+    s.drained_under["s2"] = s.cur
     while not any(x[1] > u for x in t.releases()):
         time.sleep(1)
     time.sleep(60)
@@ -484,7 +491,9 @@ def rp03(base):
     # rcexpiry knows one policy per scan: that in force then. The late check of s0..s2 needs the change times and is
     # made above, pool by pool; at s3 everything has been due for longer than the bound.
     s.judge()
-    s.check(all_gone=s.left("s3") == 0)
+    first = min(changed.values())
+    s.res["released_before_first_change"] = sum(n for _, at, n in t.releases() if at < first)
+    s.check(all_gone=s.left("s3") == 0, none_before_first_change=s.res["released_before_first_change"] == 0)
     s.sec["c"] = s.sec.get("c", c_sec)
     return s.finish()
 
@@ -628,9 +637,31 @@ def rp06(base):
     return s.finish()
 
 
+def rejudge03(d):
+    """rp03's s2 scan was judged under the policy that froze the pool again; judge the same scans once more, right"""
+    old = json.load(open(d + "/result.json"))
+    assert not os.path.exists(d + "/result-first.json")
+    s = S.__new__(S)
+    pol = lambda n: "%s/policy-%d.conf" % (d, n)
+    s.name, s.d, s.t0, s.on, s.tags = "rp03", d, time.time(), old["option"], ["s0", "s1", "s2", "s3"]
+    s.pol, s.drained_under = {"s0": pol(1), "s1": pol(4), "s2": pol(6), "s3": pol(7)}, {"s2": pol(5)}
+    s.res = {k: v for k, v in old.items() if k not in ("bad", "early", "late", "released")}
+    s.judge()
+    off = json.load(open(d + "/trace.json"))["mono_to_wall"]
+    first = [e[0] for e in old["events"] if e[1] == "policy"][1]
+    s.res["released_before_first_change"] = sum(int(f[3]) for f in (l.split() for l in open(d + "/trace.txt")) if len(f) == 4 and f[0] == "R" and int(f[2]) / NS + off < first)
+    s.check(none_before_first_change=s.res["released_before_first_change"] == 0)
+    s.res["pass"], s.res["rejudged"] = all(s.res["checks"].values()), "first verdict in result-first.json"
+    os.rename(d + "/result.json", d + "/result-first.json")
+    early.save(s.res, d + "/result.json")
+    log("rp03 judged again:", "PASS" if s.res["pass"] else "FAIL")
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "mode":
         mode(sys.argv[2] == "on")
+    elif sys.argv[1] == "rejudge03":
+        rejudge03(os.path.abspath(sys.argv[2]))
     else:
         base = os.path.abspath(sys.argv[2])
         os.makedirs(base, exist_ok=True)
