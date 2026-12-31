@@ -519,7 +519,7 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 - Vlad approved five rounds in part A, one dropped round per workload allowed: `notes/dyn/rp-criteria-amendment-1.md`. The driver does it, and also reports the frozen rule's verdict on the first three rounds.
 - **rp01, option on: PASS** (70 min; 88,006 released, 0 early, 0 late; names passes read no attributes before anything was due; rv-early ok; fsck clean).
 
-## 2026-12-31, 00:00 — rp02 with the option on: first verdict FAIL, the check was wrong, second verdict PASS
+## 2026-12-30 23:53 — rp02 with the option on: first verdict FAIL, the check was wrong, second verdict PASS
 
 First verdict (kept, `results/dyn/rp/on/rp02/result-first.json`): `released_in_bound` failed, 29 items of 7 objects on osd.4 at scan s3 (the
 sample says 20: `rcexpiry.py` prints at most 20). Everything else passed: 0 early, all gone at the end, six deep fscks clean.
