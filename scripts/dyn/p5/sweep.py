@@ -44,6 +44,26 @@ def setting(sleep, limit):
     ev("setting", sleep=sleep, limit=limit)
 
 
+MADE = {}
+def make(pool, n, size):
+    """n more objects, made with overwrite retention off: otherwise each gets a creation record (existed0=0), which holds a
+    delete of the same epoch until two epochs are over, and is an item of the backlog itself. Call before setting()."""
+    def retention(on_):
+        for h in HOSTS:
+            on(h, "sed -i 's/^rv_overwrite_retention = .*/rv_overwrite_retention = %s/' /etc/ceph/ceph.conf" % on_)
+        tracer(False)
+        p.restart(HOSTS, drop=False)
+        for i in range(4):
+            got = json.loads(sh([CEPH, "tell", "osd.%d" % i, "config", "get", "rv_overwrite_retention", "-f", "json"], quiet=True).stdout)
+            assert got["rv_overwrite_retention"] == on_, got
+    retention("false")
+    a = MADE.get(pool, 0)
+    MADE[pool] = a + n
+    p.bulk(pool, a, a + n, ("full", size))
+    retention("true")
+    tracer(True)
+
+
 POL = {}
 def policy(**kw):
     """kw: pool=(windows, frozen)"""
@@ -162,28 +182,23 @@ def nm(i):
 
 
 SEQ = {}
-def fill(entries, objs=32768, extents=4):
-    """about `entries` more entries per OSD in the backlog, half deleted objects, half overwrite records of a new epoch"""
-    n = entries        # two holders, four OSDs: one operation makes half an entry per OSD; two kinds
-    a = SEQ.get("del", 0)
-    SEQ["del"] = a + n
-    p.bulk("bk-del", a, a + n, ("full", 4096))
-    have = SEQ.get("rec", 0)
-    if have < n:
-        p.bulk("bk-rec", have, n, ("full", objs))
-        SEQ["rec"] = n
-    # the records first, right after an epoch begins, so that all are of one epoch
+def fill(entries, extents=4):
+    """about `entries` more items per OSD in the backlog: each object is overwritten, then deleted. Its record and its deleted
+    state fall due together (chain rule), so whatever the order of release, half of the items are overwrite records."""
+    n = entries        # two holders, four OSDs, two items each: one item per OSD and object
+    a = SEQ.get("bk", 0)
+    if a + n > MADE["bk"]:
+        raise RuntimeError("out of objects: %d + %d > %d" % (a, n, MADE["bk"]))
+    SEQ["bk"] = a + n
     time.sleep(602 - time.time() % 600)
+    p.bulk("bk", a, a + n, ("blocks", extents))
     e = int(time.time() // 600)
-    p.bulk("bk-rec", 0, n, ("blocks", extents))
-    split = int(time.time() // 600) != e
-    p.bulk("bk-del", a, a + n, ("delete",))
-    c = [x + y for x, y in zip(count("bk-del", [nm(i) for i in range(a, a + n)]), count("bk-rec", [nm(i) for i in range(n)]))]
-    if split:
-        ev("records_in_two_epochs")        # then some objects have two records, and the count is low
-    RUN["records"] = True
+    p.bulk("bk", a, a + n, ("delete",))
+    c = [2 * x for x in count("bk", [nm(i) for i in range(a, a + n)])]
     RUN.setdefault("filled", []).append([time.time(), c])
     ev("filled", per_osd=c)
+    # a record of epoch e is held until e + 2
+    time.sleep(max(0, (e + 2) * 600 + 60 - time.time()))
     return c
 
 
@@ -214,7 +229,7 @@ def fio(w, secs, rate=None, log=None):
 
 def frozen(e, f):
     """freeze or unfreeze the backlog; returns once every OSD does as told"""
-    t = policy(bk_del=("5m 5m 0", f), bk_rec=("5m 5m 0", f))
+    t = policy(bk=("5m 5m 0", f))
     if f:
         # the pass after the change is a full one
         e.wait("frozen", lambda h: any(x[2] and x[0] > t for x in e.P[h]))
@@ -231,7 +246,6 @@ def triple(e, w, rate, secs, need):
     if min(left(e).values()) < need:
         ev("refill", left=left(e))
         fill(int(need * 1.5))
-        time.sleep(330)
     r = {"workload": w, "rate": rate}
     r["c1"] = fio(w, secs, rate)
     t = frozen(e, False)
@@ -257,10 +271,10 @@ def triple(e, w, rate, secs, need):
 
 
 def setup_a(a):
-    o.PGS.update({"bk-del": "64", "bk-rec": "64"})
+    o.PGS.update({"bk": "128"})
     profile()
-    RUN["ids"] = o.fresh("rp", None, pools=[("bench-rbd", "rbd"), ("bk-del", "rados"), ("bk-rec", "rados")], profile=PROF)
-    policy(bench_rbd=("5m 5m 0", True), bk_del=("5m 5m 0", True), bk_rec=("5m 5m 0", True))
+    RUN["ids"] = o.fresh("rp", None, pools=[("bench-rbd", "rbd"), ("bk", "rados")], profile=PROF)
+    policy(bench_rbd=("5m 5m 0", True), bk=("5m 5m 0", True))
     for h in HOSTS:
         on(h, "rm -f /root/rp.out")
     o.sampler(True)
@@ -268,12 +282,12 @@ def setup_a(a):
     time.sleep(45)
 
 
-def drain(e, wait_s=330):
+def drain(e):
     """release everything as fast as it goes: before each round"""
-    time.sleep(wait_s if RUN.get("records") else 0)
+    time.sleep((time.time() // 600 + 2) * 600 + 60 - time.time())        # the records of the last epoch
     setting(0, 1000000)
     e.off = {h: mono(h) for h in HOSTS}
-    t = policy(bench_rbd=("1m 1m 0", False), bk_del=("1m 1m 0", False), bk_rec=("1m 1m 0", False))
+    t = policy(bench_rbd=("1m 1m 0", False), bk=("1m 1m 0", False))
     # done when a pass after the change has ended without a release for a minute
     time.sleep(60)
     while True:
@@ -282,7 +296,7 @@ def drain(e, wait_s=330):
         if time.time() > last + 75 and all(any(x[0] > last for x in e.P[h]) for h in HOSTS):
             break
         time.sleep(5)
-    policy(bench_rbd=("5m 5m 0", True), bk_del=("5m 5m 0", True), bk_rec=("5m 5m 0", True))
+    policy(bench_rbd=("5m 5m 0", True), bk=("5m 5m 0", True))
     time.sleep(45)
     RUN["filled"], RUN["drained"] = [], time.time()
     ev("drained", df=[round(x["utilization"], 1) for x in cj("osd", "df")["nodes"]])
@@ -304,22 +318,23 @@ def cmd_a(a):
     rounds = 1 if a.smoke else 3
     order = [rng.sample(sorted(SET), 4) for _ in range(rounds)]
     RUN["order"] = order
+    # per OSD, for two workloads each: the run, the seconds around it, and a margin for repeats
+    need = {s: int(min(30 / s, 950) * (secs + 60)) for s in SET}
+    one = int(sum(need.values()) * 2 * (1.2 if a.smoke else 1.6))
+    make("bk", one * rounds + (300000 if a.smoke else 2000000), 32768)
     for k, settings in enumerate(order):
         drain(e)
-        # per OSD, for two workloads each: the run, the seconds around it, and a margin
-        need = {s: int(min(30 / s, 950) * (secs + 60)) for s in SET}
-        fill(int(sum(need.values()) * 2 * 1.15 / 1) if not a.smoke else 60000)
-        time.sleep(330)
+        fill(one)
         for s in settings:
             setting(s, SET[s])
             time.sleep(30)
             e.wait("the first pass", lambda h: e.P[h] and e.P[h][-1][1] > time.time() - 90)
             for w in ("write", "mix"):
-                r = triple(e, w, rate[w], secs, need[s] if not a.smoke else int(min(30 / s, 950) * 90))
+                r = triple(e, w, rate[w], secs, need[s])
                 RUN["triples"].append(dict(r, setting=s, round=k, repeat=False))
                 save()
                 if r["controls_differ"] > 0.10:
-                    r = triple(e, w, rate[w], secs, need[s] if not a.smoke else int(min(30 / s, 950) * 90))
+                    r = triple(e, w, rate[w], secs, need[s])
                     RUN["triples"].append(dict(r, setting=s, round=k, repeat=True))
                     save()
     select()
@@ -336,9 +351,10 @@ def cmd_aa(a):
         RUN["max"][w] = [fio(w, 135) for _ in range(3)]
     RUN["rate"] = {w: 0.7 * st.median(x["iops"] for x in v) for w, v in RUN["max"].items()}
     ev("rates", **{w: round(x) for w, x in RUN["rate"].items()})
+    n = int(sum(int(min(30 / s, 950) * 360) for s in SET) * 2 * 1.6)
+    make("bk", n, 32768)
     drain(e)
-    fill(int(sum(int(min(30 / s, 950) * 360) for s in SET) * 2 * 1.15))
-    time.sleep(330)
+    fill(n)
     for w in ("write", "mix"):
         for k in range(6):
             r = fio(w, 300, RUN["rate"][w], log="%s/aa-%s-%d" % (RUN["dir"], w, k))
@@ -396,13 +412,13 @@ def _stream(a):
 
 
 class Stream:
-    """rate: deletes/s in all, for secs seconds; the objects are made first"""
+    """rate: deletes/s in all, for secs seconds, of objects make() has made"""
 
     def __init__(self, pool, rate, secs, procs=8):
         n = int(rate * secs)
         a = SEQ.get(pool, 0)
         SEQ[pool] = a + n
-        p.bulk(pool, a, a + n, ("full", 4096))
+        assert a + n <= MADE[pool], (pool, a, n, MADE)
         self.pool, self.rate, self.a, self.n = pool, rate, a, n
         t0 = time.time() + 3
         self.q = mp.Pool(procs)
@@ -432,8 +448,14 @@ def slope(xs):
     return sum((x - mx) * (y - my) for x, y in xs) / sum((x - mx) ** 2 for x, _ in xs)
 
 
-def level(e, pool, per_osd, window, windows=5):
-    """a stream of per_osd entries/s on every OSD; bounded: what is due does not grow over the last two windows"""
+FACTORS, WINDOWS = (0.6, 0.8, 0.9, 1.0, 1.1), 8
+
+
+def level(e, pool, per_osd, window, windows=WINDOWS):
+    """a stream of per_osd entries/s on every OSD. Two verdicts. `frozen`: RP_CRITERIA.md, what is due grows by less than 1 % of
+    the destruction rate, fitted over the last two windows. `bounded`: less than 5 %, over the last half of the windows. A pass
+    lasts up to 5.5 min, so what is due is a saw-tooth, and 10 min of it look like growth at any rate (sim_backlog.py); with
+    eight windows the second rule tells 100 % from 110 % of what can be released, the first doesn't."""
     s = Stream(pool, per_osd * 2, window * windows)
     time.sleep(max(0, s.t1 + 5 - time.time()))
     acks, got = s.result()
@@ -442,7 +464,8 @@ def level(e, pool, per_osd, window, windows=5):
     for i, h in enumerate(HOSTS):
         rel = [t for t, n in e.R[h] for _ in range(n) if t >= LEVEL0[0]]
         pts = []
-        t = s.t1 - 2 * window
+        half = max(2, windows // 2) * window
+        t = s.t1 - half
         while t <= s.t1:
             ACK[i] = ACK.get(i, [])
             due = bisect.bisect_right(ACK[i], t - window) + bisect.bisect_right(acks[i], t - window)
@@ -450,12 +473,15 @@ def level(e, pool, per_osd, window, windows=5):
             t += 5
         rate = len(acks[i]) / (s.t1 - s.t0)
         x["osd"][h] = {"destroyed_s": rate, "slope": slope(pts), "due_first": pts[0][1], "due_last": pts[-1][1], "due_max": max(y for _, y in pts),
-                       "released_s": e.released(h, s.t1 - 2 * window, s.t1) / (2 * window), "scanning": e.scanning(h, s.t1 - 2 * window, s.t1)}
-        x["osd"][h]["bounded"] = slope(pts) < 0.01 * rate
+                       "released_s": e.released(h, s.t1 - half, s.t1) / half, "scanning": e.scanning(h, s.t1 - half, s.t1),
+                       "slope_frozen": slope([q for q in pts if q[0] >= s.t1 - 2 * window]), "due": pts}
+        x["osd"][h]["bounded"] = slope(pts) < 0.05 * rate
+        x["osd"][h]["frozen_rule"] = x["osd"][h]["slope_frozen"] < 0.01 * rate
     for i in range(4):
         ACK[i] = sorted(ACK[i] + acks[i])
     x["bounded"] = all(v["bounded"] for v in x["osd"].values())
-    ev("level", per_osd=round(per_osd, 1), bounded=x["bounded"], slope=[round(v["slope"], 2) for v in x["osd"].values()], due=[v["due_last"] for v in x["osd"].values()],
+    x["frozen_rule"] = all(v["frozen_rule"] for v in x["osd"].values())
+    ev("level", per_osd=round(per_osd, 1), bounded=x["bounded"], frozen_rule=x["frozen_rule"], slope_frozen=[round(v["slope_frozen"], 2) for v in x["osd"].values()], slope=[round(v["slope"], 2) for v in x["osd"].values()], due=[v["due_last"] for v in x["osd"].values()],
        released=[round(v["released_s"], 1) for v in x["osd"].values()], scanning=[round(v["scanning"], 3) for v in x["osd"].values()])
     return x
 
@@ -494,11 +520,12 @@ def cmd_b(a):
     best = {}
     for s in [0.1] if a.smoke else [float(x) for x in a.settings.split(",")]:
         R = st.mean(A["settings"][str(s)][w]["released_s"] for w in ("write", "mix"))
+        make("st5", int(R * 2 * WINDOWS * W * sum(FACTORS)) + 100, 4096)
         setting(s, SET[s])
         e.off = {h: mono(h) for h in HOSTS}
         time.sleep(60)
         LEVEL0[0] = time.time()
-        for f in (0.6, 0.8, 0.9, 1.0, 1.1):
+        for f in FACTORS:
             x = dict(level(e, "st5", R * f, W), setting=s, share_of_a=f)
             RUN["levels"].append(x)
             save()
@@ -510,10 +537,11 @@ def cmd_b(a):
         ev("bounded", setting=s, per_osd=best.get(s))
     sel = A["selected"]
     if not a.smoke and best.get(sel):
+        make("st20", int(best[sel] * 2 * 1200 * 5) + 100, 4096)
         setting(sel, SET[sel])
         e.off = {h: mono(h) for h in HOSTS}
         LEVEL0[0] = time.time()
-        RUN["with_20min"] = level(e, "st20", best[sel], 1200)
+        RUN["with_20min"] = level(e, "st20", best[sel], 1200, 5)
         save()
 
 
@@ -534,13 +562,14 @@ def cmd_share(a):
     policy(stand=("24h 24h 0", False), rec=("%ds %ds 0" % (hold, hold), False), st20=("%ds %ds 0" % (W, W), False))
     for h in HOSTS:
         on(h, "rm -f /root/rp.out")
+    n = int(ent * 0.5 * 2)
+    make("stand", n, 4096)
+    make("rec", objs, 16384)
+    make("st20", int(a.rate * 2 * (3 * W + 60)) + 100, 4096)
     setting(s, SET[s])
     o.sampler(True)
     e = Ev()
-    n = int(ent * 0.5 * 2)
-    p.bulk("stand", 0, n, ("full", 4096))
     p.bulk("stand", 0, n, ("delete",))
-    p.bulk("rec", 0, objs, ("full", 16384))
     RUN["per_osd"] = {"stand": count("stand", [nm(i) for i in range(n)]), "rec_objects": count("rec", [nm(i) for i in range(objs)]), "records_per_object": depth}
     save()
     stop, errs, made = threading.Event(), [], []
@@ -573,7 +602,8 @@ def cmd_share(a):
     for i, h in enumerate(HOSTS):
         pas = [q for q in e.P[h] if m0 <= q[1] < m1]
         # the stream's own backlog cannot be told from the records' releases: both together
-        rec_due = lambda t: sum(1 for q in made if q + hold <= t) * RUN["per_osd"]["rec_objects"][i]
+        # the end of its epoch, then the window
+        rec_due = lambda t: sum(1 for q in made if (q // 60 + 1) * 60 + hold <= t) * RUN["per_osd"]["rec_objects"][i]
         rel = lambda t: sum(k for u, k in e.R[h] if u < t)
         pts = [(t, bisect.bisect_right(acks[i], t - W) + rec_due(t) - rel(t)) for t in [m0 + k * (m1 - m0) / 40 for k in range(41)]]
         r["osd"][h] = {"scanning": e.scanning(h, m0, m1), "passes": len(pas), "full": sum(q[2] for q in pas), "scan_s": [round(q[3], 2) for q in pas],
