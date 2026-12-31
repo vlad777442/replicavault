@@ -617,6 +617,23 @@ def rp05(base):
     return s.finish()
 
 
+def retired_whole(s, tag, pool, names):
+    """every object of the dropped pool has exactly three retired copies, on three OSDs. The vault also holds the
+    creation records of those objects, and the pool the two objects that `rbd pool init` made; neither is a retired
+    copy of a test object, so they are counted apart."""
+    at, per = {}, {}
+    for o in osds():
+        r = [x for x in lines(s.d, tag, o) if x.get("kind") == "retired_object" and int(x["pgid"].split(".")[0]) == pool]
+        per[o] = len(r)
+        for x in r:
+            at.setdefault(x["name"], []).append(o)
+    other = sorted(set(at) - set(names))
+    s.res["retired"] = per
+    s.res["retired_other_names"] = other
+    s.check(entries_20000=min(per.values()) >= 20000,
+            all_retired=all(len(at.get(n, [])) == 3 and len(set(at[n])) == 3 for n in names) and set(other) <= {"rbd_info", "rbd_trash"})
+
+
 def rp06(base):
     """a dropped pool with at least 20,000 retired objects per OSD"""
     s = S(base, "rp06")
@@ -634,7 +651,7 @@ def rp06(base):
     s.probe("s0")
     p2o.update(pids())
     s.res["entries"] = {o: len(x) for o, x in s.items("s0").items()}
-    s.check(entries_20000=min(s.res["entries"].values()) >= 20000, all_retired=sum(s.res["entries"].values()) == 3 * N)
+    retired_whole(s, "s0", s.ids["a"], s.names("d", N))
     vt = {}
     for o in osds():
         m = [int(x["marker"]["vt"]) / NS for x in lines(s.d, "s0", o) if x.get("kind") == "retired_collection" and int(x["pgid"].split(".")[0]) == s.ids["a"]]
@@ -691,11 +708,28 @@ def rejudge02(d):
     log("rp02 judged again:", "PASS" if s.res["pass"] else "FAIL")
 
 
+def rejudge06(d):
+    """rp06's count of retired objects took in the creation records and rbd's own two objects; check the same scan again.
+    The release checks were right and are kept as they were."""
+    old = json.load(open(d + "/result.json"))
+    assert not os.path.exists(d + "/result-first.json")
+    s = S.__new__(S)
+    s.name, s.d, s.res = "rp06", d, dict(old, checks=dict(old["checks"]))
+    pool, = {int(x) for x in re.findall(r"^\[pool (\d+)\]", open(d + "/policy-1.conf").read(), re.M)}
+    retired_whole(s, "s0", pool, ["d%06d" % i for i in range(52000)])
+    s.res["pass"], s.res["rejudged"] = all(s.res["checks"].values()), "first verdict in result-first.json"
+    os.rename(d + "/result.json", d + "/result-first.json")
+    early.save(s.res, d + "/result.json")
+    log("rp06 judged again:", "PASS" if s.res["pass"] else "FAIL")
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "mode":
         mode(sys.argv[2] == "on")
     elif sys.argv[1] == "rejudge02":
         rejudge02(os.path.abspath(sys.argv[2]))
+    elif sys.argv[1] == "rejudge06":
+        rejudge06(os.path.abspath(sys.argv[2]))
     elif sys.argv[1] == "rejudge03":
         rejudge03(os.path.abspath(sys.argv[2]))
     else:

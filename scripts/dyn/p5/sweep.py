@@ -216,7 +216,7 @@ def fio(w, secs, rate=None, log=None):
          "--numjobs=1", "--direct=1", "--time_based", "--ramp_time=15", "--runtime=%d" % (secs - 15), "--randrepeat=0", "--unified_rw_reporting=1",
          "--lat_percentiles=1", "--clat_percentiles=0", "--percentile_list=50:99:99.9", "--output-format=json"] + rw + r
     if log:
-        x += ["--write_lat_log=" + log, "--log_avg_msec=1000", "--log_max_value=1"]        # the slowest operation of each second
+        x += ["--write_lat_log=" + log, "--log_avg_msec=1000", "--log_max_value=1", "--log_unix_epoch=1"]        # the slowest operation of each second
     t0 = time.time()
     out = sh(x, quiet=True, timeout=secs + 300).stdout
     j = json.loads(out[out.index("{"):])["jobs"][0]["mixed"]
@@ -229,7 +229,8 @@ def fio(w, secs, rate=None, log=None):
 
 def frozen(e, f):
     """freeze or unfreeze the backlog; returns once every OSD does as told"""
-    t = policy(bk=("5m 5m 0", f))
+    t = time.time()                 # before the first host has it: that host may start its pass before the last one has the file
+    policy(bk=("5m 5m 0", f))
     if f:
         # the pass after the change is a full one
         e.wait("frozen", lambda h: any(x[2] and x[0] > t for x in e.P[h]))

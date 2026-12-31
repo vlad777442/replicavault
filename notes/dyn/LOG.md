@@ -549,3 +549,12 @@ sample says 20: `rcexpiry.py` prints at most 20). Everything else passed: 0 earl
   on six OSDs. With the option off: 274 to 290 s, 50,550 items.
 - **Smoke runs** of the amended drivers (a, b, share) and of two new overhead legs: all finished, fsck clean. They test the drivers only.
 - **Started 02:57:** `sweep.py a`, then `sweep.py b` on the Phase 5 cluster; rp05 and rp06 on vstart, option off, then on.
+
+## 2026-12-31 05:55 — rp05 and rp06 with the option off; the sweep stopped after three triples
+
+- **rp05 (off): PASS**, 58 min.
+- **rp06 (off): first verdict FAIL (`all_retired`), second PASS.** The check counted every vault item of the dropped pool (260,010) against 3 x 52,000. The pool had 52,002 objects (`rbd pool init` makes `rbd_info` and `rbd_trash`), each with exactly three retired copies (156,006); the other 104,004 items are creation records. The check now wants three retired copies, on three OSDs, of each of the 52,000 names. First verdict in `off/rp06/result-first.json`. The mixed count had also set the bound to 3,600 s; retired objects alone (at most 30,077) would give 2,400 s, and the last release came at most 1,582 s after the first marker fell due.
+- **Sweep part A stopped at 05:53, three triples kept in `results/dyn/rp/sweep-a-stopped/`.** p99 while releasing was 0.50 to 0.58 of the controls'. Two findings:
+  1. *The controls contain about five listings of 1.6 M names per OSD (5 to 9 % of the time); the release run starts right after a full pass and then has almost none.* The control-only run shows the slowest operation of each second going from about 15 ms to 100 to 200 ms in recurring blocks of 8 to 9 s. So listing may cost clients latency, and the ratio would then hide the cost of releasing. Not shown yet: `listcost.py` compares no pass, listing only and releasing.
+  2. A race in the driver: it took the time of a policy change after the last host had the file, so a pass that the first host began meanwhile didn't count; it would have failed after 30 min. Fixed.
+- A first idea, that the epoch change fell into the controls only, is refuted by the start times.
