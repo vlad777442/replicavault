@@ -274,6 +274,12 @@ class S:
                     x = rcexpiry(self.drained_under[b], "%s/probe-%s-%d.jsonl" % (self.d, a, o), "%s/probe-%s-%d.jsonl" % (self.d, b, o),
                                  self.d, "%s-%d-drain" % (b, o), bound=bound)
                     r.update(early=x["early"], early_sample=x["early_sample"], early_judged_under=os.path.basename(self.drained_under[b]))
+                if r["late"] and a and self.pol[a] == self.pol[b]:
+                    # rcexpiry sees only the second scan: an item that an older one held until shortly before it, the
+                    # older one released since, looks due since its own window
+                    n, worst = late_over_both(self.pol[b], "%s/probe-%s-%d.jsonl" % (self.d, a, o), "%s/probe-%s-%d.jsonl" % (self.d, b, o), bound)
+                    self.res.setdefault("late_second_scan_only", []).append([b, o, r["late_all"], r["late_sample"], {"over_both": n, "longest_overdue_s": worst}])
+                    r.update(late=n, longest_overdue_s=worst)
                 early_n += r["early"]
                 late_n += r["late"]
                 rel += sum(r["released"].values())
@@ -292,6 +298,19 @@ class S:
         early.save(self.res, self.d + "/result.json")
         log(self.name, "PASS" if self.res["pass"] else "FAIL", "%.0f min" % self.res["minutes"])
         return self.res["pass"]
+
+
+def late_over_both(policy, before, after, bound):
+    """items of `after` past due by more than the bound, and the longest overdue (s), with rcexpiry.py's rules, but the
+    chain rule over what is in either scan"""
+    sys.path.insert(0, os.path.dirname(HERE))
+    import rcexpiry as R
+    pol = R.parse_policy(open(policy).read())
+    (_, old), (clock, new) = R.load(before), R.load(after)
+    h, legacy = clock["h"], clock.get("legacy_vt", 0)
+    alone, both = R.build(new, pol, legacy), R.build({**old, **new}, pol, legacy)
+    over = [h - max(alone[k]["due"], both[k]["due"]) for k in new if k in both and both[k]["due"] != R.NEVER]
+    return sum(x >= bound * NS for x in over), round(max(over, default=0) / NS, 1)
 
 
 def due_range(s, tag, window):
@@ -657,9 +676,26 @@ def rejudge03(d):
     log("rp03 judged again:", "PASS" if s.res["pass"] else "FAIL")
 
 
+def rejudge02(d):
+    """rp02's late items were judged without the older ones that had held them; judge the same scans once more"""
+    old = json.load(open(d + "/result.json"))
+    assert not os.path.exists(d + "/result-first.json")
+    s = S.__new__(S)
+    s.name, s.d, s.t0, s.on, s.tags = "rp02", d, time.time(), old["option"], ["s1", "s2", "s3", "s4"]
+    s.pol, s.drained_under = {t: d + "/policy-1.conf" for t in s.tags}, {}
+    s.res = {k: v for k, v in old.items() if k not in ("bad", "early", "late", "released")}
+    s.judge()
+    s.res["pass"], s.res["rejudged"] = all(s.res["checks"].values()), "first verdict in result-first.json"
+    os.rename(d + "/result.json", d + "/result-first.json")
+    early.save(s.res, d + "/result.json")
+    log("rp02 judged again:", "PASS" if s.res["pass"] else "FAIL")
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "mode":
         mode(sys.argv[2] == "on")
+    elif sys.argv[1] == "rejudge02":
+        rejudge02(os.path.abspath(sys.argv[2]))
     elif sys.argv[1] == "rejudge03":
         rejudge03(os.path.abspath(sys.argv[2]))
     else:

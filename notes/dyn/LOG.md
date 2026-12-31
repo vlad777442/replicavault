@@ -518,3 +518,17 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 
 - Vlad approved five rounds in part A, one dropped round per workload allowed: `notes/dyn/rp-criteria-amendment-1.md`. The driver does it, and also reports the frozen rule's verdict on the first three rounds.
 - **rp01, option on: PASS** (70 min; 88,006 released, 0 early, 0 late; names passes read no attributes before anything was due; rv-early ok; fsck clean).
+
+## 2026-12-31, 00:00 — rp02 with the option on: first verdict FAIL, the check was wrong, second verdict PASS
+
+First verdict (kept, `results/dyn/rp/on/rp02/result-first.json`): `released_in_bound` failed, 29 items of 7 objects on osd.4 at scan s3 (the
+sample says 20: `rcexpiry.py` prints at most 20). Everything else passed: 0 early, all gone at the end, six deep fscks clean.
+
+- **Cause.** Older entries of the same 7 objects held these items (chain rule) until vault time …8312 or …8372. The scan was taken at …8598,
+  while a pass was releasing, oldest first: the older entries were gone already, the younger ones next in line. `rcexpiry.py` computes due times
+  from the second scan alone, so it did not see what had held them, and called them due since their own window.
+- **Evidence.** For all 7 objects, scan s2 has the older entries, and gives the items due at …8312 or …8372: at most 286 s before s3.
+- **Correction** (`rp.py`, `late_over_both`): the chain rule over what is in either scan, only where both scans have the same policy, and only for the
+  late check. `rcexpiry.py` and the early check are unchanged. It still catches lateness: with the bound set to 285 s it reports 14 items, to 200 s 877.
+- **Longest overdue** at any scan of rp02: 317 s with the option on, 91 s with it off (bound: 600 s). Passes are further apart with the option on,
+  and the OSDs are restarted during the run; how much each adds was not separated.
