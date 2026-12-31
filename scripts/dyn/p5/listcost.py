@@ -11,10 +11,11 @@ import sweep as s
 from sweep import o, p, RUN, HOSTS, NS, ev, on
 
 
-def conf(passes):
+def conf(passes, names=True):
+    """names: with passes, whether the option is on"""
     for h in HOSTS:
         on(h, "sed -i 's/^rv_reclaim_interval = .*/rv_reclaim_interval = %d/; s/^rv_reclaim_names_first = .*/rv_reclaim_names_first = %s/' /etc/ceph/ceph.conf"
-           % ((60, "true") if passes else (86400, "false")))
+           % ((60, "true" if names else "false") if passes else (86400, "false")))
 
 
 def leg(e, state, w):
@@ -44,6 +45,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--a", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--blocks", default="none listing,release listing,release none", help="oldlisting: everything frozen, option off")
     a = ap.parse_args()
     old = json.load(open(a.a + "/run.json"))
     d = os.path.abspath(a.out)
@@ -51,15 +53,15 @@ def main():
     RUN.update(dir=d, experiment="P5-listcost", args=vars(a), started=time.time(), ids=old["ids"], rate=old["rate"], legs=[])
     s.policy(bench_rbd=("5m 5m 0", True), bk=("5m 5m 0", True))
     e = s.Ev()
-    for block in (("none",), ("listing", "release"), ("listing", "release"), ("none",)):
-        conf(block[0] != "none")
+    for block in [x.split(",") for x in a.blocks.split()]:
+        conf(block[0] != "none", block[0] != "oldlisting")
         s.setting(0.1, s.SET[0.1])
         e.off = {h: s.mono(h) for h in HOSTS}
         t = time.time()
         if block[0] == "none":
             time.sleep(150)
         else:
-            e.wait("the first pass", lambda h: any(x[1] > t - 60 for x in e.P[h]))
+            e.wait("the first pass", lambda h: any(x[1] > t - 60 for x in e.P[h]), limit=3600)
             time.sleep(60)
         for state in block:
             if state == "release":

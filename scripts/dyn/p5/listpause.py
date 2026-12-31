@@ -7,7 +7,6 @@ import argparse, json, os, statistics as st, time
 import sweep as s, listcost as l
 from sweep import RUN, HOSTS, CEPH, ev, on, sh, p
 
-PLANS = [(1024, 0), (1024, 8000), (128, 1000), (128, 5000), (1024, 0)]
 BIN = "/opt/ceph/bin/ceph-osd"
 
 
@@ -21,6 +20,7 @@ def main():
     ap = argparse.ArgumentParser()
     for x in ("--a", "--out", "--bin"):
         ap.add_argument(x, required=True)
+    ap.add_argument("--plans", default="1024:0 1024:8000 128:1000 128:5000 1024:0")
     a = ap.parse_args()
     old = json.load(open(a.a + "/run.json"))
     d = os.path.abspath(a.out)
@@ -39,7 +39,7 @@ def main():
         e.poll()
         t = time.time()
         e.wait("the first pass", lambda h: any(x[1] > t - 60 for x in e.P[h]))
-        for page, pause in PLANS:
+        for page, pause in [map(int, x.split(":")) for x in a.plans.split()]:
             for h in HOSTS:
                 on(h, "echo %d %d > /run/rv-list.n; mv /run/rv-list.n /run/rv-list" % (page, pause))
             t = time.time()
