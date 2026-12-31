@@ -589,3 +589,8 @@ sample says 20: `rcexpiry.py` prints at most 20). Everything else passed: 0 earl
 - **Option off, first run** (`listcost-off/`): 35.4 ms write, 16.3 ms mix, scans of 66 to 286 s.
 - The dynamic scenarios on `ed3af82` were stopped at 09:42, during the images' aging, without a result. rp01 to rp03 run on the new build. The cluster has room for no more pools after these (750 to 810 placement groups per OSD of 1,000).
 - **vstart cluster:** Vlad approved (2026-12-31) deleting `99106ec8` with all its pools after rp03, and its replacement before the regression. After rp03: fresh cluster, 60 s epochs, option on: rp04 to rp06, `rp06n`, the dynamic scenarios. Then another, 600 s epochs, for the regression with the option off and on.
+
+## 2026-12-31 10:15 — the prototype's repeat misses the limit; sweep A not started
+
+- `listpause2/`, 128 names, 5 ms: writes **13.3 and 14.5 ms** (limit 14.0), mix 9.6 and 11.3 ms (limit 14.7). The second write run is 1.56 times no-pass. Amendment 2's condition is not met: stopped, and shown to Vlad.
+- Not clear that listing is the reason: in the 13.3 ms run the seconds without any listing were the slower ones (median worst operation 21 ms, against 12 to 16 ms with one). The no-pass runs are three hours older. `listpair.py` now interleaves no pass and paced listing on writes, with 5 and 10 ms.
