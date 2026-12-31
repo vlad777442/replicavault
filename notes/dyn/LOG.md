@@ -505,3 +505,11 @@ Started at 09:30 on `1c85a27`: d13, d12 and d07, about 13 h. Vlad has not yet sa
 - First verdict (`results/dyn/rp/off/rp03/result-first.json`): `nothing_early` failed at the scan s2. rp03 unfreezes a pool, lets it drain for 65 s and freezes it again; `rcexpiry.py` judges by the policy in force at the scan (`scripts/rcexpiry.py:22,180`), "frozen", so every release of the drain counted as early. (The count shown, 120, is the length of lists cut at 20 per OSD.)
 - Now the releases before s2 are judged by the policy of the drain (policy-5), and nothing may be released before the first policy change (new check, from the trace). Same scans, second verdict: **pass**: 0 early, 0 late, 116,018 released, fsck clean. The option-on run uses the corrected script.
 - **The freeze delay of today's code, measured:** after the pool was frozen, the pass went on for 274 to 290 s and released 50,550 more items on the six OSDs. A pass reads the policy only at its start. With the option on it must stop within 33 s.
+
+## 2026-12-30 21:03 — vstart baseline done; how noisy the sweep's control runs are
+
+- **Option off, vstart: rp01, rp02, rp04 pass; rp03 passes on the second verdict** (previous entry). The option-on runs have begun.
+- **Control-only run** (`results/dyn/rp/sweep-design/aa/`; release frozen throughout, 1.1 to 1.2 M items per OSD, 100 GB image, 70 % load, twelve windows of 5 min). p99 in ms: write 47.4, 54.3, 58.5, 50.1, 59.0, 53.7; mix 26.9, 27.4, 30.0, 32.4, 27.9, 32.1. No pattern with the position in the epoch.
+  - Two controls one window apart, as in a round, differ by more than 10 % in **3 of 8 pairs** (23, 12, 18 %). If that held, 14 % of the rounds would stay over after the repeat, and a setting would have all six of its rounds resolved with a chance of about **40 %**. (From 8 overlapping pairs: a rough estimate.)
+  - Taking the middle window as if it were a release run gives "ratios" of 0.85 to 1.14 **with nothing released**; 3 of 8 are above 1.10.
+  - So the frozen rule tends to leave settings unresolved, or to reject them for noise. It errs towards the slow setting; it doesn't let a bad one through more easily. RP_CRITERIA.md is unchanged; put to Vlad before any data: five rounds, and one dropped round per workload allowed.
