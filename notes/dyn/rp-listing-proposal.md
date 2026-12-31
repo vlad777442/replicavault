@@ -1,6 +1,6 @@
 # Proposal: pace the listing, and what the sweep compares with
 
-**Status:** waiting for Vlad's decision. No Ceph code committed; `RP_CRITERIA.md` unchanged. The sweep is stopped.
+**Status:** approved on 2026-12-31 with conditions; what holds is `rp-criteria-amendment-2.md`.
 
 ## What was found (Phase 5 cluster, 1.2 to 1.5 M held entries per OSD, 5-min runs)
 
@@ -26,5 +26,5 @@ Evidence: `results/dyn/rp/listcost/`, `lockwait/`, `listpause/`. Mechanism: each
 
 ## What it costs
 
-- A listing takes about 45 s per million names instead of 3 s. Release stays within the 10-min bound as long as a listing plus the longest gap between passes (120 s) fits, which is up to roughly 10 M entries per OSD (computed, not measured).
+- A listing takes about 45 to 58 s per million names instead of 3 s. **Corrected:** the bound is two listings + the longest gap (120 s) + the time to release 10,000 entries. At 45 s per million, 10 min hold up to about 1.6 M entries per OSD at 1 s, 4.2 M at 0.3 s, 5.0 M at 0.1 s and 5.2 M at 0.03 s (computed). The first version said "roughly 10 M"; it left out the second listing and the release.
 - At 0.1 s, releasing itself probably still costs more than 10 % in p99 on writes. The rule then leaves 1 s.
