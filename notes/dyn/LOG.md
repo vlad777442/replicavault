@@ -588,3 +588,4 @@ sample says 20: `rcexpiry.py` prints at most 20). Everything else passed: 0 earl
 - **Prototype repeated** (`listpause2/`, 128 names, 5 ms): first repeat 13.3 ms write, 9.6 ms mix; limits 14.0 and 14.7. A second repeat is running.
 - **Option off, first run** (`listcost-off/`): 35.4 ms write, 16.3 ms mix, scans of 66 to 286 s.
 - The dynamic scenarios on `ed3af82` were stopped at 09:42, during the images' aging, without a result. rp01 to rp03 run on the new build. The cluster has room for no more pools after these (750 to 810 placement groups per OSD of 1,000).
+- **vstart cluster:** Vlad approved (2026-12-31) deleting `99106ec8` with all its pools after rp03, and its replacement before the regression. After rp03: fresh cluster, 60 s epochs, option on: rp04 to rp06, `rp06n`, the dynamic scenarios. Then another, 600 s epochs, for the regression with the option off and on.
