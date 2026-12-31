@@ -601,3 +601,20 @@ sample says 20: `rcexpiry.py` prints at most 20). Everything else passed: 0 earl
 - `listpair.py` stopped at 11:32 without a result: it waited an hour for the pass at start. That pass runs with the option off too (`OSD.cc:5657` and `5782`, `next_pass` starts at 0, verified), but the tracer was attached only after the last OSD was back, about 5 min after the first had started, and does not record a pass that has begun. Now the tracer keeps running across restarts, and every block waits for a pass that began after its OSD's own start. Restarted at 11:42.
 - `sweep.py`'s `nopass()` had the same fault and would have stopped sweep A at its first no-pass run. Fixed in `setting()`; to be smoke-tested on the new build before the sweep.
 - **Earlier no-pass runs** (`listcost/`, 9.6, 9.0, 10.0, 9.5 ms) waited only 150 s after the restarts, and a pass at start would not have been recorded. The slowest operation per second gives no sign of one: its median over each 30 s stays between 9 and 20 ms through all four runs, no higher at the start than later. The limits of 14.0 and 14.7 ms stand.
+
+## 2026-12-31 13:45 — paced listing next to no pass: no difference seen; latency also follows the epoch
+
+- `results/dyn/rp/listpair/`, writes, prototype, 128 names, order none, paced, paced, none, every block after a restart. p99 in ms:
+
+  | | runs | mean |
+  |---|---|---|
+  | no pass | 10.8, 14.5, 11.3, 16.4 | 13.2 |
+  | 5 ms pause | 13.4, 13.3, 11.5, 13.6 | 12.9 |
+  | 10 ms pause | 12.5, 12.6 | 12.6 |
+
+  The worst 5 ms run is 1.03 times the mean no-pass run and 1.26 times the best. Operations/s equal. A listing took 71 to 88 s at 5 ms, 100 to 157 s at 10 ms, and ran for 36 % of the time at 5 ms (the prototype's figures include the pauses).
+- **No-pass runs differ among themselves by up to 1.5 times**, so the earlier miss (14.5 ms against a mean of 9.3 ms measured three hours before) does not show a cost of listing.
+- **Part of the spread follows the 600 s epoch** (`by-phase.txt`): without any pass, the median worst operation per second rises from 12.7 ms in the first 100 s of an epoch to 24.2 ms in the last. `listcost/`'s no-pass writes, seven hours earlier, don't show it (11.6 to 14.8 ms, one bin empty), and the cause isn't known.
+- **For sweep A:** its runs start wherever in the epoch they come. A control and the release run between the two controls can lie at different places of the epoch, which can bias the ratio either way and make controls differ by more than 10 %. Proposed: start all runs at the same place in the epoch. The rule itself stays.
+- **rp01 on the new build: PASS**, 150 min.
+- Stopped here, as amendment 2's first condition says: sweep A waits for Vlad.
