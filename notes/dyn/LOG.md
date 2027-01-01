@@ -618,3 +618,8 @@ sample says 20: `rcexpiry.py` prints at most 20). Everything else passed: 0 earl
 - **For sweep A:** its runs start wherever in the epoch they come. A control and the release run between the two controls can lie at different places of the epoch, which can bias the ratio either way and make controls differ by more than 10 %. Proposed: start all runs at the same place in the epoch. The rule itself stays.
 - **rp01 on the new build: PASS**, 150 min.
 - Stopped here, as amendment 2's first condition says: sweep A waits for Vlad.
+
+## 2026-12-31 18:35 — rp01 to rp03 pass on the new build
+
+- `results/dyn/rp2/on/`, `6ab339f`, option on, first verdicts: rp01 PASS (150 min), rp02 PASS (211 min), rp03 PASS (162 min). 0 early, 0 late, fscks clean. In rp03 the last release came at most 28.7 s after the freeze (27.9 s on the build before).
+- The disk scans after the releases took 44 to 49 min for three OSDs, against 3 to 11 min before. Not looked into; the cluster is replaced now, as approved on 2026-12-31.
