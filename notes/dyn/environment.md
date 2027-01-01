@@ -52,7 +52,8 @@ sdc     447.1G    0 INTEL SSDSC2BB48
 
 ## Cluster
 
-- **fsid `99106ec8-9ab7-446b-8a6d-bd7db877ba5d` since 2026-12-26** (fresh again, for the regression on `3b5dd4b`; Vlad's OK the same day). The previous cluster's pools are gone; its directory, logs, binaries, pool list and last policy file are in `/data/dyn-p4/`.
+- **fsid `9c9a0641-7fe2-4e72-ba18-2630f94e99ed` since 2026-12-31 18:34** (Vlad's OK the same day), for the reclaimer's scenarios: `6ab339f`, `rv_reclaim_names_first = true`, 60 s epochs, so not usable for the regression. The previous cluster's pools are gone; its directory, pool list and last policy file are in `/data/dyn-p5rp/`.
+- **Before that, fsid `99106ec8-9ab7-446b-8a6d-bd7db877ba5d` from 2026-12-26** (fresh again, for the regression on `3b5dd4b`; Vlad's OK the same day). The previous cluster's pools are gone; its directory, logs, binaries, pool list and last policy file are in `/data/dyn-p4/`.
 - **Before that, fsid `d0bead6a-990b-4f7c-ba84-b337b032a0d4` from 2026-12-21** (fresh cluster for the regression, same partitions and `make-cluster.sh`), also in `scripts/dyn/fsid`. Phases 0 to 3 ran on fsid `b3e26448-b9f4-4430-8fc2-f32dce2da1c9`; its directory, logs and binaries are kept in `/data/dyn-p3/`, with the policy file as it stood at the end of Phase 3 (`policy-end-phase3.conf`). The rc-eval binary in `/data/dyn/bin` was copied back from there, because `make-cluster.sh` copies whatever the build tree holds, and that tree now holds the dyn build. Every script sources `scripts/dyn/env.sh`, which refuses to run on another node and sets this fsid for `rv_require_cluster`.
 - `scripts/dyn/make-cluster.sh` creates it in `/data/dyn`: 1 MON, 1 MGR, 6 OSDs, base port 45000, balancer off, pool `rvtest` (32 PGs, size 3, min_size 2).
 - **Every OSD reports** `bluefs_db_rotational=0`, `bluestore_bdev_rotational=1`, `bluestore_allocation_from_file=1`.

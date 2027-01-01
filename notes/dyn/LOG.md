@@ -623,3 +623,5 @@ sample says 20: `rcexpiry.py` prints at most 20). Everything else passed: 0 earl
 
 - `results/dyn/rp2/on/`, `6ab339f`, option on, first verdicts: rp01 PASS (150 min), rp02 PASS (211 min), rp03 PASS (162 min). 0 early, 0 late, fscks clean. In rp03 the last release came at most 28.7 s after the freeze (27.9 s on the build before).
 - The disk scans after the releases took 44 to 49 min for three OSDs, against 3 to 11 min before. Not looked into; the cluster is replaced now, as approved on 2026-12-31.
+- **18:34, vstart cluster replaced:** `99106ec8` (64 pools, all from finished or stopped tests; its fsid and the node's name checked just before) is gone, its directory is in `/data/dyn-p5rp/`. New: `9c9a0641-7fe2-4e72-ba18-2630f94e99ed`, `6ab339f`, option on, 60 s epochs. rp04 to rp06, `rp06n` and the dynamic scenarios run on it (`/data/logs/rp2-seq2.sh`).
+- The Phase 5 cluster is idle since 13:35, waiting for Vlad's answer on sweep A.
